@@ -92,84 +92,141 @@ class Canvas {
   }
 }
 
+// Shared left navigation: business tabs live in the fixed sidebar on every page.
+function drawSidebar(app, canvas, t, tools, height) {
+  canvas.fill(0, 0, 28, height - 1, t.raised);
+  for (let y = 0; y < height - 1; y++) canvas.text(27, y, '│', t.border);
+  canvas.text(3, 1, '✦ 5G 课堂', t.accent, null, true);
+  const navTabs = app.live ? [
+    ['score', '学生评分'], ['classes', '班级/学生'], ['evaluation', '综合评价'],
+    ['classroom', '上课'], ['browse', '教学资源'], ['history', '评分记录'], ['workspace', 'API 工作台'],
+  ] : [['score', '学生评分'], ['history', '评分记录']];
+  let navY = 3;
+  for (const [id, label] of navTabs) {
+    const active = (id === 'score' && app.page === 'score' && !app.history) ||
+      (id === 'history' && app.page === 'score' && app.history) ||
+      (id === 'classes' && app.page === 'features' && (app.featurePage === 'classes' || app.featurePage === 'students')) ||
+      (id === 'evaluation' && app.page === 'features' && app.featurePage === 'evaluation') ||
+      (id === 'classroom' && app.page === 'features' && app.featurePage === 'classroom') ||
+      (id === 'browse' && app.page === 'browse') ||
+      (id === 'workspace' && app.page === 'workspace');
+    if (active) canvas.fill(1, navY, 25, 1, t.select);
+    canvas.text(2, navY, clip(`${active ? '›' : ' '} ${label}`, 23), active ? t.accent : t.dim, null, active);
+    tools.hit(1, navY, 25, 'main-tab', id);
+    navY += 1;
+  }
+  canvas.text(3, navY + 1, '班级 ›  [c 切换]', t.muted);
+  const classY = navY + 2;
+  const classRows = Math.max(1, Math.min(3, Math.floor((height - classY - 8) / 2)));
+  const classStart = Math.max(0, app.classIndex - classRows + 1);
+  [...app.store.classes.keys()].slice(classStart, classStart + classRows).forEach((name, visible) => {
+    const index = classStart + visible, active = index === app.classIndex;
+    if (active) canvas.fill(1, classY + visible, 25, 1, t.select);
+    canvas.text(2, classY + visible, clip(`${active ? '›' : ' '} ${name}`, 23), active ? t.accent : t.dim, null, active);
+    tools.hit(1, classY + visible, 25, 'class', index);
+  });
+  app.classRegion = { x: 0, y: classY, w: 27, h: classRows };
+  const subjectY = classY + classRows + 1;
+  canvas.text(3, subjectY, '学科 ›  [Tab 切换]', t.muted);
+  const subjectRows = Math.max(1, height - subjectY - 5);
+  const subjectStart = Math.max(0, app.subjectIndex - subjectRows + 1);
+  app.store.subjects.slice(subjectStart, subjectStart + subjectRows).forEach((name, visible) => {
+    const index = subjectStart + visible;
+    canvas.text(3, subjectY + 1 + visible, clip(`${index === app.subjectIndex ? '›' : ' '} ${name}`, 22), index === app.subjectIndex ? t.accent : t.dim);
+    tools.hit(1, subjectY + 1 + visible, 25, 'subject', index);
+  });
+  app.subjectRegion = { x: 0, y: subjectY + 1, w: 27, h: subjectRows };
+  tools.button(3, height - 4, '◐ 主题  [t 切换]', 'key', 't');
+  canvas.text(3, height - 3, app.live ? `● ${app.store.user}` : '○ 测试模式', t.muted);
+}
+
+function contentTools(app, canvas, t) {
+  return {
+    hit: (x, y, w, action, data) => app.hits.push({ x, y, w, h: 1, action, data }),
+    button: (x, y, text, action, data) => {
+      const shown = clip(text, canvas.width - x - 1);
+      canvas.text(x, y, shown, t.accent);
+      app.hits.push({ x, y, w: textWidth(shown), h: 1, action, data });
+    },
+  };
+}
+
 function renderWorkspace(app, width = 100, height = 30) {
   app.hits = [];
+  app.classRegion = null;
+  app.subjectRegion = null;
   const t = themes[app.theme], canvas = new Canvas(width, height, t);
   if (width < 64 || height < 20) { canvas.text(1, 0, '请将终端放大至至少 64 列 × 20 行；按 q 退出。', t.accent); return canvas.output(); }
+  const sidebar = width >= 100 ? 28 : 0, x = sidebar + 2;
+  if (sidebar) drawSidebar(app, canvas, t, contentTools(app, canvas, t), height);
   const entries = require('./api-catalog.json').entries;
   const rows = Math.max(1, height - 11), start = Math.max(0, Math.min(app.catalogIndex - Math.floor(rows / 2), entries.length - rows));
-  canvas.text(2, 1, '5G 高效课堂 / API 工作台', t.accent, null, true);
-  canvas.text(2, 2, '仅开放 allowlist 中已核对的无参数 GET；其余接口只展示目录证据。', t.dim);
-  canvas.text(2, 3, `接口定义 ${entries.length} 项 · 当前选中 ${app.catalogIndex + 1}/${entries.length}`, t.muted);
-  canvas.text(2, 5, '↑↓ / j k 选择 · Enter 查询（仅只读）· / 清筛选 · b 返回评分 · q 退出', t.dim);
+  canvas.text(x, 1, '5G 高效课堂 / API 工作台', t.accent, null, true);
+  canvas.text(x, 2, '仅开放 allowlist 中已核对的无参数 GET；其余接口只展示目录证据。', t.dim);
+  canvas.text(x, 3, `接口定义 ${entries.length} 项 · 当前选中 ${app.catalogIndex + 1}/${entries.length}`, t.muted);
+  canvas.text(x, 5, '↑↓ / j k 选择 · Enter 查询（仅只读）· / 清筛选 · b 返回评分 · q 退出', t.dim);
   entries.slice(start, start + rows).forEach((e, i) => {
     const idx = start + i, active = idx === app.catalogIndex, safe = e.methods?.length === 1 && e.methods[0] === 'GET' && e.risk === 'read' && ['teacher', 'public'].includes(e.origin) && !/\{[^}]+\}/.test(e.template);
     const line = `${active ? '›' : ' '} ${safe ? 'READ' : '目录'} ${e.module}  ${e.id}  ${e.template}`;
-    canvas.text(2, 7 + i, clip(line, width - 5), active ? t.accent : safe ? t.fg : t.muted, null, active);
+    canvas.text(x, 7 + i, clip(line, width - x - 3), active ? t.accent : safe ? t.fg : t.muted, null, active);
   });
-  canvas.text(2, height - 3, app.message, t.good);
-  if (app.catalogResult) canvas.text(2, height - 2, `结果：${clip(app.catalogResult.replace(/\\s+/g, ' '), width - 10)}`, t.dim);
-  canvas.text(2, height - 1, '接口参数和调用证据：docs/全量接口目录.md · api-catalog.json', t.muted);
+  canvas.text(x, height - 3, app.message, t.good);
+  if (app.catalogResult) canvas.text(x, height - 2, `结果：${clip(app.catalogResult.replace(/\\s+/g, ' '), width - x - 8)}`, t.dim);
+  canvas.text(x, height - 1, '接口参数和调用证据：docs/全量接口目录.md · api-catalog.json', t.muted);
   return canvas.output();
 }
 
 function renderFeatures(app, width = 100, height = 30) {
   app.hits = [];
+  app.classRegion = null;
+  app.subjectRegion = null;
   const t = themes[app.theme], canvas = new Canvas(width, height, t);
   if (width < 64 || height < 20) { canvas.text(1, 0, '请将终端放大至至少 64 列 × 20 行；按 q 退出。', t.accent); return canvas.output(); }
+  const sidebar = width >= 100 ? 28 : 0;
+  const tools = contentTools(app, canvas, t);
+  if (sidebar) drawSidebar(app, canvas, t, tools, height);
+  const x = sidebar + 2, contentWidth = canvas.width - x - 2;
+  const button = tools.button;
   const title = app.featureDetail ? '综合评价 / 评分明细' : ({ classes: '班级与学生', students: '班级与学生', evaluation: '综合评价', classroom: '上课' }[app.featurePage] || '业务工作台');
-  canvas.text(2, 1, `5G 高效课堂 / ${title}`, t.accent, null, true);
-  canvas.text(2, 2, app.live ? '生产数据来自教师账号授权 API · 写操作需逐项确认' : '测试数据模式 · 不连接生产业务 API', t.dim);
-  const button = (x, y, label, action, data, width = textWidth(label)) => {
-    canvas.text(x, y, label, t.accent);
-    app.hits.push({ x, y, w: width, h: 1, action, data });
-  };
-  const tabs = [
-    ['classes', '[1 班级/学生]'], ['evaluation', '[2 综合评价]'], ['classroom', '[3 上课]'],
-  ];
-  let tabX = 2;
-  for (const [id, label] of tabs) {
-    canvas.text(tabX, 4, label, id === app.featurePage || (id === 'classes' && app.featurePage === 'students') ? t.accent : t.dim, null, id === app.featurePage);
-    app.hits.push({ x: tabX, y: 4, w: textWidth(label), h: 1, action: 'feature-tab', data: id });
-    tabX += textWidth(label) + 2;
-  }
-  if (app.featurePage === 'classes' || app.featurePage === 'students') {
-    button(tabX, 4, '[b 返回评分]', 'feature-back');
-  } else if (app.featurePage === 'evaluation') {
-    button(tabX, 4, '[g 学生/小组]', 'feature-toggle');
-    button(tabX + 17, 4, '[s 排序]', 'feature-key', 's');
+  canvas.text(x, 1, `5G 高效课堂 / ${title}`, t.accent, null, true);
+  canvas.text(x, 2, app.live ? '生产数据来自教师账号授权 API · 写操作需逐项确认' : '测试数据模式 · 不连接生产业务 API', t.dim);
+  let toolX = x;
+  if (app.featurePage === 'evaluation') {
+    button(toolX, 4, '[g 学生/小组]', 'feature-toggle');
+    button(toolX + 16, 4, '[s 排序]', 'feature-key', 's');
+    toolX += 34;
   }
   button(width - 20, 4, '[r 刷新]', 'feature-key', 'r');
-  button(width - 12, 4, '[b 返回]', 'feature-back');
-  app.featureTableRegion = { x: 2, y: 9, w: width - 4, h: height - 12 };
+  button(width - 12, 4, '[b 返回评分]', 'feature-back');
+  app.featureTableRegion = { x, y: 9, w: contentWidth, h: height - 12 };
   let rows = app.featureRows || [];
   if (app.featurePage === 'classes') {
-    canvas.text(2, 6, '班级列表 · Enter 查看班级学生 · Tab 切换到学生名册', t.dim);
+    canvas.text(x, 6, '班级列表 · Enter 查看班级学生 · Tab 切换到学生名册', t.dim);
   } else if (app.featurePage === 'students') {
-    canvas.text(2, 6, `${app.selectedFeatureClass?.grade_name || ''} ${app.selectedFeatureClass?.name || app.selectedFeatureClass?.class_name || ''} · 班级学生名册`, t.dim);
+    canvas.text(x, 6, `${app.selectedFeatureClass?.grade_name || ''} ${app.selectedFeatureClass?.name || app.selectedFeatureClass?.class_name || ''} · 班级学生名册`, t.dim);
   } else if (app.featurePage === 'classroom' && !app.features.classroomWorkspace) {
-    canvas.text(2, 6, '选择班级后按 Enter 初始化课堂工作台；上课和结束操作会再次确认', t.dim);
+    canvas.text(x, 6, '选择班级后按 Enter 初始化课堂工作台；上课和结束操作会再次确认', t.dim);
   } else if (app.featurePage === 'classroom') {
     const info = app.features.classroomInfo || {};
     if (app.features.classroomWorkspace) {
-      canvas.text(2, 6, `${info.class_name || '课堂信息'} · 课堂 ID ${info.lesson_id ?? '-'} · 在线 ${info.online_num ?? app.features.onlineStudents.length}`, t.dim);
-      canvas.text(2, 7, `讲义 ${app.features.classroomHandouts.length} · 作业 ${app.features.classroomTasks.length} · 考试 ${app.features.classroomExams.length} · 权限项 ${app.features.classroomPermissions.length}`, t.good);
+      canvas.text(x, 6, `${info.class_name || '课堂信息'} · 课堂 ID ${info.lesson_id ?? '-'} · 在线 ${info.online_num ?? app.features.onlineStudents.length}`, t.dim);
+      canvas.text(x, 7, `讲义 ${app.features.classroomHandouts.length} · 作业 ${app.features.classroomTasks.length} · 考试 ${app.features.classroomExams.length} · 权限项 ${app.features.classroomPermissions.length}`, t.good);
       button(width - 37, 7, '[r 刷新学生]', 'classroom-refresh');
       button(width - 54, 7, '[a 生成分析]', 'feature-key', 'a');
       button(width - 70, 7, '[x 结束课堂]', 'feature-key', 'x');
       rows = app.features.onlineStudents;
     }
   } else if (app.featurePage === 'evaluation' && !app.features.report && !app.featureDetail) {
-    canvas.text(2, 6, '选择班级后按 Enter 读取综合评价；排序键 s 可切换', t.dim);
+    canvas.text(x, 6, '选择班级后按 Enter 读取综合评价；排序键 s 可切换', t.dim);
     rows = app.evaluationClasses;
   } else if (app.featurePage === 'evaluation' && app.features.report && !app.featureDetail) {
     const r = app.features.report;
-    canvas.text(2, 6, `${r.class_info?.grade_name || ''}${r.class_info?.name || ''} · ${r.subject_name || '全部学科'} · ${r.start_date} 至 ${r.end_date} · ${app.featureType === 'student' ? '学生' : '小组'}`, t.dim);
+    canvas.text(x, 6, `${r.class_info?.grade_name || ''}${r.class_info?.name || ''} · ${r.subject_name || '全部学科'} · ${r.start_date} 至 ${r.end_date} · ${app.featureType === 'student' ? '学生' : '小组'}`, t.dim);
     const stats = r[`${app.featureType}_summary`] || {};
-    canvas.text(2, 7, `累计 ${stats.total_score ?? '-'} 分  加分 ${stats.add_score ?? '-'}  扣分 ${stats.deduct_score ?? '-'}  评价 ${stats.evaluation_count ?? '-'}`, t.good);
+    canvas.text(x, 7, `累计 ${stats.total_score ?? '-'} 分  加分 ${stats.add_score ?? '-'}  扣分 ${stats.deduct_score ?? '-'}  评价 ${stats.evaluation_count ?? '-'}`, t.good);
   } else if (app.featureDetail) {
     const s = app.features.detail?.summary || {};
-    canvas.text(2, 6, `累计 ${s.total_score ?? '-'} 分  加分 ${s.add_score ?? '-'}  扣分 ${s.deduct_score ?? '-'}  次数 ${s.evaluation_count ?? '-'}`, t.good);
+    canvas.text(x, 6, `累计 ${s.total_score ?? '-'} 分  加分 ${s.add_score ?? '-'}  扣分 ${s.deduct_score ?? '-'}  次数 ${s.evaluation_count ?? '-'}`, t.good);
   }
   const visibleRows = Math.max(1, height - 12);
   const start = Math.max(0, Math.min(app.featureIndex - Math.floor(visibleRows / 2), Math.max(0, rows.length - visibleRows)));
@@ -181,29 +238,36 @@ function renderFeatures(app, width = 100, height = 30) {
     else if (app.featurePage === 'classroom') text = `${row.stu_name || ''}  在线状态 ${row.online_status ?? '-'}`;
     else if (app.featureDetail) text = `${row.add_time || ''}  ${row.subject_name || ''}  ${Number(row.score) > 0 ? '+' : ''}${row.score ?? ''}  ${row.content || ''}  ${row.teacher_name || ''}`;
     else text = `${row.name || ''}  总分 ${row.total_score ?? ''}  加 ${row.add_score ?? ''}  扣 ${row.deduct_score ?? ''}  评价 ${row.evaluation_count ?? ''}${row.member_count ? `  成员 ${row.member_count}` : ''}`;
-    canvas.text(2, 9 + i, `${active ? '›' : ' '} ${text}`, active ? t.accent : t.fg, null, active);
-    app.hits.push({ x: 2, y: 9 + i, w: width - 4, h: 1, action: 'feature-row', data: idx });
+    canvas.text(x, 9 + i, `${active ? '›' : ' '} ${text}`, active ? t.accent : t.fg, null, active);
+    app.hits.push({ x, y: 9 + i, w: contentWidth, h: 1, action: 'feature-row', data: idx });
   });
-  if (!rows.length) canvas.text(2, 9, app.busy ? '正在读取…' : '暂无数据。按 r 重试或切换页面。', t.dim);
-  canvas.text(2, height - 3, app.message, t.good);
-  canvas.text(2, height - 2, app.featurePage === 'classroom' ? '课堂接口来源：抓包静态研究 · 在线名单不含头像与个人账号信息' : '查询接口不会改变学生/评分数据；评分提交仍需单独确认', t.muted);
-  canvas.text(2, height - 1, `Coral ${app.theme} · ${app.live ? '只显示已接入真实 API 的查询功能' : '测试状态不可用于生产操作'}`, t.muted);
+  if (!rows.length) canvas.text(x, 9, app.busy ? '正在读取…' : '暂无数据。按 r 重试或切换页面。', t.dim);
+  canvas.text(x, height - 3, app.message, t.good);
+  canvas.text(x, height - 2, app.featurePage === 'classroom' ? '课堂接口来源：抓包静态研究 · 在线名单不含头像与个人账号信息' : '查询接口不会改变学生/评分数据；评分提交仍需单独确认', t.muted);
+  canvas.text(x, height - 1, `Coral ${app.theme} · ${app.live ? '只显示已接入真实 API 的查询功能' : '测试状态不可用于生产操作'}`, t.muted);
   return canvas.output();
 }
 
 function renderBrowse(app, width = 100, height = 30) {
   app.hits = [];
+  app.classRegion = null;
+  app.subjectRegion = null;
   const t = themes[app.theme], canvas = new Canvas(width, height, t);
   if (width < 64 || height < 20) { canvas.text(1, 0, '请将终端放大至至少 64 列 × 20 行；按 q 退出。', t.accent); return canvas.output(); }
+  const sidebar = width >= 100 ? 28 : 0;
+  const tools = contentTools(app, canvas, t);
+  if (sidebar) drawSidebar(app, canvas, t, tools, height);
+  const x = sidebar + 2, contentWidth = canvas.width - x - 2;
+  const button = tools.button;
   const tabs = [
     ['handouts', '[1 讲义]'], ['tasks', '[2 作业]'], ['exams', '[3 考试]'],
     ['lesson-analysis', '[4 课堂分析]'], ['moral', '[5 德育考评]'],
     ['moral-templates', '[6 模板]'], ['moral-praise', '[7 表扬警示]'],
   ];
   const title = { handouts: '讲义', tasks: '作业', exams: '考试', 'lesson-analysis': '课堂分析', moral: '德育考评', 'moral-templates': '德育模板', 'moral-praise': '表扬警示', 'moral-settings': '德育设置' }[app.browsePage] || '教学资源';
-  canvas.text(2, 1, `5G 高效课堂 / ${title}`, t.accent, null, true);
-  canvas.text(2, 2, app.live ? '生产数据来自教师账号授权 API · 删除与保存操作需逐项确认' : '测试数据模式 · 不连接生产业务 API', t.dim);
-  let tabX = 2;
+  canvas.text(x, 1, `5G 高效课堂 / ${title}`, t.accent, null, true);
+  canvas.text(x, 2, app.live ? '生产数据来自教师账号授权 API · 删除与保存操作需逐项确认' : '测试数据模式 · 不连接生产业务 API', t.dim);
+  let tabX = x;
   for (const [id, label] of tabs) {
     canvas.text(tabX, 4, label, id === app.browsePage ? t.accent : t.dim, null, id === app.browsePage);
     app.hits.push({ x: tabX, y: 4, w: textWidth(label), h: 1, action: 'browse-tab', data: id });
@@ -227,14 +291,14 @@ function renderBrowse(app, width = 100, height = 30) {
     else if (app.browsePage === 'moral-templates') text = `${row.tmp_name || ''}  状态 ${row.status ?? '-'}  模板ID ${row.tmp_id ?? '-'}`;
     else if (app.browsePage === 'moral-praise') text = `${row.cls_name || ''}  类型 ${row.pw_type ?? '-'}  ${row.date || ''}  ${row.desc || ''}`;
     else text = JSON.stringify(row);
-    canvas.text(2, 9 + i, `${active ? '›' : ' '} ${text}`, active ? t.accent : t.fg, null, active);
-    app.hits.push({ x: 2, y: 9 + i, w: width - 4, h: 1, action: 'browse-row', data: idx });
+    canvas.text(x, 9 + i, `${active ? '›' : ' '} ${text}`, active ? t.accent : t.fg, null, active);
+    app.hits.push({ x, y: 9 + i, w: contentWidth, h: 1, action: 'browse-row', data: idx });
   });
-  if (!rows.length) canvas.text(2, 9, app.busy ? '正在读取…' : '暂无数据。按 r 重试或切换页面。', t.dim);
-  if (app.browsePage === 'moral-templates') canvas.text(2, height - 3, `m 删除选中模板（需确认） · ${app.message}`, t.good);
-  else canvas.text(2, height - 3, app.message, t.good);
-  canvas.text(2, height - 2, '来源：静态抓包研究的讲义/作业/考试/课堂分析/德育接口', t.muted);
-  canvas.text(2, height - 1, `Coral ${app.theme} · 教学资源浏览`, t.muted);
+  if (!rows.length) canvas.text(x, 9, app.busy ? '正在读取…' : '暂无数据。按 r 重试或切换页面。', t.dim);
+  if (app.browsePage === 'moral-templates') canvas.text(x, height - 3, `m 删除选中模板（需确认） · ${app.message}`, t.good);
+  else canvas.text(x, height - 3, app.message, t.good);
+  canvas.text(x, height - 2, '来源：静态抓包研究的讲义/作业/考试/课堂分析/德育接口', t.muted);
+  canvas.text(x, height - 1, `Coral ${app.theme} · 教学资源浏览`, t.muted);
   return canvas.output();
 }
 
@@ -261,37 +325,7 @@ function render(app, width = 100, height = 30) {
   app.classRegion = null;
   app.subjectRegion = null;
   const sidebar = width >= 100 ? 28 : 0;
-  if (sidebar) {
-    canvas.fill(0, 0, sidebar, height - 1, t.raised);
-    for (let y = 0; y < height - 1; y++) canvas.text(27, y, '│', t.border);
-    canvas.text(3, 1, '✦ 5G 课堂', t.accent, null, true);
-    button(3, 3, '学生评分', 'list');
-    button(3, 4, '业务查询 tabs [f]', 'features', 'classes');
-    button(3, 5, 'API 工作台 [w]', 'key', 'w');
-    button(3, 6, '评分记录  [h]', 'history');
-    canvas.text(3, 10, '班级 ›  [c 切换]', t.muted);
-    const classRows = Math.max(1, Math.min(4, Math.floor((height - 19) / 2)));
-    const classStart = Math.max(0, app.classIndex - classRows + 1);
-    [...app.store.classes.keys()].slice(classStart, classStart + classRows).forEach((name, visible) => {
-      const index = classStart + visible, active = index === app.classIndex;
-      if (active) canvas.fill(1, 11 + visible, 25, 1, t.select);
-      canvas.text(2, 11 + visible, clip(`${active ? '›' : ' '} ${name}`, 23), active ? t.accent : t.dim, null, active);
-      hit(1, 11 + visible, 25, 'class', index);
-    });
-    app.classRegion = { x: 0, y: 11, w: 27, h: classRows };
-    const subjectY = 12 + classRows;
-    canvas.text(3, subjectY, '学科 ›  [Tab 切换]', t.muted);
-    const subjectRows = Math.max(1, height - subjectY - 5);
-    const subjectStart = Math.max(0, app.subjectIndex - subjectRows + 1);
-    app.store.subjects.slice(subjectStart, subjectStart + subjectRows).forEach((name, visible) => {
-      const index = subjectStart + visible;
-      canvas.text(3, subjectY + 1 + visible, clip(`${index === app.subjectIndex ? '›' : ' '} ${name}`, 22), index === app.subjectIndex ? t.accent : t.dim);
-      hit(1, subjectY + 1 + visible, 25, 'subject', index);
-    });
-    app.subjectRegion = { x: 0, y: subjectY + 1, w: 27, h: subjectRows };
-    button(3, height - 4, '◐ 主题  [t 切换]', 'key', 't');
-    canvas.text(3, height - 3, app.live ? `● ${app.store.user}` : '○ 测试模式', t.muted);
-  }
+  if (sidebar) drawSidebar(app, canvas, t, contentTools(app, canvas, t), height);
   const x = sidebar + 2, contentWidth = canvas.width - x - 2;
   const put = (row, text, fg = t.fg, bold = false) => canvas.text(x, row, text, fg, null, bold, contentWidth);
   put(1, '5G 高效课堂 / 学生评分', t.accent, true);
@@ -301,36 +335,25 @@ function render(app, width = 100, height = 30) {
   button(x + 20, 3, '[刷新]', 'key', 'r');
   button(x + 29, 3, '[退出]', 'key', 'q');
   put(4, app.live ? (app.busy ? '● 真实 API · 请求处理中…' : '● 真实 API · 本周评分 · 提交将修改真实成绩') : '[测试模式] 离线数据', t.good);
-  const mainTabs = app.live ? [
-    ['score', '[1 评分]'], ['classes', '[2 班级/学生]'], ['evaluation', '[3 综合评价]'],
-    ['classroom', '[4 上课]'], ['browse', '[5 教学资源]'], ['history', '[6 评分记录]'], ['workspace', '[7 API 工作台]'],
-  ] : [['score', '[1 评分]'], ['history', '[2 评分记录]']];
-  let mainTabX = x;
-  for (const [id, label] of mainTabs) {
-    const active = id === 'score' && !app.history || id === 'history' && app.history;
-    canvas.text(mainTabX, 5, label, active ? t.accent : t.dim, null, active);
-    hit(mainTabX, 5, textWidth(label), 'main-tab', id);
-    mainTabX += textWidth(label) + 2;
-  }
-  put(7, app.history ? '评分记录 · 当前班级与学科' : '学生名单', t.fg, true);
-  const rows = height - 20;
-  app.tableRegion = { x, y: 10, w: contentWidth, h: rows };
+  put(6, app.history ? '评分记录 · 当前班级与学科' : '学生名单', t.fg, true);
+  const rows = height - 19;
+  app.tableRegion = { x, y: 9, w: contentWidth, h: rows };
   if (app.history) {
     const records = app.store.records.filter(r => r.className === app.className && r.subject === app.subject);
     put(7, `共 ${records.length} 条 · ${app.store.historyTitle || '当前学科'}`, t.muted);
-    if (!records.length) put(10, '暂无记录。按 h 返回列表，选择学生后加减分。', t.dim);
-    records.slice().reverse().slice(app.historyOffset, app.historyOffset + rows).forEach((r, i) => put(10 + i, `${r.time}  ${r.name}  ${signed(r.delta)} 分`, r.delta > 0 ? t.good : t.accent));
+    if (!records.length) put(9, '暂无记录。按 h 返回列表，选择学生后加减分。', t.dim);
+    records.slice().reverse().slice(app.historyOffset, app.historyOffset + rows).forEach((r, i) => put(9 + i, `${r.time}  ${r.name}  ${signed(r.delta)} 分`, r.delta > 0 ? t.good : t.accent));
   } else {
-    if (!app.students.length) put(10, app.busy ? '正在读取学生…' : '暂无学生或数据未加载，请按 r 刷新。', t.dim);
+    if (!app.students.length) put(9, app.busy ? '正在读取学生…' : '暂无学生或数据未加载，请按 r 刷新。', t.dim);
     put(8, '选择   姓名              学生 ID       积分', t.muted);
     const start = Math.max(0, app.cursor - rows + 1);
     app.students.slice(start, start + rows).forEach((student, index) => {
       const active = index + start === app.cursor;
-      hit(x, 10 + index, contentWidth, 'student', index + start);
-      hit(x + 2, 10 + index, 3, 'check', index + start);
-      if (active) canvas.fill(x, 10 + index, contentWidth, 1, t.select);
+      hit(x, 9 + index, contentWidth, 'student', index + start);
+      hit(x + 2, 9 + index, 3, 'check', index + start);
+      if (active) canvas.fill(x, 9 + index, contentWidth, 1, t.select);
       const name = student.name + ' '.repeat(Math.max(0, 14 - textWidth(student.name)));
-      put(10 + index, `${active ? '›' : ' '} ${app.selected.has(student.id) ? '[x]' : '[ ]'}  ${name}  ${student.id}        ${signed(student.scores[app.subject] || 0)}`, active ? t.accent : t.fg, active);
+      put(9 + index, `${active ? '›' : ' '} ${app.selected.has(student.id) ? '[x]' : '[ ]'}  ${name}  ${student.id}        ${signed(student.scores[app.subject] || 0)}`, active ? t.accent : t.fg, active);
     });
   }
   button(x, height - 9, '[全选]', 'key', 'a');

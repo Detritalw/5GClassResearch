@@ -89,6 +89,7 @@ class App {
       if (event.action !== 'click') return true;
       const hit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
       if (hit?.action === 'browse-tab') { this.browsePage = hit.data; return this.loadBrowsePage(); }
+      if (hit?.action === 'main-tab') return this.openMainTab(hit.data);
       if (hit?.action === 'browse-row') this.browseIndex = hit.data;
       if (hit?.action === 'browse-back') { this.page = 'score'; this.message = '返回学生评分'; }
       if (hit?.action === 'browse-key') return this.handle(hit.data, {});
@@ -112,6 +113,7 @@ class App {
         return true;
       }
       const hit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
+      if (hit?.action === 'main-tab') return this.openMainTab(hit.data);
       if (hit?.action === 'feature-tab') {
         this.featurePage = hit.data; this.featureDetail = false;
         if (hit.data === 'evaluation') this.features.report = null;

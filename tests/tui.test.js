@@ -13,13 +13,16 @@ test('sidebar modules are visible and clickable', async () => {
   app.features = new (require('../features').FeatureStore)(store.client);
   app.page = 'score';
   const sidebar = app.render(100, 30);
-  assert.match(sidebar, /业务查询 tabs/);
+  assert.match(sidebar, /班级\/学生/);
+  assert.match(sidebar, /综合评价/);
+  assert.match(sidebar, /上课/);
+  assert.match(sidebar, /教学资源/);
   assert.doesNotMatch(sidebar, /学生名册/);
   await app.handle('f');
   for (const page of ['classes', 'evaluation', 'classroom']) {
     await app.render(100, 30);
-    const hit = app.hits.find(item => item.action === 'feature-tab' && item.data === page);
-    assert.ok(hit, `missing ${page} tab hit target`);
+    const hit = app.hits.find(item => item.action === 'main-tab' && item.data === page);
+    assert.ok(hit, `missing ${page} sidebar hit target`);
     app.features = new (require('../features').FeatureStore)(store.client);
     await app.mouse({ action: 'click', x: hit.x, y: hit.y });
     assert.equal(app.page, 'features');
@@ -29,7 +32,7 @@ test('sidebar modules are visible and clickable', async () => {
   }
 });
 
-test('main content tabs expose and open real business modules', async () => {
+test('sidebar tabs expose and open real business modules', async () => {
   const store = new DemoStore();
   store.client = { request: async path => {
     if (path.endsWith('/classroom/class/list/')) return { class_list: [] };
@@ -229,7 +232,7 @@ test('Blora sidebar breakpoint and light theme', () => {
   const app = new App(new DemoStore());
   const sidebar = app.render(100, 30);
   assert.match(sidebar, /✦ 5G 课堂/);
-  assert.match(sidebar, /业务查询 tabs/);
+  assert.match(sidebar, /学生评分/);
   assert.doesNotMatch(sidebar, /学生名册/);
   assert.doesNotMatch(app.render(80, 24), /✦ 5G 课堂/);
   keys(app, 't');

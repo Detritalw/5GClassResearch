@@ -144,10 +144,12 @@ test('feature mouse navigation opens a report row and handles empty results', as
   f.app.featurePage = 'evaluation';
   await f.app.loadFeaturePage();
   await f.app.render();
-  await f.app.mouse({ action: 'click', x: 3, y: 9 });
+  const rowHit = f.app.hits.find(item => item.action === 'feature-row' && item.data === 0);
+  await f.app.mouse({ action: 'click', x: rowHit.x, y: rowHit.y });
   assert.ok(f.app.features.report);
   await f.app.render();
-  await f.app.mouse({ action: 'click', x: 3, y: 9 });
+  const detailHit = f.app.hits.find(item => item.action === 'feature-row' && item.data === 0);
+  await f.app.mouse({ action: 'click', x: detailHit.x, y: detailHit.y });
   assert.equal(f.app.featureDetail, true);
   const empty = new (require('../features').FeatureStore)({ request: async path => path.endsWith('/class/list/v2/') ? { class_list: [] } : { class_list: [], student_list: [], group_list: [] } });
   await empty.loadEvaluationOptions();
