@@ -22,7 +22,7 @@ class ApiClient {
     this.sessionInvalidHandler = sessionInvalidHandler;
   }
 
-  async request(path, { publicApi = false, params = {}, body } = {}) {
+  async request(path, { publicApi = false, params = {}, body, queryAuth = {} } = {}) {
     const url = new URL(path, publicApi ? 'https://publicapi.5gzhike.com' : 'https://teaapi.5gzhike.com');
     url.search = new URLSearchParams({ sessionid: this.sessionid || 'null', u: this.uid || 'null', device: '66666', login_client: '6', school_id: this.schoolId, from_xf: '0', uuid: this.uuid, ...params }).toString();
     const write = body !== undefined;

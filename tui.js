@@ -28,6 +28,9 @@ class App {
     this.historyOffset = 0;
     this.pending = null;
     this.input = null;
+    this.classroomSelection = null;
+    this.classroomContext = null;
+    this.confirmAction = null;
     this.message = this.live ? '真实 API · 本周评分 · 按 r 刷新' : '测试数据';
     this.page = 'score';
     this.catalogIndex = 0;
@@ -43,6 +46,8 @@ class App {
     this.evalKeyword = '';
     this.evalSortIndex = 0;
     this.featureDetail = false;
+    this.browsePage = 'handouts';
+    this.browseIndex = 0;
   }
 
   get className() { return [...this.store.classes.keys()][this.classIndex]; }
@@ -79,8 +84,25 @@ class App {
   }
 
   mouse(event) {
+    if (this.page === 'browse') {
+      if (this.busy) return true;
+      if (event.action !== 'click') return true;
+      const hit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
+      if (hit?.action === 'browse-tab') { this.browsePage = hit.data; return this.loadBrowsePage(); }
+      if (hit?.action === 'browse-row') this.browseIndex = hit.data;
+      if (hit?.action === 'browse-back') { this.page = 'score'; this.message = '返回学生评分'; }
+      if (hit?.action === 'browse-key') return this.handle(hit.data, {});
+      return true;
+    }
     if (this.page === 'features') {
       if (this.busy) return true;
+      if (this.confirmAction) {
+        if (event.action !== 'click') return true;
+        const actionHit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
+        if (actionHit?.action === 'confirm-action') return this.handle('y');
+        if (actionHit?.action === 'cancel-action') return this.handle('n');
+        return true;
+      }
       if (event.action !== 'click') {
         const region = this.featureTableRegion;
         if (region && event.x >= region.x && event.x < region.x + region.w && event.y >= region.y && event.y < region.y + region.h) {
@@ -100,7 +122,13 @@ class App {
       if (hit?.action === 'feature-row') {
         this.featureIndex = hit.data;
         if (this.featurePage === 'classes') { this.featureClassIndex = hit.data; this.featurePage = 'students'; return this.loadFeaturePage(); }
-        if (this.featurePage === 'classroom' && !this.features.classroomInfo) { this.featureClassIndex = hit.data; return this.handleFeatures('', { name: 'return' }); }
+        if (this.featurePage === 'classroom' && !this.features.classroomWorkspace) {
+          this.featureClassIndex = hit.data;
+          this.classroomSelection = rows[hit.data];
+          this.confirmAction = { type: 'classroom-start' };
+          this.message = `确认后将读取并初始化「${this.classroomSelection.class_name}」课堂工作台，继续？按 y 确认 / n 取消`;
+          return true;
+        }
         if (this.featurePage === 'evaluation' && !this.features.report) {
           this.featureClassIndex = hit.data;
           return this.handleFeatures('', { name: 'return' });
@@ -129,6 +157,8 @@ class App {
     const target = (this.hits || []).slice().reverse().find(contains);
     if (!target) return true;
     const { action, data } = target;
+    if (action === 'confirm-action') return this.handle('y');
+    if (action === 'cancel-action') return this.handle('n');
     if (action === 'confirm') return this.handle('y');
     if (action === 'cancel') return this.handle('', { name: 'escape' });
     if (action === 'continue') return this.handle('', { name: 'return' });
@@ -153,6 +183,11 @@ class App {
   async openMainTab(tab) {
     if (tab === 'score') { this.page = 'score'; this.history = false; return true; }
     if (tab === 'history') { this.page = 'score'; return this.handle('h'); }
+    if (tab === 'browse') {
+      if (!this.live) { this.message = '教学资源浏览仅能连接真实 API'; return true; }
+      this.page = 'browse'; this.browseIndex = 0; this.message = '教学资源浏览 · ↑↓ 选择 · 1-7 切换';
+      return this.loadBrowsePage();
+    }
     if (tab === 'workspace') {
       if (!this.live) { this.message = 'API 工作台仅能连接真实 API'; return true; }
       this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true;
@@ -170,6 +205,15 @@ class App {
   handle(str, key = {}) {
     if (key.ctrl && key.name === 'c') return false;
     if (this.busy) return !['q', 'Q'].includes(str);
+    if (this.confirmAction) {
+      if (str === 'y' || str === 'Y') {
+        const action = this.confirmAction;
+        this.confirmAction = null;
+        return this.executeConfirmedAction(action);
+      }
+      if (str === 'n' || str === 'N' || key.name === 'escape') { this.confirmAction = null; this.message = '已取消操作。'; }
+      return true;
+    }
     if (this.pending) {
       if (str === 'y' || str === 'Y') {
         const { ids, delta } = this.pending;
@@ -199,7 +243,9 @@ class App {
     if (str === 'b' && this.page !== 'score') { this.page = 'score'; this.message = '返回学生评分'; return true; }
     if (str === 'w' && this.live) { this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true; }
     if (str === 'f' && this.live) { this.page = 'features'; this.featurePage = 'classes'; this.featureDetail = false; this.featureIndex = 0; this.message = '班级与学生浏览 · 只读'; return this.loadFeaturePage(); }
+    if (str === 'g' && this.page !== 'features') { this.page = 'browse'; this.browseIndex = 0; this.message = '教学资源浏览 · ↑↓ 选择 · 1-7 切换'; return this.loadBrowsePage(); }
     if (this.page === 'features') return this.handleFeatures(str, key);
+    if (this.page === 'browse') return this.handleBrowse(str, key);
     if (this.page === 'workspace') {
       const visible = apiCatalog.filter(e => !this.catalogFilter || `${e.id} ${e.module} ${e.template}`.toLowerCase().includes(this.catalogFilter.toLowerCase()));
       if (key.name === 'down' || str === 'j') this.catalogIndex = Math.min(Math.max(0, visible.length - 1), this.catalogIndex + 1);
@@ -242,6 +288,42 @@ class App {
     return true;
   }
 
+  async executeConfirmedAction(action) {
+    if (!this.live) { this.message = '此操作仅连接生产 API'; return true; }
+    return this.operation(async () => {
+      if (action.type === 'classroom-start') {
+        const row = this.classroomSelection;
+        const lesson = await this.features.loadClassroomInfo(Number(row.class_id), Number(row.subject_id));
+        const context = {
+          classId: Number(row.class_id), subjectId: Number(row.subject_id), lessonId: Number(lesson.lesson_id),
+          date: lesson.date || '', studyType: lesson.study_type || 1, objectId: lesson.object_id || 0,
+          ipAds: lesson.ip_ads || '', teaClientId: lesson.tea_client_id,
+        };
+        if (!context.lessonId || !context.teaClientId) throw new Error('课堂信息未返回有效 lesson_id/tea_client_id，无法初始化');
+        const data = await this.features.loadClassroomWorkspace(context);
+        this.featurePage = 'classroom';
+        this.featureIndex = 0;
+        this.message = `课堂工作台已加载：${data.info.class_name || row.class_name || '当前班级'}`;
+      } else if (action.type === 'classroom-analysis') {
+        await this.features.makeClassroomAnalysis(this.features.classroomInfo?.lesson_id);
+        this.message = '课堂分析请求已提交';
+      } else if (action.type === 'classroom-end') {
+        await this.features.endClassroom(this.features.classroomInfo?.lesson_id, this.features.classroomInfo?.tea_id);
+        this.features.classroomWorkspace = null;
+        this.message = '结束课堂请求已提交';
+      } else if (action.type === 'material-end') {
+        await this.features.finishClassroomMaterial(action.params);
+        this.message = '讲义材料发送结束请求已提交';
+      } else if (action.type === 'moral-praise-save') {
+        await this.features.saveMoralPraiseWarn(action.entry);
+        this.message = '表扬警示已保存';
+      } else if (action.type === 'moral-template-delete') {
+        await this.features.deleteMoralTemplate(action.tmpId);
+        this.message = `模板 ${action.tmpId} 已删除`;
+      }
+    });
+  }
+
   get featureClasses() { return this.features?.classes || []; }
   get selectedFeatureClass() { return this.featureClasses[this.featureClassIndex] || null; }
   get evaluationClasses() {
@@ -249,6 +331,19 @@ class App {
     for (const item of this.features?.evalOptions || []) if (!byId.has(Number(item.class_id))) byId.set(Number(item.class_id), item);
     return [...byId.values()];
   }
+  get browseRows() {
+    const f = this.features;
+    if (this.browsePage === 'handouts') return f?.handouts || [];
+    if (this.browsePage === 'tasks') return f?.tasks || [];
+    if (this.browsePage === 'exams') return f?.exams || [];
+    if (this.browsePage === 'lesson-analysis') return f?.lessonAnalyses || [];
+    if (this.browsePage === 'moral') return f?.moralEvaluations || [];
+    if (this.browsePage === 'moral-templates') return f?.moralTemplates || [];
+    if (this.browsePage === 'moral-praise') return f?.moralPraiseWarn || [];
+    if (this.browsePage === 'moral-settings') return [];
+    return [];
+  }
+
   get featureRows() {
     if (this.featurePage === 'classes') return this.featureClasses;
     if (this.featurePage === 'students') return this.features?.students || [];
@@ -291,6 +386,50 @@ class App {
     });
   }
 
+  async loadBrowsePage() {
+    if (!this.features) return true;
+    const f = this.features;
+    return this.operation(async () => {
+      this.browseIndex = 0;
+      if (this.browsePage === 'handouts') { await f.loadHandouts(); this.message = `讲义 ${f.handouts.length} 项`; }
+      else if (this.browsePage === 'tasks') { await f.loadTasks(); this.message = `作业 ${f.tasks.length} 项`; }
+      else if (this.browsePage === 'exams') { await f.loadExams(); this.message = `考试 ${f.exams.length} 项`; }
+      else if (this.browsePage === 'lesson-analysis') {
+        const teaId = await f.loadTeacherId();
+        await f.loadLessonAnalyses({ teaId });
+        this.message = `课堂分析 ${f.lessonAnalyses.length} 条`;
+      } else if (this.browsePage === 'moral') {
+        const teaId = await f.loadTeacherId();
+        await f.loadMoralEvaluations({ teaId });
+        this.message = `德育考评 ${f.moralEvaluations.length} 条`;
+      } else if (this.browsePage === 'moral-templates') { await f.loadMoralTemplates(); this.message = `德育模板 ${f.moralTemplates.length} 项`; }
+      else if (this.browsePage === 'moral-praise') { await f.loadMoralPraiseWarn(); this.message = `表扬警示 ${f.moralPraiseWarn.length} 条`; }
+      else if (this.browsePage === 'moral-settings') { await f.loadMoralSettings(); this.message = '德育设置已读取'; }
+    });
+  }
+
+  async handleBrowse(str, key = {}) {
+    if (this.busy) return true;
+    const rows = this.browseRows;
+    if (key.name === 'up' || str === 'k') this.browseIndex = Math.max(0, this.browseIndex - 1);
+    else if (key.name === 'down' || str === 'j') this.browseIndex = Math.min(Math.max(0, rows.length - 1), this.browseIndex + 1);
+    else if (['1', '2', '3', '4', '5', '6', '7'].includes(str)) {
+      this.browsePage = ['', 'handouts', 'tasks', 'exams', 'lesson-analysis', 'moral', 'moral-templates', 'moral-praise'][Number(str)];
+      return this.loadBrowsePage();
+    }
+    else if (str === 'r') return this.loadBrowsePage();
+    else if (str === 'm' && this.browsePage === 'moral-templates') {
+      const row = rows[this.browseIndex];
+      if (!row) this.message = '请先选择模板';
+      else {
+        this.confirmAction = { type: 'moral-template-delete', tmpId: row.tmp_id };
+        this.message = `确认删除模板「${row.tmp_name}」？此操作不可撤销，按 y 确认 / n 取消`;
+      }
+    }
+    else if (str === 'b') { this.page = 'score'; this.message = '返回学生评分'; }
+    return true;
+  }
+
   async handleFeatures(str, key = {}) {
     if (this.busy) return true;
     const rows = this.featureRows;
@@ -326,17 +465,22 @@ class App {
       if (this.features.report) return this.queryEvaluation();
     }
     else if ((key.name === 'return' || key.name === 'enter') && this.featurePage === 'classes' && this.selectedFeatureClass) { this.featurePage = 'students'; return this.loadFeaturePage(); }
-    else if ((key.name === 'return' || key.name === 'enter') && this.featurePage === 'classroom' && !this.features.classroomInfo) {
+    else if ((key.name === 'return' || key.name === 'enter') && this.featurePage === 'classroom' && !this.features.classroomWorkspace) {
       const row = rows[this.featureIndex];
       if (!row) this.message = '请先选择上课班级';
       else {
-        this.featureClassIndex = this.featureIndex;
-        return this.operation(async () => {
-          const info = await this.features.loadClassroomInfo(Number(row.class_id), Number(row.subject_id));
-          this.featureIndex = 0;
-          this.message = `课堂信息已读取 · ${info.lesson_id ? '课堂 ID 已就绪' : '暂无课堂 ID'}`;
-        });
+        this.classroomSelection = row;
+        this.confirmAction = { type: 'classroom-start' };
+        this.message = `确认后将读取并初始化「${row.class_name}」课堂工作台，继续？按 y 确认 / n 取消`;
       }
+    }
+    else if (str === 'x' && this.featurePage === 'classroom' && this.features.classroomWorkspace) {
+      this.confirmAction = { type: 'classroom-end' };
+      this.message = '确认结束当前课堂？按 y 确认 / n 取消';
+    }
+    else if (str === 'a' && this.featurePage === 'classroom' && this.features.classroomWorkspace) {
+      this.confirmAction = { type: 'classroom-analysis' };
+      this.message = '确认生成当前课堂分析？按 y 确认 / n 取消';
     }
     else if ((key.name === 'return' || key.name === 'enter') && this.featurePage === 'evaluation' && this.features.report && rows[this.featureIndex]) return this.openFeatureDetail();
     else if ((key.name === 'return' || key.name === 'enter') && this.featurePage === 'evaluation' && !this.features.report) {

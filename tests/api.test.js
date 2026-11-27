@@ -69,7 +69,8 @@ test('feature queries build documented requests and load report details', async 
   const client = { request: async (url, opts = {}) => {
     calls.push({ url, opts });
     if (url.endsWith('/classroom/class/list/')) return { class_list: [{ class_id: 3, class_name: '三班', subject_id: 7, subject_name: '数学' }] };
-    if (url.endsWith('/classroom/lesson/info/')) return { lesson_id: 99, tea_client_id: 'web' };
+    if (url.endsWith('/classroom/lesson/info/')) return { lesson_id: 99, tea_client_id: 'web', date: '2026-11-27', study_type: 1, object_id: 0, ip_ads: '' };
+    if (url.endsWith('/classroom/index/')) return { info: { lesson_id: 99 }, handouts_list: [], task_list: [], exam_list: [], permission: [] };
     if (url.endsWith('/inlesson/online/stu/list/')) return { stu_list: [{ stu_id: 8, stu_name: '小明', online_status: 1 }] };
     if (url.endsWith('/class/list/')) return { class_list: [{ id: 3, name: '三班' }] };
     if (url.endsWith('/stu/list/')) return { stu_list: [{ stu_id: 8, stu_name: '小明' }] };
@@ -84,6 +85,8 @@ test('feature queries build documented requests and load report details', async 
   await store.loadEvaluationOptions();
   await store.loadClassroomClasses();
   const classroom = await store.loadClassroomInfo(3, 7);
+  const workspace = await store.loadClassroomWorkspace({ classId: 3, subjectId: 7, lessonId: classroom.lesson_id, date: classroom.date, studyType: classroom.study_type, objectId: classroom.object_id, ipAds: classroom.ip_ads, teaClientId: classroom.tea_client_id });
+  assert.equal(workspace.info.lesson_id, 99);
   await store.loadOnlineStudents(classroom.lesson_id);
   const report = await store.loadEvaluation({ classId: 3, sort: 'score_desc' });
   await store.loadEvaluationDetail('student', report.student_list[0]);
@@ -95,14 +98,17 @@ test('feature queries build documented requests and load report details', async 
   assert.equal(store.classroomClasses[0].class_id, 3);
   assert.equal(store.classroomInfo.lesson_id, 99);
   assert.equal(store.onlineStudents[0].online_status, 1);
-  assert.deepEqual(calls.slice(3, 6).map(call => call.url), [
+  assert.deepEqual(calls.slice(3, 7).map(call => call.url), [
     '/tea/test/classroom/class/list/',
     '/tea/test/classroom/lesson/info/',
+    '/tea/test/classroom/index/',
     '/tea/test/inlesson/online/stu/list/',
   ]);
   assert.deepEqual(calls[3].opts, {});
   assert.deepEqual(calls[4].opts.params, { class_id: 3, subject_id: 7 });
-  assert.deepEqual(calls[5].opts.params, { lesson_id: 99 });
+  assert.deepEqual(calls[5].opts.params, { class_id: 3, subject_id: 7, lesson_id: 99, date: '2026-11-27', study_type: 1, object_id: 0, ip_ads: '' });
+  assert.deepEqual(calls[5].opts.body, { tea_client_id: 'web' });
+  assert.deepEqual(calls[6].opts.params, { lesson_id: 99 });
 });
 
 test('real API feature pages navigate, query, sort, open details and return safely', async () => {

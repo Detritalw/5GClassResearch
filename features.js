@@ -19,6 +19,29 @@ class FeatureStore {
     this.classroomClasses = [];
     this.classroomInfo = null;
     this.onlineStudents = [];
+    this.classroomWorkspace = null;
+    this.classroomHandouts = [];
+    this.classroomTasks = [];
+    this.classroomExams = [];
+    this.classroomPermissions = [];
+    this.handouts = [];
+    this.tasks = [];
+    this.exams = [];
+    this.lessonAnalyses = [];
+    this.lessonAnalysisDetail = null;
+    this.moralEvaluations = [];
+    this.moralTemplates = [];
+    this.moralPraiseWarn = [];
+    this.moralSettings = null;
+    this.teaId = 0;
+  }
+
+  async loadTeacherId() {
+    if (this.teaId) return this.teaId;
+    const info = await this.client.request('/tea/test/teaching/tea/info/');
+    if (!info?.id) throw new ApiError('教师信息缺少教师 ID');
+    this.teaId = info.id;
+    return this.teaId;
   }
 
   async loadClasses() {
@@ -47,6 +70,106 @@ class FeatureStore {
     this.onlineStudents = [];
     return this.classroomInfo;
   }
+
+  async loadClassroomWorkspace({ classId, subjectId, lessonId, date, studyType, objectId, ipAds, teaClientId }) {
+    if (!classId || !subjectId || !lessonId || !teaClientId) throw new ApiError('课堂初始化缺少已确认的课堂参数');
+    const data = await this.client.request('/tea/test/classroom/index/', {
+      params: { class_id: classId, subject_id: subjectId, lesson_id: lessonId, date, study_type: studyType, object_id: objectId, ip_ads: ipAds },
+      body: { tea_client_id: teaClientId },
+    });
+    if (!data?.info || typeof data.info !== 'object') throw new ApiError('课堂工作台响应缺少 info');
+    this.classroomWorkspace = data;
+    this.classroomInfo = data.info;
+    this.classroomHandouts = Array.isArray(data.handouts_list) ? data.handouts_list : [];
+    this.classroomTasks = Array.isArray(data.task_list) ? data.task_list : [];
+    this.classroomExams = Array.isArray(data.exam_list) ? data.exam_list : [];
+    this.classroomPermissions = Array.isArray(data.permission) ? data.permission : [];
+    return data;
+  }
+
+  async finishClassroomMaterial({ objectId, lessonId, fileType }) {
+    if (!objectId || !lessonId || !fileType) throw new ApiError('结束讲义发送缺少必需参数');
+    return this.client.request('/tea/test/classroom/handouts/send_material/end/', { params: { object_id: objectId, lesson_id: lessonId, file_type: fileType } });
+  }
+
+  async endClassroom(lessonId, userId) {
+    if (!lessonId || !userId) throw new ApiError('结束课堂缺少课堂或用户 ID');
+    return this.client.request('/tea/test/inlesson/down/', { params: { lesson_id: lessonId, user_id: userId } });
+  }
+
+  async makeClassroomAnalysis(lessonId) {
+    if (!lessonId) throw new ApiError('生成课堂分析缺少课堂 ID');
+    return this.client.request('/tea/test/inlesson/make_lesson_analysis/', { body: { lesson_id: lessonId } });
+  }
+
+  async loadHandouts({ catalogId = 0, bookId = 0, curPage = 1, perPage = 12, status = 2 } = {}) {
+    const data = await this.client.request('/tea/test/teaching/handouts/info/list/', { params: { catalog_id: catalogId, book_id: bookId, per_page: perPage, cur_page: curPage, status } });
+    this.handouts = checkedArray(data, 'object_list', '讲义列表');
+    return this.handouts;
+  }
+
+  async loadTasks({ catalogId = 0, bookId = 0, curPage = 1, perPage = 12, publishStatus = 3 } = {}) {
+    const data = await this.client.request('/tea/test/teaching/task/info/list/', { params: { catalog_id: catalogId, book_id: bookId, per_page: perPage, cur_page: curPage, publish_status: publishStatus } });
+    this.tasks = checkedArray(data, 'object_list', '作业列表');
+    return this.tasks;
+  }
+
+  async loadExams({ curPage = 1, perPage = 12 } = {}) {
+    const data = await this.client.request('/tea/test/teaching/exam/info/list/', { params: { per_page: perPage, cur_page: curPage } });
+    this.exams = checkedArray(data, 'exam_list', '考试列表');
+    return this.exams;
+  }
+
+  async loadLessonAnalyses({ gradeId = 0, clsId = 0, subjectId = 0, teaId, lessonType = -1, startDate = '', endDate = '', curPage = 1, perPage = 10, stageId = 0 }) {
+    if (!teaId) throw new ApiError('缺少教师 ID，无法查询课堂分析');
+    const data = await this.client.request('/tea/lesson_analysis/list/', { body: { grade_id: gradeId, cls_id: clsId, subject_id: subjectId, tea_id: teaId, lesson_type: lessonType, lesson_start_date: startDate, lesson_end_date: endDate, per_page: perPage, cur_page: curPage, stage_id: stageId } });
+    this.lessonAnalyses = checkedArray(data, 'lesson_list', '课堂分析列表');
+    return this.lessonAnalyses;
+  }
+
+  async loadLessonAnalysisDetail(analysisId) {
+    if (!analysisId) throw new ApiError('请选择课堂分析记录');
+    this.lessonAnalysisDetail = await this.client.request('/tea/lesson_analysis/detail/', { params: { lesson_analysis_id: analysisId } });
+    if (!this.lessonAnalysisDetail || typeof this.lessonAnalysisDetail !== 'object') throw new ApiError('课堂分析详情响应格式不符合预期');
+    return this.lessonAnalysisDetail;
+  }
+
+  async loadMoralEvaluations({ type = 0, teaId, beginTime = '', endTime = '', curPage = 1, perPage = 10 } = {}) {
+    if (!teaId) throw new ApiError('缺少教师 ID，无法查询德育考评');
+    const data = await this.client.request('/moral/evaluate/list/', { params: { type, tea_id: teaId, begin_time: beginTime, end_time: endTime, cur_page: curPage, per_page: perPage } });
+    this.moralEvaluations = checkedArray(data, 'evaluate_list', '德育考评列表');
+    return this.moralEvaluations;
+  }
+
+  async loadMoralTemplates({ name = '', curPage = 1, perPage = 10 } = {}) {
+    const data = await this.client.request('/moral/temp/list/', { params: { name, cur_page: curPage, per_page: perPage } });
+    this.moralTemplates = checkedArray(data, 'tmp_list', '德育模板列表');
+    return this.moralTemplates;
+  }
+
+  async loadMoralPraiseWarn({ type = 0, clsId = 0, beginTime = '', endTime = '', curPage = 1, perPage = 10 } = {}) {
+    const data = await this.client.request('/moral/praise_warn/list/', { params: { type, cls_id: clsId, begin_time: beginTime, end_time: endTime, cur_page: curPage, per_page: perPage } });
+    this.moralPraiseWarn = checkedArray(data, 'pw_list', '表扬警示列表');
+    return this.moralPraiseWarn;
+  }
+
+  async loadMoralSettings() {
+    const data = await this.client.request('/moral/set/get/');
+    if (!data?.set_info) throw new ApiError('德育设置响应格式不符合预期');
+    this.moralSettings = data;
+    return data;
+  }
+
+  async saveMoralPraiseWarn(entry) {
+    if (!entry || typeof entry !== 'object') throw new ApiError('表扬警示内容无效');
+    return this.client.request('/moral/praise_warn/save/', { body: entry });
+  }
+
+  async deleteMoralTemplate(tmpId) {
+    if (!tmpId) throw new ApiError('请选择要删除的模板');
+    return this.client.request('/moral/temp/delete/', { params: { tmp_id: tmpId } });
+  }
+
 
   async loadOnlineStudents(lessonId) {
     if (!lessonId) throw new ApiError('课堂信息中缺少课堂 ID');

@@ -53,6 +53,40 @@ test('main content tabs expose and open real business modules', async () => {
   }
 });
 
+test('browse tabs load teaching modules and require delete confirmation', async () => {
+  const calls = [];
+  const store = new DemoStore();
+  store.client = { request: async (path, options = {}) => {
+    calls.push({ path, options });
+    if (path.endsWith('/tea/info/')) return { id: 88 };
+    if (path.includes('/handouts/info/list/')) return { object_list: [{ tea_handouts_id: 5, name: '测试讲义' }] };
+    if (path.includes('/task/info/list/')) return { object_list: [{ name: '测试作业', publish_status: 2 }] };
+    if (path.includes('/exam/info/list/')) return { exam_list: [{ id: 9, name: '测试考试' }] };
+    if (path.endsWith('/lesson_analysis/list/')) return { lesson_list: [{ lesson_analysis_id: 31, class_name: '一班' }] };
+    if (path.endsWith('/moral/evaluate/list/')) return { evaluate_list: [{ eid: 6, e_name: '周考评', date: '2026-11-01' }] };
+    if (path.endsWith('/moral/temp/list/')) return { tmp_list: [{ tmp_id: 12, tmp_name: '纪律模板', status: 1 }] };
+    if (path.endsWith('/moral/praise_warn/list/')) return { pw_list: [{ pw_id: 3, cls_name: '一班', desc: '主动发言' }] };
+    if (path.endsWith('/moral/temp/delete/')) return {};
+    throw new Error(path);
+  } };
+  const app = new App(store);
+  app.live = true;
+  app.features = new (require('../features').FeatureStore)(store.client);
+  await app.handle('g');
+  assert.equal(app.page, 'browse');
+  assert.equal(app.browseRows[0].name, '测试讲义');
+  await app.handle('6');
+  assert.equal(app.browseRows[0].tmp_name, '纪律模板');
+  await app.handle('m');
+  assert.match(app.message, /不可撤销/);
+  await app.handle('y');
+  assert.match(app.message, /已删除/);
+  const deleteCall = calls.find(call => call.path.endsWith('/moral/temp/delete/'));
+  assert.ok(deleteCall, 'template delete call missing');
+  app.handle('b');
+  assert.equal(app.page, 'score');
+});
+
 test('API workspace navigates the catalog and blocks unsafe calls', async () => {
   const store = new DemoStore();
   store.client = { catalogRequest: async () => ({ ok: true }) };
@@ -77,7 +111,8 @@ test('business tabs navigate classroom selection and load online students read-o
   store.client = { request: async (path, options = {}) => {
     calls.push({ path, options });
     if (path.endsWith('/classroom/class/list/')) return { class_list: [{ class_id: 20, class_name: '一班', subject_id: 3, subject_name: '数学' }] };
-    if (path.endsWith('/classroom/lesson/info/')) return { lesson_id: 99, tea_client_id: 'web' };
+    if (path.endsWith('/classroom/lesson/info/')) return { lesson_id: 99, tea_client_id: 'web', date: '2026-11-27', study_type: 1, object_id: 0, ip_ads: '' };
+    if (path.endsWith('/classroom/index/')) return { info: { lesson_id: 99, class_name: '一班', tea_id: 5, online_num: 1 }, handouts_list: [], task_list: [], exam_list: [], permission: [] };
     if (path.endsWith('/inlesson/online/stu/list/')) return { stu_list: [{ stu_id: 7, stu_name: '测试学生', online_status: 1 }] };
     throw new Error(path);
   } };
@@ -92,7 +127,10 @@ test('business tabs navigate classroom selection and load online students read-o
   assert.equal(app.featurePage, 'classroom');
   assert.match(app.render(), /上课/);
   await app.handle('', { name: 'return' });
+  assert.match(app.message, /按 y 确认/);
+  await app.handle('y');
   assert.equal(app.features.classroomInfo.lesson_id, 99);
+  assert.equal(app.features.classroomWorkspace.info.class_name, '一班');
   assert.match(app.render(), /课堂 ID 99/);
   await app.handle('r');
   assert.equal(app.features.onlineStudents.length, 1);
@@ -102,10 +140,14 @@ test('business tabs navigate classroom selection and load online students read-o
     '/tea/study/new/class/list/v2/',
     '/tea/test/classroom/class/list/',
     '/tea/test/classroom/lesson/info/',
+    '/tea/test/classroom/index/',
     '/tea/test/inlesson/online/stu/list/',
+
   ]);
   assert.deepEqual(calls[3].options.params, { class_id: 20, subject_id: 3 });
-  assert.deepEqual(calls[4].options.params, { lesson_id: 99 });
+  assert.deepEqual(calls[4].options.params, { class_id: 20, subject_id: 3, lesson_id: 99, date: '2026-11-27', study_type: 1, object_id: 0, ip_ads: '' });
+  assert.deepEqual(calls[4].options.body, { tea_client_id: 'web' });
+  assert.deepEqual(calls[5].options.params, { lesson_id: 99 });
 });
 
 test('single score requires confirmation and supports cancel', () => {
