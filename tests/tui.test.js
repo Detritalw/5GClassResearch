@@ -5,6 +5,24 @@ const { App, clip } = require('../tui');
 const { DemoStore } = require('./demo-store');
 const keys = (app, ...values) => values.forEach(value => typeof value === 'string' ? app.handle(value) : app.handle('', value));
 
+test('API workspace navigates the catalog and blocks unsafe calls', async () => {
+  const store = new DemoStore();
+  store.client = { catalogRequest: async () => ({ ok: true }) };
+  const app = new App(store);
+  app.live = true;
+  app.handle('w');
+  assert.match(app.render(), /API 工作台/);
+  assert.match(app.render(), /接口定义/);
+  const before = app.catalogIndex;
+  app.handle('', { name: 'down' });
+  assert.equal(app.catalogIndex, before + 1);
+  app.catalogIndex = 0;
+  await app.handle('', { name: 'return' });
+  assert.match(app.message, /只读|参数|请求模式/);
+  app.handle('b');
+  assert.equal(app.page, 'score');
+});
+
 test('single score requires confirmation and supports cancel', () => {
   const app = new App(new DemoStore());
   keys(app, '+');

@@ -6,6 +6,7 @@ const readline = require('node:readline');
 const { render, clip } = require('./ui');
 const { ApiClient, RealStore } = require('./api');
 const { authenticate } = require('./login');
+const apiCatalog = require('./api-catalog.json').entries;
 const { mouseInput, ENABLE_MOUSE, DISABLE_MOUSE } = require('./mouse');
 
 const signed = value => value >= 0 ? `+${value}` : String(value);
@@ -26,6 +27,10 @@ class App {
     this.pending = null;
     this.input = null;
     this.message = this.live ? '真实 API · 本周评分 · 按 r 刷新' : '测试数据';
+    this.page = 'score';
+    this.catalogIndex = 0;
+    this.catalogFilter = '';
+    this.catalogResult = '';
   }
 
   get className() { return [...this.store.classes.keys()][this.classIndex]; }
@@ -82,14 +87,14 @@ class App {
     if (action === 'cancel') return this.handle('', { name: 'escape' });
     if (action === 'continue') return this.handle('', { name: 'return' });
     if (this.pending || this.input !== null) return true;
-    if (action === 'key') return this.handle(data === 'tab' ? '' : data, data === 'tab' ? { name: 'tab' } : {});
+    if (action === 'key') return this.handle(data, data === 'tab' ? { name: 'tab' } : {});
     if (action === 'class') return this.chooseClass(data);
     if (action === 'subject') return this.chooseSubject(data);
     if (action === 'student' || action === 'check') {
       this.cursor = data;
       if (action === 'check') return this.handle(' ');
     }
-    if (action === 'list') this.history = false;
+    if (action === 'list') { this.page = 'score'; this.history = false; }
     if (action === 'history' && !this.history) return this.handle('h');
     return true;
   }
@@ -122,6 +127,20 @@ class App {
       return true;
     }
     if (str === 'q' || str === 'Q') return false;
+    if (str === 'b' && this.page !== 'score') { this.page = 'score'; this.message = '返回学生评分'; return true; }
+    if (str === 'w' && this.live) { this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true; }
+    if (this.page === 'workspace') {
+      const visible = apiCatalog.filter(e => !this.catalogFilter || `${e.id} ${e.module} ${e.template}`.toLowerCase().includes(this.catalogFilter.toLowerCase()));
+      if (key.name === 'down' || str === 'j') this.catalogIndex = Math.min(Math.max(0, visible.length - 1), this.catalogIndex + 1);
+      else if (key.name === 'up' || str === 'k') this.catalogIndex = Math.max(0, this.catalogIndex - 1);
+      else if (key.name === 'return' || key.name === 'enter') {
+        const entry = visible[this.catalogIndex];
+        if (!entry) this.message = '目录中没有可选接口';
+        else if (entry.methods?.length !== 1 || entry.methods[0] !== 'GET' || entry.risk !== 'read' || !['teacher', 'public'].includes(entry.origin) || /\{[^}]+\}/.test(entry.template)) this.message = `${entry.id} · 只读/参数/请求模式未满足安全执行条件`;
+        else return this.operation(async () => { const data = await this.store.client.catalogRequest(entry); this.catalogResult = JSON.stringify(data, null, 2).slice(0, 5000); this.message = `${entry.id} · 只读请求完成`; });
+      } else if (str === '/' ) { this.catalogFilter = ''; this.catalogIndex = 0; this.message = '目录筛选已清空'; }
+      return true;
+    }
     if (str === 'r' && this.live) return this.refresh();
     if (str === 't') this.theme = this.theme === 'dark' ? 'light' : 'dark';
     else if (str === 'c') {

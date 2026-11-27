@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 const { randomUUID } = require('node:crypto');
+const CATALOG_READ_ALLOWLIST = new Set(['COMMON_SCHOOL_LIST', 'COMMON_SCHOOL_GRADE', 'COMMON_SCHOOL_SUBJECT', 'TEACHING_CURRENT_CATALOG', 'GET_TEA_INFO', 'GET_TEA_STAGE', 'GET_PROVINCES', 'RS_GET_QERROR_TYPE', 'MORAL_PRAISE_WARN_CLS_LIST', 'MORAL_SET_GET', 'MORAL_SET_TEA_LIST']);
 
 class ApiError extends Error {
   constructor(message, code, uncertain = false) {
@@ -43,6 +44,20 @@ class ApiClient {
       throw new ApiError(result.message || '服务端拒绝请求', result.error);
     }
     return result.data;
+  }
+
+  async catalogRequest(entry, { params = {}, body, allowWrite = false } = {}) {
+    if (!entry || typeof entry.template !== 'string' || !entry.template.startsWith('/')) throw new ApiError('接口目录项无效');
+    const method = entry.methods?.length === 1 ? entry.methods[0] : '';
+    if (method !== 'GET') throw new ApiError('仅支持方法明确的 GET 读取接口');
+    if (entry.risk !== 'read' || !CATALOG_READ_ALLOWLIST.has(entry.id)) throw new ApiError('此接口未列入已核对的只读允许清单');
+    if (!['teacher', 'public'].includes(entry.origin)) throw new ApiError('此接口使用特殊域名或请求封装，暂不支持通用调用');
+    const { publicApi, origin } = entry;
+    if (origin && !['teacher', 'public'].includes(origin)) throw new ApiError('此接口使用特殊域名或请求封装，暂不支持通用调用');
+    if (/\{[^}]+\}/.test(entry.template)) throw new ApiError('此接口需要业务参数，工作台暂不猜测参数值');
+    const [route, query = ''] = entry.template.split('?');
+    const merged = { ...Object.fromEntries(new URLSearchParams(query)), ...(entry.staticParams || {}), ...params };
+    return this.request(route, { publicApi: publicApi ?? origin === 'public', params: merged, ...(method === 'POST' ? { body } : {}) });
   }
 
   async login(credentials) {

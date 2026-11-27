@@ -92,7 +92,29 @@ class Canvas {
   }
 }
 
+function renderWorkspace(app, width = 100, height = 30) {
+  app.hits = [];
+  const t = themes[app.theme], canvas = new Canvas(width, height, t);
+  if (width < 64 || height < 20) { canvas.text(1, 0, '请将终端放大至至少 64 列 × 20 行；按 q 退出。', t.accent); return canvas.output(); }
+  const entries = require('./api-catalog.json').entries;
+  const rows = Math.max(1, height - 11), start = Math.max(0, Math.min(app.catalogIndex - Math.floor(rows / 2), entries.length - rows));
+  canvas.text(2, 1, '5G 高效课堂 / API 工作台', t.accent, null, true);
+  canvas.text(2, 2, '仅开放 allowlist 中已核对的无参数 GET；其余接口只展示目录证据。', t.dim);
+  canvas.text(2, 3, `接口定义 ${entries.length} 项 · 当前选中 ${app.catalogIndex + 1}/${entries.length}`, t.muted);
+  canvas.text(2, 5, '↑↓ / j k 选择 · Enter 查询（仅只读）· / 清筛选 · b 返回评分 · q 退出', t.dim);
+  entries.slice(start, start + rows).forEach((e, i) => {
+    const idx = start + i, active = idx === app.catalogIndex, safe = e.methods?.length === 1 && e.methods[0] === 'GET' && e.risk === 'read' && ['teacher', 'public'].includes(e.origin) && !/\{[^}]+\}/.test(e.template);
+    const line = `${active ? '›' : ' '} ${safe ? 'READ' : '目录'} ${e.module}  ${e.id}  ${e.template}`;
+    canvas.text(2, 7 + i, clip(line, width - 5), active ? t.accent : safe ? t.fg : t.muted, null, active);
+  });
+  canvas.text(2, height - 3, app.message, t.good);
+  if (app.catalogResult) canvas.text(2, height - 2, `结果：${clip(app.catalogResult.replace(/\\s+/g, ' '), width - 10)}`, t.dim);
+  canvas.text(2, height - 1, '接口参数和调用证据：docs/全量接口目录.md · api-catalog.json', t.muted);
+  return canvas.output();
+}
+
 function render(app, width = 100, height = 30) {
+  if (app.page === 'workspace') return renderWorkspace(app, width, height);
   app.hits = [];
   app.classRegion = null;
   app.subjectRegion = null;
@@ -117,7 +139,8 @@ function render(app, width = 100, height = 30) {
     for (let y = 0; y < height - 1; y++) canvas.text(27, y, '│', t.border);
     canvas.text(3, 1, '✦ 5G 课堂', t.accent, null, true);
     button(3, 3, '学生评分', 'list');
-    button(3, 4, '评分记录  [h]', 'history');
+    button(3, 4, 'API 工作台  [w]', 'key', 'w');
+    button(3, 5, '评分记录  [h]', 'history');
     canvas.text(3, 6, '班级 ›  [c 切换]', t.muted);
     const classRows = Math.max(1, Math.min(4, Math.floor((height - 15) / 2)));
     const classStart = Math.max(0, app.classIndex - classRows + 1);

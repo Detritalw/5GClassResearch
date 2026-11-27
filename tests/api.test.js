@@ -38,6 +38,19 @@ async function setup() {
   return f;
 }
 
+test('catalog runner allows only confirmed safe GET endpoints', async () => {
+  const f = fixture();
+  const entry = { id: 'GET_TEA_INFO', origin: 'teacher', methods: ['GET'], risk: 'read', template: '/tea/test/teaching/tea/info/' };
+  const data = await f.client.catalogRequest(entry);
+  assert.equal(data.tea_name, '测试教师');
+  assert.equal(f.requests[0].options.method, 'GET');
+  await assert.rejects(f.client.catalogRequest({ ...entry, methods: ['POST'] }), /仅支持方法明确的 GET/);
+  await assert.rejects(f.client.catalogRequest({ ...entry, risk: 'write' }), /允许清单/);
+  await assert.rejects(f.client.catalogRequest({ ...entry, id: 'UNREVIEWED' }), /允许清单/);
+  await assert.rejects(f.client.catalogRequest({ ...entry, origin: 'ai' }), /特殊域名/);
+  await assert.rejects(f.client.catalogRequest({ ...entry, template: '/path/{id}/' }), /需要业务参数/);
+});
+
 test('real API initialization, selection, confirmed submission and server refresh', async () => {
   const { app, requests } = await setup();
   assert.equal(app.students[0].scores.数学, 4);
