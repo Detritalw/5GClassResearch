@@ -8,6 +8,7 @@ const { ApiClient, RealStore } = require('./api');
 const { authenticate } = require('./login');
 const { loadSession, saveSession, clearSession } = require('./session-store');
 const apiCatalog = require('./api-catalog.json').entries;
+const { FeatureStore } = require('./features');
 const { mouseInput, ENABLE_MOUSE, DISABLE_MOUSE } = require('./mouse');
 
 const signed = value => value >= 0 ? `+${value}` : String(value);
@@ -32,6 +33,15 @@ class App {
     this.catalogIndex = 0;
     this.catalogFilter = '';
     this.catalogResult = '';
+    this.features = this.live ? new FeatureStore(store.client) : null;
+    this.featurePage = 'classes';
+    this.featureIndex = 0;
+    this.featureClassIndex = 0;
+    this.featureClassIndex = 0;
+    this.featureType = 'student';
+    this.evalKeyword = '';
+    this.evalSortIndex = 0;
+    this.featureDetail = false;
   }
 
   get className() { return [...this.store.classes.keys()][this.classIndex]; }
@@ -68,6 +78,36 @@ class App {
   }
 
   mouse(event) {
+    if (this.page === 'features') {
+      if (this.busy) return true;
+      if (event.action !== 'click') {
+        const region = this.featureTableRegion;
+        if (region && event.x >= region.x && event.x < region.x + region.w && event.y >= region.y && event.y < region.y + region.h) {
+          const step = event.action === 'up' ? -1 : 1;
+          this.featureIndex = Math.max(0, Math.min(this.featureRows.length - 1, this.featureIndex + step * 3));
+        }
+        return true;
+      }
+      const hit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
+      if (hit?.action === 'feature-tab') {
+        this.featurePage = hit.data; this.featureDetail = false;
+        if (hit.data === 'evaluation') this.features.report = null;
+        return this.loadFeaturePage();
+      }
+      if (hit?.action === 'feature-row') {
+        this.featureIndex = hit.data;
+        if (this.featurePage === 'classes') { this.featureClassIndex = hit.data; this.featurePage = 'students'; return this.loadFeaturePage(); }
+        if (this.featurePage === 'evaluation' && !this.features.report) {
+          this.featureClassIndex = hit.data;
+          return this.handleFeatures('', { name: 'return' });
+        }
+        if (this.featurePage === 'evaluation' && this.features.report && !this.featureDetail) return this.openFeatureDetail();
+      }
+      if (hit?.action === 'feature-toggle') { this.featureType = this.featureType === 'student' ? 'group' : 'student'; this.featureIndex = 0; return true; }
+      if (hit?.action === 'feature-back') { if (this.featureDetail) this.featureDetail = false; else this.page = 'score'; return true; }
+      if (hit?.action === 'feature-key') return this.handle(hit.data, {});
+      return true;
+    }
     if (this.busy) return true;
     const contains = r => r && event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h;
     if (event.action !== 'click') {
@@ -88,7 +128,10 @@ class App {
     if (action === 'cancel') return this.handle('', { name: 'escape' });
     if (action === 'continue') return this.handle('', { name: 'return' });
     if (this.pending || this.input !== null) return true;
-    if (action === 'key') return this.handle(data, data === 'tab' ? { name: 'tab' } : {});
+    if (action === 'key') {
+      if (data === 'f' && this.live) { this.page = 'features'; this.featurePage = 'classes'; this.featureDetail = false; return this.loadFeaturePage(); }
+      return this.handle(data, { name: data === 'tab' ? 'tab' : '' });
+    }
     if (action === 'class') return this.chooseClass(data);
     if (action === 'subject') return this.chooseSubject(data);
     if (action === 'student' || action === 'check') {
@@ -96,6 +139,7 @@ class App {
       if (action === 'check') return this.handle(' ');
     }
     if (action === 'list') { this.page = 'score'; this.history = false; }
+    if (action === 'features') { this.page = 'features'; this.featurePage = 'classes'; return this.loadFeaturePage(); }
     if (action === 'history' && !this.history) return this.handle('h');
     return true;
   }
@@ -128,8 +172,11 @@ class App {
       return true;
     }
     if (str === 'q' || str === 'Q') return false;
+    if (str === 'b' && this.page === 'features' && this.featureDetail) { this.featureDetail = false; this.featureIndex = this.featureClassIndex; this.message = '返回综合评价列表'; return true; }
     if (str === 'b' && this.page !== 'score') { this.page = 'score'; this.message = '返回学生评分'; return true; }
     if (str === 'w' && this.live) { this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true; }
+    if (str === 'f' && this.live) { this.page = 'features'; this.featurePage = 'classes'; this.featureDetail = false; this.featureIndex = 0; this.message = '班级与学生浏览 · 只读'; return this.loadFeaturePage(); }
+    if (this.page === 'features') return this.handleFeatures(str, key);
     if (this.page === 'workspace') {
       const visible = apiCatalog.filter(e => !this.catalogFilter || `${e.id} ${e.module} ${e.template}`.toLowerCase().includes(this.catalogFilter.toLowerCase()));
       if (key.name === 'down' || str === 'j') this.catalogIndex = Math.min(Math.max(0, visible.length - 1), this.catalogIndex + 1);
@@ -170,6 +217,107 @@ class App {
       else if (str === 's') this.input = '';
     }
     return true;
+  }
+
+  get featureClasses() { return this.features?.classes || []; }
+  get selectedFeatureClass() { return this.featureClasses[this.featureClassIndex] || null; }
+  get evaluationClasses() {
+    const byId = new Map();
+    for (const item of this.features?.evalOptions || []) if (!byId.has(Number(item.class_id))) byId.set(Number(item.class_id), item);
+    return [...byId.values()];
+  }
+  get featureRows() {
+    if (this.featurePage === 'classes') return this.featureClasses;
+    if (this.featurePage === 'students') return this.features?.students || [];
+    if (this.featurePage === 'evaluation') {
+      if (this.featureDetail) return this.features?.detail?.detail_list || [];
+      if (!this.features?.report) return this.evaluationClasses;
+      return this.features.report[`${this.featureType}_list`] || [];
+    }
+    return [];
+  }
+
+  async loadFeaturePage() {
+    if (!this.features) return true;
+    return this.operation(async () => {
+      this.featureIndex = 0;
+      if (this.featurePage === 'classes') {
+        await this.features.loadClasses();
+        this.message = `读取到 ${this.featureClasses.length} 个班级`;
+      } else if (this.featurePage === 'students') {
+        await this.features.loadStudents(this.selectedFeatureClass?.id);
+        this.message = `读取到 ${this.features.students.length} 名学生`;
+      } else if (this.featurePage === 'evaluation') {
+        await this.features.loadEvaluationOptions();
+        if (!this.selectedFeatureClass && this.features.evalOptions.length) this.featureClassIndex = 0;
+        this.message = `综合评价班级选项 ${this.features.evalOptions.length} 项 · 选班后按 Enter 查询`;
+      }
+    });
+  }
+
+  async handleFeatures(str, key = {}) {
+    if (this.busy) return true;
+    const rows = this.featureRows;
+    if (this.featureDetail) {
+      if (key.name === 'up' || str === 'k') this.featureIndex = Math.max(0, this.featureIndex - 1);
+      else if (key.name === 'down' || str === 'j') this.featureIndex = Math.min(Math.max(0, rows.length - 1), this.featureIndex + 1);
+      else if (str === 'b' || key.name === 'escape') { this.featureDetail = false; this.featureIndex = this.featureClassIndex; }
+      else if (str === 'r') return this.operation(async () => { await this.features.loadEvaluationDetail(this.featureType, this.features.report[`${this.featureType}_list`][this.featureClassIndex]); this.message = '评价明细已刷新'; });
+      return true;
+    }
+    if (key.name === 'up' || str === 'k') this.featureIndex = Math.max(0, this.featureIndex - 1);
+    else if (key.name === 'down' || str === 'j') this.featureIndex = Math.min(Math.max(0, rows.length - 1), this.featureIndex + 1);
+    else if (str === '1') { this.featurePage = 'classes'; return this.loadFeaturePage(); }
+    else if (str === '2') { this.featurePage = 'students'; return this.loadFeaturePage(); }
+    else if (str === '3') { this.featurePage = 'evaluation'; this.featureDetail = false; this.features.report = null; this.featureType = 'student'; this.featureIndex = 0; return this.loadFeaturePage(); }
+    else if (str === 'g' && this.featurePage === 'evaluation' && this.features.report) { this.featureType = this.featureType === 'student' ? 'group' : 'student'; this.featureIndex = 0; }
+    else if (str === 's' && this.featurePage === 'evaluation') {
+      this.evalSortIndex = (this.evalSortIndex + 1) % 4;
+      if (this.features.report) return this.queryEvaluation();
+    }
+    else if ((key.name === 'return' || key.name === 'enter') && this.featurePage === 'classes' && this.selectedFeatureClass) { this.featurePage = 'students'; return this.loadFeaturePage(); }
+    else if ((key.name === 'return' || key.name === 'enter') && this.featurePage === 'evaluation' && this.features.report && rows[this.featureIndex]) return this.openFeatureDetail();
+    else if ((key.name === 'return' || key.name === 'enter') && this.featurePage === 'evaluation' && !this.features.report) {
+      const selectedOption = this.evaluationClasses[this.featureIndex];
+      const option = this.features.evalOptions.find(item => Number(item.class_id) === Number(selectedOption?.class_id));
+      if (!option) this.message = '请先选班级';
+      else { this.featureClassIndex = this.featureIndex; return this.queryEvaluation(); }
+    }
+    else if (str === 'r') return this.featureDetail ? this.refreshFeatureDetail() : this.featurePage === 'evaluation' && this.features.report ? this.queryEvaluation() : this.loadFeaturePage();
+    else if (str === 'b') { this.page = 'score'; this.message = '返回学生评分'; }
+    return true;
+  }
+
+  async queryEvaluation() {
+    const selected = this.evaluationClasses[this.featureClassIndex];
+    const option = this.features.evalOptions.find(item => Number(item.class_id) === Number(selected?.class_id));
+    if (!option) { this.message = '请先选班级'; return true; }
+    return this.operation(async () => {
+      const report = await this.features.loadEvaluation({ classId: Number(option.class_id), subjectId: 0, keyword: this.evalKeyword, sort: ['score_desc', 'score_asc', 'name_asc', 'count_desc'][this.evalSortIndex] });
+      this.featureIndex = 0;
+      this.message = `${report.class_info?.name || option.class_name} · ${report.start_date} 至 ${report.end_date}`;
+    });
+  }
+
+  async refreshFeatureDetail() {
+    const row = this.features.report?.[`${this.featureType}_list`]?.[this.featureClassIndex];
+    if (!row) { this.message = '明细对象已不存在，请返回报表后重新选择'; return true; }
+    return this.operation(async () => {
+      await this.features.loadEvaluationDetail(this.featureType, row);
+      this.message = `${row.name} · ${this.features.detail.detail_list.length} 条评价明细`;
+    });
+  }
+
+  async openFeatureDetail() {
+    const row = this.featureRows[this.featureIndex];
+    if (!row) return true;
+    return this.operation(async () => {
+      await this.features.loadEvaluationDetail(this.featureType, row);
+      this.featureClassIndex = this.featureIndex;
+      this.featureDetail = true;
+      this.featureIndex = 0;
+      this.message = `${row.name} · ${this.features.detail.detail_list.length} 条评价明细`;
+    });
   }
 
   async operation(action) {

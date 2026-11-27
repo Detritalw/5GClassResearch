@@ -15,6 +15,10 @@ function fixture() {
       case '/base/account/auth/': data = { uid: 71, sessionid: 'new-session' }; break;
       case '/tea/test/teaching/tea/info/': data = { id: 10, tea_name: '测试教师' }; break;
       case '/tea/test/common/class/list/': data = { class_list: [{ id: 20, grade_name: '七年级', name: '一班', subject_list: [{ id: 3, name: '数学' }, { id: 4, name: '语文' }] }] }; break;
+      case '/tea/test/common/stu/list/': data = { stu_list: [{ stu_id: 100, stu_name: '测试学生', username: 'test' }] }; break;
+      case '/tea/study/new/class/list/v2/': data = { class_list: [{ class_id: 20, class_name: '一班', grade_name: '七年级', stage_id: 2 }] }; break;
+      case '/tea/test/common/score/summary/': data = { class_info: { id: 20, name: '一班', grade_name: '七年级' }, subject_id: 0, subject_name: '全部学科', start_date: '2026-11-01', end_date: '2026-11-27', sort: url.searchParams.get('sort'), student_list: [{ id: 100, name: '测试学生', total_score: 2 }], group_list: [], student_summary: {}, group_summary: {} }; break;
+      case '/tea/test/common/score/detail/': data = { summary: { total_score: 2 }, detail_list: [{ id: 1, add_time: '2026-11-27', score: 2, content: '表现良好' }] }; break;
       case '/tea/test/common/rank/list/':
         if (failRank) throw new Error('offline');
         data = { rank_list: [{ id: 100, name: '测试学生', score }] }; break;
@@ -57,6 +61,75 @@ test('catalog runner allows only confirmed safe GET endpoints', async () => {
   await assert.rejects(f.client.catalogRequest({ ...entry, id: 'UNREVIEWED' }), /允许清单/);
   await assert.rejects(f.client.catalogRequest({ ...entry, origin: 'ai' }), /特殊域名/);
   await assert.rejects(f.client.catalogRequest({ ...entry, template: '/path/{id}/' }), /需要业务参数/);
+});
+
+test('feature queries build documented requests and load report details', async () => {
+  const { FeatureStore } = require('../features');
+  const calls = [];
+  const client = { request: async (url, opts) => {
+    calls.push({ url, opts });
+    if (url.endsWith('/class/list/')) return { class_list: [{ id: 3, name: '三班' }] };
+    if (url.endsWith('/stu/list/')) return { stu_list: [{ stu_id: 8, stu_name: '小明' }] };
+    if (url.endsWith('/class/list/v2/')) return { class_list: [{ class_id: 3, class_name: '三班', grade_id: 7, grade_name: '七年级', stage_id: 2, subject_id: 0, subject_name: '' }] };
+    if (url.endsWith('/score/summary/')) return { class_info: { id: 3, name: '三班' }, subject_id: 0, start_date: '2026-11-01', end_date: '2026-11-27', sort: opts.params.sort, student_list: [{ id: 8, name: '小明' }], group_list: [], student_summary: { total_score: 5 }, group_summary: {} };
+    if (url.endsWith('/score/detail/')) return { summary: { total_score: 5 }, detail_list: [{ id: 1, score: 5 }] };
+    throw new Error(url);
+  } };
+  const store = new FeatureStore(client);
+  await store.loadClasses();
+  await store.loadStudents(3);
+  await store.loadEvaluationOptions();
+  const report = await store.loadEvaluation({ classId: 3, sort: 'score_desc' });
+  await store.loadEvaluationDetail('student', report.student_list[0]);
+  assert.equal(calls[3].url, '/tea/test/common/score/summary/');
+  assert.deepEqual(calls[3].opts.params, { class_id: 3, subject_id: 0, keyword: '', sort: 'score_desc' });
+  assert.deepEqual(calls[4].opts.params, { class_id: 3, subject_id: 0, start_date: '2026-11-01', end_date: '2026-11-27', type: 1, obj_id: 8 });
+  assert.equal(store.students[0].stu_name, '小明');
+});
+
+test('real API feature pages navigate, query, sort, open details and return safely', async () => {
+  const f = await setup();
+  f.app.page = 'features';
+  await f.app.loadFeaturePage();
+  assert.equal(f.app.featureRows.length, 1);
+  await f.app.handle('', { name: 'return' });
+  assert.equal(f.app.featurePage, 'students');
+  assert.match(f.app.render(), /测试学生/);
+  f.app.featurePage = 'evaluation';
+  f.app.featureIndex = 0;
+  await f.app.loadFeaturePage();
+  await f.app.handle('', { name: 'return' });
+  assert.ok(f.app.features.report);
+  await f.app.handle('s');
+  assert.equal(f.app.features.report.sort, 'score_asc');
+  await f.app.handle('', { name: 'return' });
+  assert.equal(f.app.featureDetail, true);
+  assert.match(f.app.render(), /表现良好/);
+  await f.app.handle('b');
+  assert.equal(f.app.featureDetail, false);
+  assert.equal(f.app.featurePage, 'evaluation');
+  const paths = f.requests.map(request => request.url.pathname);
+  assert.ok(paths.includes('/tea/test/common/score/summary/'));
+  assert.ok(paths.includes('/tea/test/common/score/detail/'));
+  assert.equal(f.requests.some(request => request.options.method === 'POST'), false);
+});
+
+test('feature mouse navigation opens a report row and handles empty results', async () => {
+  const f = await setup();
+  f.app.page = 'features';
+  f.app.featurePage = 'evaluation';
+  await f.app.loadFeaturePage();
+  await f.app.render();
+  await f.app.mouse({ action: 'click', x: 3, y: 9 });
+  assert.ok(f.app.features.report);
+  await f.app.render();
+  await f.app.mouse({ action: 'click', x: 3, y: 9 });
+  assert.equal(f.app.featureDetail, true);
+  const empty = new (require('../features').FeatureStore)({ request: async path => path.endsWith('/class/list/v2/') ? { class_list: [] } : { class_list: [], student_list: [], group_list: [] } });
+  await empty.loadEvaluationOptions();
+  const app = new App(f.store);
+  app.live = true; app.features = empty; app.page = 'features'; app.featurePage = 'evaluation';
+  assert.match(app.render(), /暂无数据/);
 });
 
 test('real API initialization, selection, confirmed submission and server refresh', async () => {
