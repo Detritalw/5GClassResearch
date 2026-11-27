@@ -249,25 +249,36 @@ function render(app, width = 100, height = 30) {
   button(x + 20, 3, '[刷新]', 'key', 'r');
   button(x + 29, 3, '[退出]', 'key', 'q');
   put(4, app.live ? (app.busy ? '● 真实 API · 请求处理中…' : '● 真实 API · 本周评分 · 提交将修改真实成绩') : '[测试模式] 离线数据', t.good);
-  put(6, app.history ? '评分记录 · 当前班级与学科' : '学生名单', t.fg, true);
-  const rows = height - 19;
-  app.tableRegion = { x, y: 9, w: contentWidth, h: rows };
+  const mainTabs = app.live ? [
+    ['score', '[1 评分]'], ['classes', '[2 班级/学生]'], ['evaluation', '[3 综合评价]'],
+    ['classroom', '[4 上课]'], ['history', '[5 评分记录]'], ['workspace', '[6 API 工作台]'],
+  ] : [['score', '[1 评分]'], ['history', '[2 评分记录]']];
+  let mainTabX = x;
+  for (const [id, label] of mainTabs) {
+    const active = id === 'score' && !app.history || id === 'history' && app.history;
+    canvas.text(mainTabX, 5, label, active ? t.accent : t.dim, null, active);
+    hit(mainTabX, 5, textWidth(label), 'main-tab', id);
+    mainTabX += textWidth(label) + 2;
+  }
+  put(7, app.history ? '评分记录 · 当前班级与学科' : '学生名单', t.fg, true);
+  const rows = height - 20;
+  app.tableRegion = { x, y: 10, w: contentWidth, h: rows };
   if (app.history) {
     const records = app.store.records.filter(r => r.className === app.className && r.subject === app.subject);
     put(7, `共 ${records.length} 条 · ${app.store.historyTitle || '当前学科'}`, t.muted);
-    if (!records.length) put(9, '暂无记录。按 h 返回列表，选择学生后加减分。', t.dim);
-    records.slice().reverse().slice(app.historyOffset, app.historyOffset + rows).forEach((r, i) => put(9 + i, `${r.time}  ${r.name}  ${signed(r.delta)} 分`, r.delta > 0 ? t.good : t.accent));
+    if (!records.length) put(10, '暂无记录。按 h 返回列表，选择学生后加减分。', t.dim);
+    records.slice().reverse().slice(app.historyOffset, app.historyOffset + rows).forEach((r, i) => put(10 + i, `${r.time}  ${r.name}  ${signed(r.delta)} 分`, r.delta > 0 ? t.good : t.accent));
   } else {
-    if (!app.students.length) put(9, app.busy ? '正在读取学生…' : '暂无学生或数据未加载，请按 r 刷新。', t.dim);
-    put(7, '选择   姓名              学生 ID       积分', t.muted);
+    if (!app.students.length) put(10, app.busy ? '正在读取学生…' : '暂无学生或数据未加载，请按 r 刷新。', t.dim);
+    put(8, '选择   姓名              学生 ID       积分', t.muted);
     const start = Math.max(0, app.cursor - rows + 1);
     app.students.slice(start, start + rows).forEach((student, index) => {
       const active = index + start === app.cursor;
-      hit(x, 9 + index, contentWidth, 'student', index + start);
-      hit(x + 2, 9 + index, 3, 'check', index + start);
-      if (active) canvas.fill(x, 9 + index, contentWidth, 1, t.select);
+      hit(x, 10 + index, contentWidth, 'student', index + start);
+      hit(x + 2, 10 + index, 3, 'check', index + start);
+      if (active) canvas.fill(x, 10 + index, contentWidth, 1, t.select);
       const name = student.name + ' '.repeat(Math.max(0, 14 - textWidth(student.name)));
-      put(9 + index, `${active ? '›' : ' '} ${app.selected.has(student.id) ? '[x]' : '[ ]'}  ${name}  ${student.id}        ${signed(student.scores[app.subject] || 0)}`, active ? t.accent : t.fg, active);
+      put(10 + index, `${active ? '›' : ' '} ${app.selected.has(student.id) ? '[x]' : '[ ]'}  ${name}  ${student.id}        ${signed(student.scores[app.subject] || 0)}`, active ? t.accent : t.fg, active);
     });
   }
   button(x, height - 9, '[全选]', 'key', 'a');

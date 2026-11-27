@@ -143,10 +143,28 @@ class App {
       this.cursor = data;
       if (action === 'check') return this.handle(' ');
     }
+    if (action === 'main-tab') return this.openMainTab(data);
     if (action === 'list') { this.page = 'score'; this.history = false; }
     if (action === 'features') { this.page = 'features'; this.featurePage = data || 'classes'; this.featureDetail = false; return this.loadFeaturePage(); }
     if (action === 'history' && !this.history) return this.handle('h');
     return true;
+  }
+
+  async openMainTab(tab) {
+    if (tab === 'score') { this.page = 'score'; this.history = false; return true; }
+    if (tab === 'history') { this.page = 'score'; return this.handle('h'); }
+    if (tab === 'workspace') {
+      if (!this.live) { this.message = 'API 工作台仅能连接真实 API'; return true; }
+      this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true;
+    }
+    if (!this.live) { this.message = '业务查询仅能连接真实 API'; return true; }
+    this.page = 'features';
+    this.featurePage = ({ classes: 'classes', evaluation: 'evaluation', classroom: 'classroom' })[tab] || 'classes';
+    this.featureDetail = false;
+    this.featureIndex = 0;
+    if (tab === 'evaluation') this.features.report = null;
+    if (tab === 'classroom') { this.features.classroomInfo = null; this.features.onlineStudents = []; }
+    return this.loadFeaturePage();
   }
 
   handle(str, key = {}) {

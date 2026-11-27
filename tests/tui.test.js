@@ -29,6 +29,30 @@ test('sidebar modules are visible and clickable', async () => {
   }
 });
 
+test('main content tabs expose and open real business modules', async () => {
+  const store = new DemoStore();
+  store.client = { request: async path => {
+    if (path.endsWith('/classroom/class/list/')) return { class_list: [] };
+    if (path.endsWith('/class/list/v2/')) return { class_list: [] };
+    if (path.endsWith('/common/class/list/')) return { class_list: [] };
+    return { stu_list: [] };
+  } };
+  const app = new App(store);
+  app.live = true;
+  app.features = new (require('../features').FeatureStore)(store.client);
+  let frame = app.render(120, 32);
+  for (const [tab, label] of [['classes', '班级/学生'], ['evaluation', '综合评价'], ['classroom', '上课']]) {
+    assert.match(frame, new RegExp(label));
+    const hit = app.hits.find(item => item.action === 'main-tab' && item.data === tab);
+    assert.ok(hit, `missing main tab: ${tab}`);
+    await app.mouse({ action: 'click', x: hit.x, y: hit.y });
+    assert.equal(app.page, 'features');
+    assert.equal(app.featurePage, tab);
+    app.page = 'score';
+    frame = app.render(120, 32);
+  }
+});
+
 test('API workspace navigates the catalog and blocks unsafe calls', async () => {
   const store = new DemoStore();
   store.client = { catalogRequest: async () => ({ ok: true }) };
