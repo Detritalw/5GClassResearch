@@ -48,6 +48,9 @@ class App {
     this.featureDetail = false;
     this.browsePage = 'handouts';
     this.browseIndex = 0;
+    // 讲义编辑流：handoutEdit 为编辑表单状态，handoutDetail 为只读详情
+    this.handoutEdit = null;
+    this.handoutDetail = null;
   }
 
   get className() { return [...this.store.classes.keys()][this.classIndex]; }
@@ -86,6 +89,13 @@ class App {
   mouse(event) {
     if (this.page === 'browse') {
       if (this.busy) return true;
+      if (this.confirmAction) {
+        if (event.action !== 'click') return true;
+        const actionHit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
+        if (actionHit?.action === 'confirm-action') return this.handle('y');
+        if (actionHit?.action === 'cancel-action') return this.handle('n');
+        return true;
+      }
       if (event.action !== 'click') return true;
       const hit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
       if (hit?.action === 'browse-tab') { this.browsePage = hit.data; return this.loadBrowsePage(); }
@@ -183,10 +193,11 @@ class App {
   }
 
   async openMainTab(tab) {
-    if (tab === 'score') { this.page = 'score'; this.history = false; return true; }
-    if (tab === 'history') { this.page = 'score'; return this.handle('h'); }
+    if (tab === 'score') { this.page = 'score'; this.history = false; this.clearHandoutFlow(); return true; }
+    if (tab === 'history') { this.page = 'score'; this.clearHandoutFlow(); return this.handle('h'); }
     if (tab === 'browse') {
       if (!this.live) { this.message = '教学资源浏览仅能连接真实 API'; return true; }
+      this.clearHandoutFlow();
       this.page = 'browse'; this.browseIndex = 0; this.message = '教学资源浏览 · ↑↓ 选择 · 1-7 切换';
       return this.loadBrowsePage();
     }
@@ -242,7 +253,7 @@ class App {
     }
     if (str === 'q' || str === 'Q') return false;
     if (str === 'b' && this.page === 'features' && this.featureDetail) { this.featureDetail = false; this.featureIndex = this.featureClassIndex; this.message = '返回综合评价列表'; return true; }
-    if (str === 'b' && this.page !== 'score') { this.page = 'score'; this.message = '返回学生评分'; return true; }
+    if (str === 'b' && this.page !== 'score') { this.page = 'score'; this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
     if (str === 'w' && this.live) { this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true; }
     if (str === 'f' && this.live) { this.page = 'features'; this.featurePage = 'classes'; this.featureDetail = false; this.featureIndex = 0; this.message = '班级与学生浏览 · 只读'; return this.loadFeaturePage(); }
     if (str === 'g' && this.page !== 'features') { this.page = 'browse'; this.browseIndex = 0; this.message = '教学资源浏览 · ↑↓ 选择 · 1-7 切换'; return this.loadBrowsePage(); }
@@ -323,6 +334,22 @@ class App {
       } else if (action.type === 'moral-template-delete') {
         await this.features.deleteMoralTemplate(action.tmpId);
         this.message = `模板 ${action.tmpId} 已删除`;
+      } else if (action.type === 'handout-save') {
+        await this.features.saveHandout(action.entry);
+        this.handoutEdit = null;
+        await this.features.loadHandouts();
+        this.message = '讲义已保存，列表已刷新';
+      } else if (action.type === 'handout-delete') {
+        await this.features.deleteHandout(action.id);
+        await this.features.loadHandouts();
+        this.message = '讲义已删除，列表已刷新';
+      } else if (action.type === 'handout-recall') {
+        await this.features.recallHandout(action.id);
+        await this.features.loadHandouts();
+        this.message = '讲义已撤回，列表已刷新';
+      } else if (action.type === 'handout-send') {
+        await this.features.sendHandout(action.params);
+        this.message = `讲义已发送至 ${action.params.classList.length} 个班级`;
       }
     });
   }
@@ -414,6 +441,18 @@ class App {
   async handleBrowse(str, key = {}) {
     if (this.busy) return true;
     const rows = this.browseRows;
+    // ===== 讲义编辑流 =====
+    if (this.handoutEdit) return this.handleHandoutEdit(str, key);
+    if (this.handoutDetail) {
+      if (key.name === 'escape' || str === 'b' || ['1', '2', '3', '4', '5', '6', '7'].includes(str)) {
+        this.handoutDetail = null;
+        if (str === 'b') { this.page = 'score'; this.message = '返回学生评分'; return true; }
+        if (['1', '2', '3', '4', '5', '6', '7'].includes(str)) return this.handleBrowse(str, key);
+        this.message = '返回讲义列表';
+        return true;
+      }
+      return true;
+    }
     if (key.name === 'up' || str === 'k') this.browseIndex = Math.max(0, this.browseIndex - 1);
     else if (key.name === 'down' || str === 'j') this.browseIndex = Math.min(Math.max(0, rows.length - 1), this.browseIndex + 1);
     else if (['1', '2', '3', '4', '5', '6', '7'].includes(str)) {
@@ -429,7 +468,117 @@ class App {
         this.message = `确认删除模板「${row.tmp_name}」？此操作不可撤销，按 y 确认 / n 取消`;
       }
     }
-    else if (str === 'b') { this.page = 'score'; this.message = '返回学生评分'; }
+    else if (this.browsePage === 'handouts') {
+      const row = rows[this.browseIndex];
+      if (key.name === 'return' || key.name === 'enter') {
+        if (!row) this.message = '请先选择讲义';
+        else return this.operation(async () => { await this.features.loadHandoutDetail(row.tea_handouts_id ?? row.id); this.handoutDetail = this.features.handoutDetail; this.message = `讲义「${row.name}」详情已读取`; });
+      } else if (str === 'n') {
+        if (!this.live) this.message = '测试模式不能新建讲义';
+        else this.handoutEdit = { id: 0, name: '', catalogId: 0, clsIds: [], field: 'name', resources: [], isNew: true, error: '' };
+      } else if (str === 'e') {
+        if (!row) this.message = '请先选择讲义';
+        else if (!this.live) this.message = '测试模式不能编辑讲义';
+        else return this.operation(async () => {
+          const detail = await this.features.loadHandoutDetail(row.tea_handouts_id ?? row.id);
+          this.handoutEdit = {
+            id: detail.id ?? row.tea_handouts_id ?? row.id,
+            name: detail.name || row.name || '',
+            catalogId: detail.catalog_id ?? detail.catalogId ?? 0,
+            clsIds: (detail.cls_ids || detail.clsIds || []).map(Number),
+            resources: (detail.resource_list || detail.resourceList || []).map(r => ({ id: r.id, resource_id: r.resource_id, resource_type: r.resource_type, name: r.name || '', level: r.level ?? 0 })),
+            field: 'name',
+            isNew: false,
+            error: '',
+          };
+          this.message = '编辑讲义 · 切到保存字段按 Enter 提交确认';
+        });
+      } else if (str === 'd') {
+        if (!row) this.message = '请先选择讲义';
+        else {
+          this.confirmAction = { type: 'handout-delete', id: row.tea_handouts_id ?? row.id };
+          this.message = `确认删除讲义「${row.name}」？此操作不可撤销，按 y 确认 / n 取消`;
+        }
+      } else if (str === 'u') {
+        if (!row) this.message = '请先选择讲义';
+        else {
+          this.confirmAction = { type: 'handout-recall', id: row.tea_handouts_id ?? row.id };
+          this.message = `确认撤回讲义「${row.name}」？已发送的班级将收不到该讲义，按 y 确认 / n 取消`;
+        }
+      } else if (str === 's') {
+        if (!row) this.message = '请先选择讲义';
+        else if (!this.live) this.message = '测试模式不能发送讲义';
+        else {
+          const classId = this.store.metadata?.get(this.className)?.id ?? 0;
+          this.confirmAction = { type: 'handout-send', params: { teaHandoutsId: row.tea_handouts_id ?? row.id, sendType: 1, classList: [{ id: classId, name: this.className }] } };
+          this.message = `确认将讲义「${row.name}」发送给「${this.className}」？按 y 确认 / n 取消`;
+        }
+      }
+    }
+    else if (str === 'b') { this.page = 'score'; this.clearHandoutFlow(); this.message = '返回学生评分'; }
+    return true;
+  }
+
+  // 切换页面或返回列表时清空讲义编辑表单与只读详情，避免跨页残留。
+  clearHandoutFlow() {
+    this.handoutEdit = null;
+    this.handoutDetail = null;
+  }
+
+  // 讲义编辑表单键盘处理：字段间 Tab/↑↓ 切换，回车提交确认。
+  handleHandoutEdit(str, key = {}) {
+    const edit = this.handoutEdit;
+    const fields = edit.isNew ? ['name', 'catalog', 'classes', 'time', 'save'] : ['name', 'classes', 'time', 'save'];
+    const currentIndex = fields.indexOf(edit.field);
+    if (key.name === 'tab') {
+      edit.field = fields[(currentIndex + 1) % fields.length];
+      return true;
+    }
+    if (key.name === 'escape') { this.handoutEdit = null; this.message = '已退出讲义编辑'; return true; }
+    if (edit.field === 'name' || edit.field === 'time') {
+      if (key.name === 'backspace') {
+        if (edit.field === 'name') edit.name = (edit.name || '').slice(0, -1);
+        else edit.startTime = (edit.startTime || '').slice(0, -1);
+        return true;
+      }
+      if (key.name === 'return' || key.name === 'enter') { edit.field = fields[(currentIndex + 1) % fields.length]; return true; }
+      if (str && edit.field === 'name') { edit.name = (edit.name || '') + str; return true; }
+      if (str && edit.field === 'time') { edit.startTime = (edit.startTime || '') + str; return true; }
+      return true;
+    }
+    if (edit.field === 'catalog') {
+      if (str === 'f') {
+        return this.operation(async () => {
+          const catalog = await this.features.loadCurrentCatalog();
+          edit.catalogId = Number(catalog.catalog_id) || 0;
+          edit.catalogName = catalog.catalog_name || `目录 ${edit.catalogId}`;
+          this.message = `已选当前教材目录：${edit.catalogName}`;
+        });
+      }
+      if (key.name === 'return' || key.name === 'enter') { edit.field = fields[(currentIndex + 1) % fields.length]; return true; }
+      return true;
+    }
+    if (edit.field === 'classes') {
+      const classEntries = [...this.store.classes.keys()];
+      if (key.name === 'down' || str === 'j') { edit.clsCursor = Math.min(classEntries.length - 1, (edit.clsCursor ?? 0) + 1); return true; }
+      if (key.name === 'up' || str === 'k') { edit.clsCursor = Math.max(0, (edit.clsCursor ?? 0) - 1); return true; }
+      if (str === ' ') {
+        const classId = this.store.metadata?.get(classEntries[edit.clsCursor ?? 0])?.id ?? 0;
+        const index = edit.clsIds.indexOf(classId);
+        if (index >= 0) edit.clsIds.splice(index, 1); else edit.clsIds.push(classId);
+        return true;
+      }
+      if (key.name === 'return' || key.name === 'enter') { edit.field = fields[(currentIndex + 1) % fields.length]; return true; }
+      return true;
+    }
+    if (edit.field === 'save') {
+      if (key.name === 'return' || key.name === 'enter' || str === 'y') {
+        this.confirmAction = { type: 'handout-save', entry: { id: edit.id, catalogId: edit.catalogId, name: edit.name, shareType: 0, clsIds: edit.clsIds, startTime: edit.startTime || '', resources: edit.resources } };
+        this.message = `确认${edit.isNew ? '创建' : '保存'}讲义「${edit.name}」？按 y 执行 / n 取消`;
+        return true;
+      }
+      return true;
+    }
     return true;
   }
 

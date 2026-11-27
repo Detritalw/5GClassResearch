@@ -41,6 +41,8 @@ class FeatureStore {
     this.moralTemplates = [];
     this.moralPraiseWarn = [];
     this.moralSettings = null;
+    this.currentCatalog = null;
+    this.handoutDetail = null;
     this.teaId = 0;
   }
 
@@ -181,6 +183,77 @@ class FeatureStore {
   async deleteMoralTemplate(tmpId) {
     if (!tmpId) throw new ApiError('请选择要删除的模板');
     return this.client.request('/moral/temp/delete/', { params: { tmp_id: tmpId } });
+  }
+
+  // ===== 讲义创建 / 编辑 / 删除 / 撤回 / 发送（前端源码确认的字段契约） =====
+
+  async loadCurrentCatalog() {
+    const data = await this.client.request('/tea/test/teaching/user/current/catalog/');
+    if (!data || typeof data !== 'object') throw new ApiError('当前目录响应格式不符合预期');
+    this.currentCatalog = data;
+    return data;
+  }
+
+  async loadHandoutDetail(teaHandoutsId) {
+    if (!teaHandoutsId) throw new ApiError('请选择要查看的讲义');
+    const data = await this.client.request('/tea/test/common/handouts/info/', { params: { tea_handouts_id: teaHandoutsId } });
+    if (!data || typeof data !== 'object') throw new ApiError('讲义详情响应格式不符合预期');
+    this.handoutDetail = data;
+    return data;
+  }
+
+  // 前端 dataSave 构建：id/old_catalog_id/catalog_id/name/share_type/cls_ids/start_time/resource_list；
+  // resource_list 逐项只保留 id/resource_id/resource_type/name/level，仅 resource_type===0 的分组保留 name。
+  // start_time 原样发送（日期串），不套用作业的毫秒转秒规则。
+  async saveHandout({ id = 0, catalogId, name, shareType = 0, clsIds = [], startTime = '', resources = [] } = {}) {
+    if (!catalogId) throw new ApiError('讲义缺少教材目录，无法保存');
+    if (!name || !name.trim()) throw new ApiError('请填写讲义名称（1-40 字）');
+    const trimmed = name.trim();
+    if ([...trimmed].length < 1 || [...trimmed].length > 40) throw new ApiError('讲义名称需在 1-40 字之间');
+    if (!Array.isArray(clsIds) || !clsIds.length) throw new ApiError('请至少选择一个适用班级');
+    const body = {
+      id: id || 0,
+      old_catalog_id: catalogId,
+      catalog_id: catalogId,
+      name: trimmed,
+      share_type: shareType,
+      cls_ids: clsIds,
+      start_time: startTime,
+      resource_list: resources.map(item => ({
+        id: item.id || 0,
+        resource_id: item.resource_id || 0,
+        resource_type: item.resource_type ?? 0,
+        name: Number(item.resource_type) === 0 ? (item.name || '') : '',
+        level: item.level ?? 0,
+      })),
+    };
+    return this.client.request('/tea/test/teaching/make/handouts/info/', { body });
+  }
+
+  // delRS：COMMON_DELETE_RESOURCE(object_id, 3)，讲义 object_type=3，cls_id 缺省 0。
+  async deleteHandout(teaHandoutsId) {
+    if (!teaHandoutsId) throw new ApiError('请选择要删除的讲义');
+    return this.client.request('/tea/test/common/delete/resource/', { params: { object_id: teaHandoutsId, object_type: 3, cls_id: 0 }, body: {} });
+  }
+
+  // recallRS：撤回已发送的讲义。
+  async recallHandout(teaHandoutsId) {
+    if (!teaHandoutsId) throw new ApiError('请选择要撤回的讲义');
+    return this.client.request('/tea/test/common/send/teaching/handouts/back/', { body: { tea_handouts_id: teaHandoutsId } });
+  }
+
+  // send_type：1 全部班级、2 按组、3 按学生；class_list 项 {id,name,group_list,stu_list}，仅选中目标进入对应数组。
+  async sendHandout({ teaHandoutsId, sendType, classList = [] } = {}) {
+    if (!teaHandoutsId) throw new ApiError('请选择要发送的讲义');
+    if (![1, 2, 3].includes(sendType)) throw new ApiError('发送类型需为 1 班级 / 2 小组 / 3 学生');
+    if (!Array.isArray(classList) || !classList.length) throw new ApiError('请选择发送目标');
+    const payload = classList.map(item => ({
+      id: item.id,
+      name: item.name || '',
+      group_list: sendType === 2 ? (item.group_list || []).map(g => ({ id: g.id, name: g.name || '', type: g.type ?? 0 })) : [],
+      stu_list: sendType === 3 ? (item.stu_list || []).map(s => ({ id: s.id, name: s.name || '' })) : [],
+    }));
+    return this.client.request('/tea/test/common/send/teaching/handouts/info/', { body: { tea_handouts_id: teaHandoutsId, send_type: sendType, class_list: payload } });
   }
 
 

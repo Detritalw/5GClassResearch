@@ -248,6 +248,18 @@ function renderFeatures(app, width = 100, height = 30) {
   return canvas.output();
 }
 
+// 确认生产操作对话框：所有页面共用，点击 y/n 行等效按键。
+function drawConfirmDialog(app, canvas, t, width) {
+  if (!app.confirmAction) return;
+  const dialogWidth = Math.min(72, width - 6), dialogHeight = 8;
+  const dx = Math.floor((canvas.width - dialogWidth) / 2), dy = Math.floor((canvas.height - dialogHeight) / 2);
+  canvas.box(dx, dy, dialogWidth, dialogHeight, '确认生产操作');
+  canvas.text(dx + 3, dy + 2, clip(app.message, dialogWidth - 6), t.accent);
+  canvas.text(dx + 3, dy + 4, 'y 确认执行 · n / Esc 取消', t.dim);
+  app.hits.push({ x: dx, y: dy + 5, w: dialogWidth, h: 1, action: 'confirm-action', data: 'y' });
+  app.hits.push({ x: dx, y: dy + 6, w: dialogWidth, h: 1, action: 'cancel-action', data: 'n' });
+}
+
 function renderBrowse(app, width = 100, height = 30) {
   app.hits = [];
   app.classRegion = null;
@@ -277,6 +289,14 @@ function renderBrowse(app, width = 100, height = 30) {
   canvas.text(width - 20, 4, '[r 刷新]', t.accent);
   app.hits.push({ x: width - 12, y: 4, w: 8, h: 1, action: 'browse-back' });
   canvas.text(width - 12, 4, '[b 返回]', t.accent);
+  // 讲义编辑表单覆盖列表区
+  if (app.browsePage === 'handouts' && app.handoutEdit) return renderHandoutEdit(app, canvas, t, x, width, height);
+  // 讲义只读详情覆盖列表区
+  if (app.browsePage === 'handouts' && app.handoutDetail) return renderHandoutDetail(app, canvas, t, x, width, height);
+  // 讲义页操作提示行
+  if (app.browsePage === 'handouts') {
+    canvas.text(x, 6, 'n 新建 · e 编辑 · Enter 详情 · d 删除 · u 撤回 · s 发送（写操作均需确认）', t.dim);
+  }
   const rows = app.browseRows || [];
   const visibleRows = Math.max(1, height - 12);
   const start = Math.max(0, Math.min(app.browseIndex - Math.floor(visibleRows / 2), Math.max(0, rows.length - visibleRows)));
@@ -299,6 +319,66 @@ function renderBrowse(app, width = 100, height = 30) {
   else canvas.text(x, height - 3, app.message, t.good);
   canvas.text(x, height - 2, '来源：静态抓包研究的讲义/作业/考试/课堂分析/德育接口', t.muted);
   canvas.text(x, height - 1, `Coral ${app.theme} · 教学资源浏览`, t.muted);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+// 讲义编辑表单：覆盖讲义列表区，Tab 切换字段，Enter/空格操作。
+function renderHandoutEdit(app, canvas, t, x, width, height) {
+  canvas.fill(x, 4, width - x - 1, height - 5, t.bg); // 清掉浏览页 tabs 与列表残留
+  const edit = app.handoutEdit;
+  const put = (row, text, fg = t.fg, bold = false) => canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  put(1, `5G 高效课堂 / ${edit.isNew ? '新建讲义' : '编辑讲义'}`, t.accent, true);
+  put(2, 'Tab 切换字段 · Esc 退出 · 写操作在保存字段按 Enter 后仍需确认', t.dim);
+  const active = field => edit.field === field;
+  put(4, `${active('name') ? '›' : ' '} 名称：${edit.name || ''}${active('name') ? '▏' : ''}（1-40 字）`, active('name') ? t.accent : t.fg, active('name'));
+  put(5, `${active('catalog') ? '›' : ' '} 目录：${edit.catalogName || (edit.catalogId ? `目录 ${edit.catalogId}` : '未选择')}（f 选当前教材目录）`, active('catalog') ? t.accent : t.fg, active('catalog'));
+  const classEntries = [...app.store.classes.keys()];
+  const selectedNames = classEntries.filter(name => edit.clsIds.includes(app.store.metadata?.get(name)?.id));
+  put(6, `${active('classes') ? '›' : ' '} 班级：${selectedNames.length ? selectedNames.join('、') : '未选择'}（↑↓ 移动 · 空格 勾选）`, active('classes') ? t.accent : t.fg, active('classes'));
+  const classRows = Math.min(classEntries.length, height - 12);
+  classEntries.slice(0, classRows).forEach((name, i) => {
+    const classId = app.store.metadata?.get(name)?.id ?? 0;
+    const cursor = i === (edit.clsCursor ?? 0);
+    const checked = edit.clsIds.includes(classId) ? '[x]' : '[ ]';
+    put(7 + i, `    ${cursor ? '›' : ' '} ${checked} ${name}`, cursor && active('classes') ? t.accent : edit.clsIds.includes(classId) ? t.good : t.dim, cursor && active('classes'));
+  });
+  const timeY = 7 + classRows + 1;
+  put(timeY, `${active('time') ? '›' : ' '} 上课时间：${edit.startTime || ''}${active('time') ? '▏' : ''}（原样发送，如 2026-11-28 08:00）`, active('time') ? t.accent : t.fg, active('time'));
+  const resources = edit.resources || [];
+  resources.slice(0, Math.max(0, height - timeY - 6)).forEach((item, i) => {
+    const label = Number(item.resource_type) === 0 ? `分组 ${item.name || ''}` : `资源 ${item.name || item.resource_id || ''}`;
+    put(timeY + 2 + i, `    · ${label}`, t.dim);
+  });
+  if (resources.length > Math.max(0, height - timeY - 6)) put(height - 6, `    … 共 ${resources.length} 项内容`, t.muted);
+  put(height - 5, `${active('save') ? '›' : ' '} 保存：${active('save') ? '按 Enter 提交确认' : '切到此字段按 Enter 提交确认'}`, active('save') ? t.accent : t.dim, active('save'));
+  put(height - 3, app.message, t.good);
+  put(height - 2, '接口：/tea/test/teaching/make/handouts/info/ · 字段契约见 docs/教学与资源接口.md', t.muted);
+  put(height - 1, `Coral ${app.theme} · 讲义编辑`, t.muted);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+// 讲义只读详情：覆盖讲义列表区，Esc/b 返回。
+function renderHandoutDetail(app, canvas, t, x, width, height) {
+  canvas.fill(x, 4, width - x - 1, height - 5, t.bg); // 清掉浏览页 tabs 与列表残留
+  const detail = app.handoutDetail || {};
+  const put = (row, text, fg = t.fg, bold = false) => canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  put(1, '5G 高效课堂 / 讲义详情', t.accent, true);
+  put(2, '只读视图 · Esc 或 b 返回讲义列表', t.dim);
+  put(4, `名称：${detail.name || '-'}`, t.fg, true);
+  put(5, `讲义 ID：${detail.id ?? detail.tea_handouts_id ?? '-'}  目录 ${detail.catalog_id ?? '-'}  状态 ${detail.status ?? '-'}`, t.muted);
+  put(6, `适用班级：${Array.isArray(detail.cls_ids) ? detail.cls_ids.join(', ') : (detail.cls_ids ?? '-')}`, t.fg);
+  const resources = detail.resource_list || detail.resourceList || [];
+  put(8, `内容 ${resources.length} 项：`, t.fg, true);
+  resources.slice(0, Math.max(1, height - 12)).forEach((item, i) => {
+    const type = Number(item.resource_type) === 0 ? '分组' : `类型 ${item.resource_type}`;
+    put(9 + i, `  ${type}  ${item.name || item.resource_id || '-'}  level ${item.level ?? 0}`, t.fg);
+  });
+  put(height - 3, app.message, t.good);
+  put(height - 2, '接口：/tea/test/common/handouts/info/ · 编辑按列表页 e 键', t.muted);
+  put(height - 1, `Coral ${app.theme} · 讲义详情`, t.muted);
+  drawConfirmDialog(app, canvas, t, width);
   return canvas.output();
 }
 
@@ -371,16 +451,7 @@ function render(app, width = 100, height = 30) {
   put(height - 3, 's 分数  h 明细  c 班级  Tab 学科  r 刷新  t 主题  q 退出', t.muted);
   put(height - 2, `Coral ${app.theme} · Node.js · ${app.live ? '真实 API / 凭据仅存内存' : '测试数据'}`, t.muted);
 
-  if (app.confirmAction) {
-    const dialogWidth = Math.min(72, width - 6), dialogHeight = 8;
-    const dx = Math.floor((canvas.width - dialogWidth) / 2), dy = Math.floor((canvas.height - dialogHeight) / 2);
-    canvas.box(dx, dy, dialogWidth, dialogHeight, '确认生产操作');
-    const label = (row, text, fg = t.fg) => canvas.text(dx + 3, dy + row, text, fg, null, row === 2, dialogWidth - 6);
-    label(2, app.message, t.accent);
-    label(4, 'y 确认执行 · n / Esc 取消', t.dim);
-    hit(dx, dy + 5, dialogWidth, 'confirm-action', 'y');
-    hit(dx, dy + 6, dialogWidth, 'cancel-action', 'n');
-  }
+  drawConfirmDialog(app, canvas, t, width);
   if (app.pending || app.input !== null) {
     const dialogWidth = Math.min(68, width - 6);
     const names = app.pending ? app.students.filter(s => app.pending.ids.has(s.id)).map(s => s.name) : [];
