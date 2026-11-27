@@ -126,7 +126,7 @@ class App {
         if (this.featurePage === 'classes') { this.featureClassIndex = hit.data; this.featurePage = 'students'; return this.loadFeaturePage(); }
         if (this.featurePage === 'classroom' && !this.features.classroomWorkspace) {
           this.featureClassIndex = hit.data;
-          this.classroomSelection = rows[hit.data];
+          this.classroomSelection = this.featureRows[hit.data];
           this.confirmAction = { type: 'classroom-start' };
           this.message = `确认后将读取并初始化「${this.classroomSelection.class_name}」课堂工作台，继续？按 y 确认 / n 取消`;
           return true;
@@ -296,12 +296,13 @@ class App {
       if (action.type === 'classroom-start') {
         const row = this.classroomSelection;
         const lesson = await this.features.loadClassroomInfo(Number(row.class_id), Number(row.subject_id));
+        // HAR 证据：未开课时 lesson/info 正常返回 lesson_id=0 / 空 tea_client_id，
+        // classroom/index 以 lesson_id=0、当天日期发起，tea_client_id 由客户端自生成。
         const context = {
-          classId: Number(row.class_id), subjectId: Number(row.subject_id), lessonId: Number(lesson.lesson_id),
-          date: lesson.date || '', studyType: lesson.study_type || 1, objectId: lesson.object_id || 0,
-          ipAds: lesson.ip_ads || '', teaClientId: lesson.tea_client_id,
+          classId: Number(row.class_id), subjectId: Number(row.subject_id), lessonId: Number(lesson.lesson_id) || 0,
+          date: lesson.date || '', studyType: lesson.study_type ?? 0, objectId: lesson.object_id || 0,
+          ipAds: lesson.ip_ads || 'null', teaClientId: lesson.tea_client_id || '',
         };
-        if (!context.lessonId || !context.teaClientId) throw new Error('课堂信息未返回有效 lesson_id/tea_client_id，无法初始化');
         const data = await this.features.loadClassroomWorkspace(context);
         this.featurePage = 'classroom';
         this.featureIndex = 0;

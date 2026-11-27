@@ -106,7 +106,7 @@ test('feature queries build documented requests and load report details', async 
   ]);
   assert.deepEqual(calls[3].opts, {});
   assert.deepEqual(calls[4].opts.params, { class_id: 3, subject_id: 7 });
-  assert.deepEqual(calls[5].opts.params, { class_id: 3, subject_id: 7, lesson_id: 99, date: '2026-11-27', study_type: 1, object_id: 0, ip_ads: '' });
+  assert.deepEqual(calls[5].opts.params, { class_id: 3, subject_id: 7, lesson_id: 99, date: '2026-11-27', study_type: 1, object_id: 0, ip_ads: 'null' });
   assert.deepEqual(calls[5].opts.body, { tea_client_id: 'web' });
   assert.deepEqual(calls[6].opts.params, { lesson_id: 99 });
 });

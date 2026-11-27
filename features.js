@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 const { ApiError } = require('./api');
+const { randomUUID } = require('node:crypto');
 
 function checkedArray(data, key, label) {
   if (!Array.isArray(data?.[key])) throw new ApiError(`${label}响应格式不符合预期`);
   return data[key];
+}
+
+// HAR 证据：官方客户端在未开课时拿到 lesson/info 的 { lesson_id: 0, tea_client_id: '' }，
+// 直接以 lesson_id=0、date=当天、study_type=0 调 classroom/index，tea_client_id 自生成：
+// GID_GXKT@@@d=<uuid>&&u=<教师ID>&&d_type=5。响应里的 info.lesson_id 才是新课堂 ID。
+function buildTeaClientId(uuid, teaId) {
+  return `GID_GXKT@@@d=${uuid}&&u=${teaId}&&d_type=5`;
 }
 
 class FeatureStore {
@@ -72,10 +80,15 @@ class FeatureStore {
   }
 
   async loadClassroomWorkspace({ classId, subjectId, lessonId, date, studyType, objectId, ipAds, teaClientId }) {
-    if (!classId || !subjectId || !lessonId || !teaClientId) throw new ApiError('课堂初始化缺少已确认的课堂参数');
+    if (!classId || !subjectId) throw new ApiError('课堂初始化缺少班级或学科参数');
+    let teaClient = teaClientId;
+    if (!teaClient) {
+      const teaId = await this.loadTeacherId();
+      teaClient = buildTeaClientId(this.client.uuid, teaId);
+    }
     const data = await this.client.request('/tea/test/classroom/index/', {
-      params: { class_id: classId, subject_id: subjectId, lesson_id: lessonId, date, study_type: studyType, object_id: objectId, ip_ads: ipAds },
-      body: { tea_client_id: teaClientId },
+      params: { class_id: classId, subject_id: subjectId, lesson_id: lessonId || 0, date: date || new Date().toISOString().slice(0, 10), study_type: studyType ?? 0, object_id: objectId || 0, ip_ads: ipAds || 'null' },
+      body: { tea_client_id: teaClient },
     });
     if (!data?.info || typeof data.info !== 'object') throw new ApiError('课堂工作台响应缺少 info');
     this.classroomWorkspace = data;

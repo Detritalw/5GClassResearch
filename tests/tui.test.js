@@ -148,9 +148,41 @@ test('business tabs navigate classroom selection and load online students read-o
 
   ]);
   assert.deepEqual(calls[3].options.params, { class_id: 20, subject_id: 3 });
-  assert.deepEqual(calls[4].options.params, { class_id: 20, subject_id: 3, lesson_id: 99, date: '2026-11-27', study_type: 1, object_id: 0, ip_ads: '' });
+  assert.deepEqual(calls[4].options.params, { class_id: 20, subject_id: 3, lesson_id: 99, date: '2026-11-27', study_type: 1, object_id: 0, ip_ads: 'null' });
   assert.deepEqual(calls[4].options.body, { tea_client_id: 'web' });
   assert.deepEqual(calls[5].options.params, { lesson_id: 99 });
+});
+
+test('classroom start follows HAR semantics for fresh lessons (lesson_id 0)', async () => {
+  const calls = [];
+  const store = new DemoStore();
+  store.client = { request: async (path, options = {}) => {
+    calls.push({ path, options });
+    if (path.endsWith('/tea/info/')) return { id: 74112 };
+    if (path.endsWith('/classroom/class/list/')) return { class_list: [{ class_id: 39834, class_name: '高二17班', subject_id: 20, subject_name: '思想政治' }] };
+    if (path.endsWith('/classroom/lesson/info/')) return { lesson_id: 0, tea_client_id: '' };
+    if (path.endsWith('/classroom/index/')) return { info: { lesson_id: 1024701, class_name: '高二17班', tea_id: 74112, online_num: 0 }, handouts_list: [], task_list: [], exam_list: [], permission: [] };
+    throw new Error(path);
+  } };
+  store.client.uuid = '1795775992';
+  const app = new App(store);
+  app.live = true;
+  app.features = new (require('../features').FeatureStore)(store.client);
+  app.page = 'features';
+  app.featurePage = 'classroom';
+  await app.loadFeaturePage();
+  app.render();
+  const rowHit = app.hits.find(item => item.action === 'feature-row' && item.data === 0);
+  await app.mouse({ action: 'click', x: rowHit.x, y: rowHit.y });
+  assert.ok(app.confirmAction, 'row click should raise the start confirmation');
+  await app.handle('y');
+  assert.equal(app.features.classroomInfo.lesson_id, 1024701, 'workspace info supplies the real lesson id');
+  const init = calls.find(call => call.path.endsWith('/classroom/index/'));
+  assert.ok(init, 'classroom/index call missing');
+  assert.equal(init.options.params.lesson_id, 0);
+  assert.equal(init.options.params.study_type, 0);
+  assert.match(init.options.params.date, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(init.options.body, { tea_client_id: 'GID_GXKT@@@d=1795775992&&u=74112&&d_type=5' });
 });
 
 test('single score requires confirmation and supports cancel', () => {
