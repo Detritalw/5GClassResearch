@@ -1,69 +1,282 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 const readline = require('node:readline');
+const { randomInt } = require('node:crypto');
+const QRCode = require('qrcode');
+const { Canvas, themes, clip, textWidth } = require('./ui');
+const { mouseInput, ENABLE_MOUSE, DISABLE_MOUSE } = require('./mouse');
 
-function prompt(label, { secret = false } = {}) {
-  return new Promise((resolve, reject) => {
-    const input = process.stdin, output = process.stdout;
-    const wasRaw = input.isRaw;
-    let value = '';
-    readline.emitKeypressEvents(input);
-    output.write(label);
-    input.setRawMode(true);
-    input.resume();
-    const done = error => {
-      input.removeListener('keypress', onKey);
-      input.setRawMode(Boolean(wasRaw));
-      input.pause();
-      output.write('\n');
-      if (error) reject(error); else resolve(secret ? value : value.trim());
-    };
-    const onKey = (str, key = {}) => {
-      if (key.ctrl && key.name === 'c') return done(new Error('已取消登录'));
-      if (key.name === 'return' || key.name === 'enter') return done();
-      if (key.name === 'backspace') {
-        if (value.length) { value = value.slice(0, -1); output.write('\b \b'); }
-      } else if (str && !key.ctrl && !key.meta && !/[\x00-\x1f\x7f]/.test(str)) {
-        value += str;
-        output.write(secret ? '*'.repeat([...str].length) : str);
+const MODES = ['密码登录', '链接兑换', '业务会话', 'APP 扫码'];
+const FIELDS = [
+  [{ key: 'username', label: '手机号' }, { key: 'password', label: '密码', secret: true }],
+  [{ key: 'link', label: '入口链接', secret: true }],
+  [{ key: 'uid', label: '教师 UID' }, { key: 'sessionid', label: '业务 sessionid', secret: true }],
+  [],
+];
+
+class LoginApp {
+  constructor(client, { now = Date.now } = {}) {
+    this.client = client;
+    this.now = now;
+    this.mode = 0;
+    this.focus = 0;
+    this.values = { username: '', password: '', link: '', uid: client.uid || '', sessionid: client.sessionid || '' };
+    if (client.uid && client.sessionid) this.mode = 2;
+    this.theme = 'dark';
+    this.message = '凭据仅保存在本次内存；点击输入框，Tab 切换，Enter 继续。';
+    this.confirm = false;
+    this.busy = false;
+    this.closed = false;
+    this.done = false;
+    this.generation = 0;
+    this.qr = null;
+    this.hits = [];
+    this.onChange = () => {};
+    this.lastPoll = 0;
+  }
+
+  stopQR() {
+    this.generation++;
+    this.qr = null;
+  }
+
+  close() {
+    this.closed = true;
+    this.stopQR();
+    this.values = {};
+  }
+
+  setMode(index) {
+    if ((this.busy && this.mode !== 3) || this.confirm) return;
+    this.stopQR();
+    this.values.password = '';
+    this.values.link = '';
+    this.mode = index;
+    this.focus = 0;
+    this.message = index === 3 ? '使用教师 APP 扫码；点击“生成二维码”开始，可能影响其他设备会话。' : '点击输入框输入，Tab 切换，Enter 继续。';
+  }
+
+  credentials() {
+    if (this.mode === 0) {
+      if (!/^1\d{10}$/.test(this.values.username.trim()) || !this.values.password) throw new Error('请输入有效手机号和密码');
+      return { username: this.values.username.trim(), password: this.values.password };
+    }
+    if (this.mode === 1) {
+      let url;
+      try { url = new URL(this.values.link.trim()); } catch { throw new Error('入口链接格式无效'); }
+      if (url.protocol !== 'https:' || url.hostname !== 'tea.5gzhike.com') throw new Error('请使用 tea.5gzhike.com 的 HTTPS 链接');
+      const uid = url.searchParams.get('uid'), sessionid = url.searchParams.get('sessionid');
+      if (!uid || !sessionid) throw new Error('入口链接缺少 uid 或 sessionid');
+      return { uid, sessionid };
+    }
+    if (!this.values.uid.trim() || !this.values.sessionid.trim()) throw new Error('请输入教师 UID 和业务会话');
+    return { uid: this.values.uid.trim(), sessionid: this.values.sessionid.trim() };
+  }
+
+  async submit(approved = false) {
+    if (this.busy || this.closed) return;
+    let credentials;
+    try { credentials = this.credentials(); }
+    catch (error) { this.message = error.message; return; }
+    if (this.mode !== 2 && !approved) { this.confirm = true; return; }
+    this.confirm = false;
+    this.busy = true;
+    this.message = '正在认证并验证教师身份…';
+    this.onChange();
+    try {
+      if (this.mode === 2) {
+        this.client.uid = credentials.uid;
+        this.client.sessionid = credentials.sessionid;
+      } else if (this.mode === 1) {
+        this.client.uid = credentials.uid;
+        await this.client.login({ sessionid: credentials.sessionid });
+      } else await this.client.login(credentials);
+      const info = await this.client.request('/tea/test/teaching/tea/info/');
+      if (!info?.id) throw new Error('教师信息缺少学校 ID');
+      if (!this.closed) { this.done = true; this.values = {}; }
+    } catch (error) { if (!this.closed) this.message = error.message; }
+    finally { this.busy = false; this.onChange(); }
+  }
+
+  createQR() {
+    if ((this.busy && this.mode !== 3) || this.closed) return;
+    this.stopQR();
+    const alphabet = 'ABCDEFGHJKMNPQRSTWXYZabcdefhijkmnprstwxyz2345678';
+    const token = Array.from({ length: 32 }, () => alphabet[randomInt(alphabet.length)]).join('') + '2';
+    const modules = QRCode.create(token, { errorCorrectionLevel: 'L' }).modules;
+    this.qr = { token, modules, expires: this.now() + 175000, generation: this.generation, failed: false };
+    this.lastPoll = 0;
+    this.message = '请使用教师 APP 扫描二维码并完成授权。';
+  }
+
+  async tick() {
+    if (this.closed || this.mode !== 3 || !this.qr || this.qr.failed || this.busy) return;
+    if (this.now() >= this.qr.expires) { this.message = '二维码已过期，请点击刷新。'; return; }
+    if (this.now() - this.lastPoll < 2000) return;
+    const qr = this.qr;
+    this.lastPoll = this.now();
+    this.busy = true;
+    try {
+      const data = await this.client.request('/tea/account/auth/scan/code/check/', { params: { token: qr.token } });
+      if (this.closed || this.qr !== qr || this.now() >= qr.expires) return;
+      if (data?.uid && data?.sessionid) {
+        this.client.uid = data.uid;
+        this.client.sessionid = data.sessionid;
+        this.client.expired = false;
+        this.done = true;
+        this.values = {};
       }
+    } catch (error) {
+      if (!this.closed && this.qr === qr) { qr.failed = true; this.message = `${error.message} 点击刷新二维码重试。`; }
+    } finally { this.busy = false; this.onChange(); }
+  }
+
+  async handle(str, key = {}) {
+    if (key.ctrl && key.name === 'c') { this.close(); return; }
+    if (this.confirm) {
+      if (str === 'y' || key.name === 'return') await this.submit(true);
+      else if (str === 'n' || key.name === 'escape') this.confirm = false;
+      return;
+    }
+    if (key.name === 'escape') { this.close(); return; }
+    if (this.busy && this.mode !== 3) return;
+    if (key.name === 'f1' || key.name === 'f2' || key.name === 'f3' || key.name === 'f4') return this.setMode(Number(key.name.slice(1)) - 1);
+    if (this.mode === 3) {
+      if (key.name === 'return' || str === 'r') this.createQR();
+      return;
+    }
+    const fields = FIELDS[this.mode];
+    if (key.name === 'tab') this.focus = (this.focus + (key.shift ? fields.length - 1 : 1)) % fields.length;
+    else if (key.name === 'return') {
+      if (this.focus < fields.length - 1) this.focus++;
+      else await this.submit();
+    } else {
+      const field = fields[this.focus].key;
+      if (key.name === 'backspace') this.values[field] = this.values[field].slice(0, -1);
+      else if (key.ctrl && key.name === 'u') this.values[field] = '';
+      else if (str && !key.ctrl && !key.meta && !/[\x00-\x1f\x7f-\x9f]/.test(str) && this.values[field].length < 8192) this.values[field] += str;
+    }
+  }
+
+  async mouse(event) {
+    if (event.action !== 'click') return;
+    const hit = this.hits.find(h => event.x >= h.x && event.x < h.x + h.w && event.y >= h.y && event.y < h.y + h.h);
+    if (!hit) return;
+    if (hit.action === 'exit') { this.close(); return; }
+    if (this.busy && this.mode !== 3) return;
+    if (hit.action === 'mode') this.setMode(hit.data);
+    if (hit.action === 'field') this.focus = hit.data;
+    if (hit.action === 'submit') await this.submit();
+    if (hit.action === 'qr') this.createQR();
+    if (hit.action === 'confirm') await this.submit(true);
+    if (hit.action === 'cancel') this.confirm = false;
+    if (hit.action === 'theme') this.theme = this.theme === 'dark' ? 'light' : 'dark';
+  }
+
+  render(width = 100, height = 32) {
+    this.hits = [];
+    const t = themes[this.theme], c = new Canvas(width, height, t);
+    const button = (x, y, text, action, data) => {
+      const shown = clip(text, c.width - x - 1);
+      c.text(x, y, shown, t.accent);
+      this.hits.push({ x, y, w: textWidth(shown), h: 1, action, data });
     };
-    input.on('keypress', onKey);
+    if (width < 64 || height < 24) {
+      c.text(1, 1, '登录界面至少需要 64 列 × 24 行；Esc 退出。', t.accent);
+      return c.output();
+    }
+    const boxWidth = Math.min(88, width - 4), x = Math.floor((c.width - boxWidth) / 2);
+    c.box(x, 1, boxWidth, height - 3, '5G 高效课堂 · 登录');
+    let tabX = x + 3;
+    MODES.forEach((mode, index) => {
+      button(tabX, 4, `${index === this.mode ? '›' : ' '} ${mode}`, 'mode', index);
+      tabX += 15;
+    });
+    c.text(x + 3, 6, '真实 API · 凭据仅存内存 · 支持鼠标 / Tab / F1–F4', t.dim, null, false, boxWidth - 6);
+    if (this.mode === 3) {
+      if (this.qr && this.now() < this.qr.expires && !this.qr.failed) {
+        const size = this.qr.modules.size, margin = 4, qrWidth = size + margin * 2;
+        const qrHeight = Math.ceil(qrWidth / 2), qx = Math.floor((c.width - qrWidth) / 2);
+        if (height >= qrHeight + 18 && boxWidth >= qrWidth + 4) {
+          const bit = (col, row) => col >= margin && row >= margin && col < size + margin && row < size + margin && this.qr.modules.get(row - margin, col - margin);
+          for (let row = 0; row < qrWidth; row += 2) {
+            for (let col = 0; col < qrWidth; col++) {
+              const top = bit(col, row), bottom = bit(col, row + 1);
+              c.text(qx + col, 8 + row / 2, top ? (bottom ? '█' : '▀') : (bottom ? '▄' : ' '), '000000', 'ffffff');
+            }
+          }
+        } else c.text(x + 3, 9, `显示完整二维码需要至少 ${qrHeight + 18} 行，请放大窗口。`, t.amber, null, false, boxWidth - 6);
+        c.text(x + 3, height - 7, `教师 APP 扫码 · 剩余 ${Math.max(0, Math.ceil((this.qr.expires - this.now()) / 1000))} 秒`, t.good);
+      } else c.text(x + 3, 10, '点击生成二维码，再使用教师 APP 扫码授权。', t.dim, null, false, boxWidth - 6);
+      button(x + 3, height - 5, this.qr ? '[刷新二维码]' : '[生成二维码]', 'qr');
+    } else {
+      FIELDS[this.mode].forEach((field, index) => {
+        const y = 9 + index * 4, active = this.focus === index;
+        c.text(x + 3, y - 1, field.label, t.dim);
+        c.fill(x + 3, y, boxWidth - 6, 1, active ? t.select : t.raised);
+        const raw = field.secret ? '*'.repeat(Math.min(100, this.values[field.key].length)) : this.values[field.key];
+        c.text(x + 4, y, `${active ? '›' : ' '} ${raw.slice(-(boxWidth - 12))}${active ? '▏' : ''}`, active ? t.accent : t.fg, null, false, boxWidth - 8);
+        this.hits.push({ x: x + 3, y, w: boxWidth - 6, h: 1, action: 'field', data: index });
+      });
+      button(x + 3, height - 5, '[继续登录]', 'submit');
+    }
+    c.text(x + 3, height - 9, this.busy ? '正在请求，请稍候…' : this.message, t.amber, null, false, boxWidth - 6);
+    button(x + boxWidth - 22, height - 5, '[主题]', 'theme');
+    button(x + boxWidth - 12, height - 5, '[退出]', 'exit');
+    if (this.confirm) {
+      this.hits = [];
+      const w = Math.min(60, width - 6), dx = Math.floor((c.width - w) / 2), dy = Math.floor((c.height - 9) / 2);
+      c.box(dx, dy, w, 9, '确认登录');
+      c.text(dx + 3, dy + 3, '登录或兑换会话可能影响其他设备登录。', t.amber, null, false, w - 6);
+      c.text(dx + 3, dy + 4, '确认后将向真实认证接口提交凭据。', t.dim, null, false, w - 6);
+      button(dx + 3, dy + 6, '[y] 确认', 'confirm');
+      button(dx + 18, dy + 6, '[n / Esc] 取消', 'cancel');
+    }
+    return c.output();
+  }
+}
+
+function authenticate(client) {
+  return new Promise((resolve, reject) => {
+    const app = new LoginApp(client), wasRaw = process.stdin.isRaw;
+    let stopped = false;
+    const finish = () => {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(timer);
+      input.keyboard.removeListener('keypress', onKey);
+      input.close();
+      process.stdout.removeListener('resize', draw);
+      process.removeListener('SIGTERM', onTerm);
+      process.removeListener('SIGINT', onCancel);
+      process.stdin.setRawMode(Boolean(wasRaw));
+      process.stdin.pause();
+      process.stdout.write(`${DISABLE_MOUSE}\x1b[0m\x1b[?25h\x1b[?1049l`);
+      const success = app.done;
+      app.close();
+      if (success) resolve(client); else reject(new Error('已取消登录'));
+    };
+    const draw = () => {
+      if (stopped) return;
+      if (app.done || app.closed) return finish();
+      process.stdout.write(`\x1b[H${app.render(process.stdout.columns, process.stdout.rows)}\x1b[J`);
+    };
+    const onKey = async (str, key) => { await app.handle(str, key); draw(); };
+    const onCancel = () => { app.close(); finish(); };
+    const onTerm = () => { process.exitCode = 143; onCancel(); };
+    const input = mouseInput(process.stdin, async event => { await app.mouse(event); draw(); });
+    readline.emitKeypressEvents(input.keyboard);
+    input.keyboard.on('keypress', onKey);
+    process.stdin.setRawMode(true);
+    process.stdin.resume();
+    process.stdout.write(`\x1b[?1049h\x1b[?25l\x1b[2J${ENABLE_MOUSE}`);
+    process.stdout.on('resize', draw);
+    process.once('SIGTERM', onTerm);
+    process.once('SIGINT', onCancel);
+    app.onChange = draw;
+    const timer = setInterval(() => { app.tick().then(draw); }, 500);
+    draw();
   });
 }
 
-async function authenticate(client) {
-  console.log('5G 课堂 · 真实 API 登录（凭据仅保存在本次进程内存）');
-  if (client.sessionid && client.uid) {
-    console.log('使用环境变量中的业务会话；仅查询验证，不自动兑换。');
-    return client;
-  }
-  console.log('1 手机号密码登录   2 入口链接兑换   3 已有业务会话');
-  const choice = await prompt('选择 [1/2/3]：');
-  if (choice === '1') {
-    const username = await prompt('手机号：');
-    const password = await prompt('密码：', { secret: true });
-    if (!/^1\d{10}$/.test(username) || !password) throw new Error('手机号或密码格式无效');
-    const approval = await prompt('登录可能影响其他设备会话，输入 y 确认：');
-    if (approval.toLowerCase() !== 'y') throw new Error('已取消登录');
-    await client.login({ username, password });
-  } else if (choice === '2') {
-    const raw = await prompt('粘贴入口链接（隐藏）：', { secret: true });
-    let url;
-    try { url = new URL(raw); } catch { throw new Error('入口链接格式无效'); }
-    if (url.protocol !== 'https:' || url.hostname !== 'tea.5gzhike.com') throw new Error('请使用 tea.5gzhike.com 的 HTTPS 入口链接');
-    const sessionid = url.searchParams.get('sessionid');
-    client.uid = url.searchParams.get('uid');
-    if (!sessionid || !client.uid) throw new Error('链接缺少 uid 或 sessionid');
-    const approval = await prompt('兑换会话可能影响其他设备登录，输入 y 确认：');
-    if (approval.toLowerCase() !== 'y') throw new Error('已取消兑换');
-    await client.login({ sessionid });
-  } else if (choice === '3') {
-    client.uid = await prompt('教师 UID：');
-    client.sessionid = await prompt('业务 sessionid（隐藏）：', { secret: true });
-    if (!client.uid || !client.sessionid) throw new Error('UID 和会话不能为空');
-  } else throw new Error('已取消登录');
-  return client;
-}
-
-module.exports = { authenticate, prompt };
+module.exports = { authenticate, LoginApp };

@@ -221,4 +221,4 @@ function render(app, width = 100, height = 30) {
   return canvas.output();
 }
 
-module.exports = { render, clip, themes };
+module.exports = { render, clip, themes, Canvas, textWidth };

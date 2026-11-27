@@ -10,3 +10,7 @@
 - 本项目改动：以 Node.js ANSI 单元格渲染器实现，将项目/会话换为班级/学科，将对话区换为学生表格，将审批弹窗换为评分确认与自定义输入。
 
 本项目原型代码按 GPL-3.0-or-later 提供。Blora 原源码文件没有改动；参考目录中的其他 harness 实现没有用于本次移植。弹窗第一个圆点支持点击关闭，其余圆点为视觉装饰；操作支持鼠标和弹窗内标注的键盘快捷键。
+
+## QRCode
+
+终端二维码使用 `qrcode` 1.5.4（MIT，Copyright (c) 2012 Ryan Day）在本地编码。依赖许可随 npm 包安装于 `node_modules/qrcode/license`，依赖版本锁定于 `package-lock.json`。安装使用 `npm ci`。二维码 token 不发送到第三方编码服务。

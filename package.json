@@ -1,0 +1,9 @@
+{
+  "name": "5g-class-tui",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "engines": { "node": ">=18" },
+  "scripts": { "start": "node tui.js", "test": "node --test tests/*.test.js" },
+  "dependencies": { "qrcode": "1.5.4" }
+}
