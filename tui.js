@@ -1,0 +1,210 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-or-later
+'use strict';
+
+const readline = require('node:readline');
+const { render, clip } = require('./ui');
+const { ApiClient, RealStore } = require('./api');
+const { authenticate } = require('./login');
+
+const signed = value => value >= 0 ? `+${value}` : String(value);
+
+class App {
+  constructor(store) {
+    this.store = store;
+    this.live = store instanceof RealStore;
+    this.busy = false;
+    this.onChange = () => {};
+    this.theme = 'dark';
+    this.classIndex = 0;
+    this.subjectIndex = 0;
+    this.cursor = 0;
+    this.selected = new Set();
+    this.history = false;
+    this.pending = null;
+    this.input = null;
+    this.message = this.live ? '真实 API · 本周评分 · 按 r 刷新' : '测试数据';
+  }
+
+  get className() { return [...this.store.classes.keys()][this.classIndex]; }
+  get subject() { return this.store.subjects[this.subjectIndex] || '暂无学科'; }
+  get students() { return this.store.classes.get(this.className) || []; }
+
+  prepare(delta) {
+    if (!this.students.length || (this.live && (!this.store.loaded || this.store.client.expired || this.store.uncertain))) {
+      this.message = '当前无法评分，请检查登录状态、加载结果及上次提交结果。';
+      return;
+    }
+    this.pending = { ids: this.selected.size ? new Set(this.selected) : new Set([this.students[this.cursor].id]), delta };
+  }
+
+  handle(str, key = {}) {
+    if (key.ctrl && key.name === 'c') return false;
+    if (this.busy) return !['q', 'Q'].includes(str);
+    if (this.pending) {
+      if (str === 'y' || str === 'Y') {
+        const { ids, delta } = this.pending;
+        if (this.live) return this.submit();
+        const count = this.store.apply(this.className, this.subject, ids, delta);
+        this.message = `演示评分完成：${count} 人，每人 ${signed(delta)} 分。按 h 查看记录。`;
+        this.pending = null;
+      } else if (str === 'n' || str === 'N' || key.name === 'escape') {
+        this.pending = null;
+        this.message = '已取消本次评分。';
+      }
+      return true;
+    }
+    if (this.input !== null) {
+      if (key.name === 'escape') this.input = null;
+      else if (key.name === 'return' || key.name === 'enter') {
+        const delta = Number(this.input);
+        this.input = null;
+        if (!Number.isInteger(delta) || !delta || Math.abs(delta) > 999) this.message = '请输入 -999 到 999 之间的非零整数。';
+        else this.prepare(delta);
+      } else if (key.name === 'backspace') this.input = this.input.slice(0, -1);
+      else if (this.input.length < 4 && (/^[0-9]$/.test(str || '') || (str === '-' && !this.input))) this.input += str;
+      return true;
+    }
+    if (str === 'q' || str === 'Q') return false;
+    if (str === 'r' && this.live) return this.refresh();
+    if (str === 't') this.theme = this.theme === 'dark' ? 'light' : 'dark';
+    else if (str === 'c') {
+      this.classIndex = (this.classIndex + 1) % Math.max(1, this.store.classes.size);
+      this.cursor = 0;
+      this.selected.clear();
+      if (this.live) return this.refresh(true);
+    } else if (key.name === 'tab') {
+      this.subjectIndex = (this.subjectIndex + 1) % Math.max(1, this.store.subjects.length);
+      this.selected.clear();
+      if (this.live) return this.refresh();
+    } else if (str === 'h') {
+      this.history = !this.history;
+      if (this.live && this.history) return this.loadHistory();
+    }
+    else if (!this.history && this.students.length) {
+      if (key.name === 'down' || str === 'j') this.cursor = (this.cursor + 1) % this.students.length;
+      else if (key.name === 'up' || str === 'k') this.cursor = (this.cursor - 1 + this.students.length) % this.students.length;
+      else if (str === ' ') {
+        const id = this.students[this.cursor].id;
+        if (this.selected.has(id)) this.selected.delete(id); else this.selected.add(id);
+      } else if (str === 'a') this.selected = this.selected.size === this.students.length ? new Set() : new Set(this.students.map(s => s.id));
+      else if (['+', '=', '-', '2', '3'].includes(str)) this.prepare({ '+': 1, '=': 1, '-': -1, '2': 2, '3': 3 }[str]);
+      else if (str === 's') this.input = '';
+    }
+    return true;
+  }
+
+  async operation(action) {
+    this.busy = true;
+    this.onChange();
+    try { await action(); }
+    catch (error) { this.message = error.message; }
+    finally { this.busy = false; this.onChange(); }
+    return true;
+  }
+
+  async refresh(newClass = false) {
+    return this.operation(async () => {
+      this.store.loaded = false;
+      this.history = false;
+      this.selected.clear();
+      this.cursor = 0;
+      this.message = '正在读取真实 API…';
+      if (newClass || !this.store.subjects.length) {
+        this.subjectIndex = 0;
+        this.store.subjects = [];
+        await this.store.loadSubjects(this.className);
+      }
+      if (!this.className || !this.store.subjects.length) {
+        this.message = '当前账号暂无班级或可用学科。';
+        return;
+      }
+      await this.store.load(this.className, this.subject);
+      this.message = '真实 API · 本周评分已更新 · h 查看光标学生明细';
+    });
+  }
+
+  async loadHistory() {
+    const student = this.students[this.cursor];
+    if (!student || !this.store.loaded) {
+      this.history = false;
+      this.message = '请先加载并选择学生。';
+      return true;
+    }
+    return this.operation(async () => {
+      await this.store.detail(this.className, this.subject, student);
+      this.message = `${student.name} · 本周服务端评分明细`;
+    });
+  }
+
+  async submit() {
+    const { ids, delta } = this.pending;
+    this.pending = null;
+    return this.operation(async () => {
+      this.message = '正在提交真实评分，请勿重复操作…';
+      const count = await this.store.apply(this.className, this.subject, ids, delta);
+      this.message = `服务端已确认：${count} 人，每人 ${signed(delta)} 分。`;
+      try { await this.store.load(this.className, this.subject); }
+      catch { this.message += ' 列表刷新失败，请按 r 重新读取；请勿重复提交。'; }
+    });
+  }
+
+  render(width = 100, height = 30) {
+    return render(this, width, height);
+  }
+}
+
+async function main() {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    console.error('请在交互终端运行：node tui.js');
+    process.exitCode = 1;
+    return;
+  }
+  let store;
+  try {
+    const client = await authenticate(new ApiClient({ sessionid: process.env.FIVEG_SESSIONID, uid: process.env.FIVEG_UID, uuid: process.env.FIVEG_UUID }));
+    store = new RealStore(client);
+    await store.initialize();
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+    return;
+  }
+  const app = new App(store);
+  const wasRaw = process.stdin.isRaw;
+  let stopped = false;
+  const draw = () => !stopped && process.stdout.write(`\x1b[H${app.render(process.stdout.columns, process.stdout.rows)}\x1b[J`);
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    process.stdin.removeListener('keypress', onKey);
+    process.stdout.removeListener('resize', draw);
+    process.stdin.setRawMode(Boolean(wasRaw));
+    process.stdin.pause();
+    process.stdout.write('\x1b[0m\x1b[?25h\x1b[?1049l');
+  };
+  const onKey = async (str, key) => {
+    try {
+      if (!await app.handle(str, key)) stop(); else draw();
+    } catch (error) {
+      stop();
+      console.error(error);
+      process.exitCode = 1;
+    }
+  };
+  readline.emitKeypressEvents(process.stdin);
+  process.stdin.setRawMode(true);
+  process.stdin.resume();
+  process.stdout.write('\x1b[?1049h\x1b[?25l\x1b[2J');
+  process.stdin.on('keypress', onKey);
+  process.stdout.on('resize', draw);
+  process.once('SIGTERM', () => { stop(); process.exitCode = 143; });
+  process.once('SIGINT', stop);
+  process.once('exit', stop);
+  app.onChange = draw;
+  draw();
+  await app.refresh(true);
+}
+
+if (require.main === module) main();
+module.exports = { App, clip };

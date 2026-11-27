@@ -1,0 +1,12 @@
+# 第三方来源与许可
+
+本原型的终端布局、侧栏选中标记、圆角弹窗样式和 Coral 深浅配色，移植自 Blora Agent 自有 TUI，使用 JavaScript 重新实现。
+
+- 原项目：Blora Agent，本地参考路径 `/data/Blora-Agent`。
+- 原作者：Copyright (C) 2026 Blora Agent contributors。
+- 许可证：GNU General Public License v3.0 or later（`GPL-3.0-or-later`）。许可全文见 [LICENSE](LICENSE)。
+- 参考文件：`crates/blora-tui/src/theme.rs`、`crates/blora-tui/src/view.rs`。
+- 具体沿用：Coral 深浅主题 token；100 列断点与 28 列侧栏；`›` 选中标记；侧栏分区、页脚提示布局；圆角弹窗和三点标题装饰。
+- 本项目改动：以 Node.js ANSI 单元格渲染器实现，将项目/会话换为班级/学科，将对话区换为学生表格，将审批弹窗换为评分确认与自定义输入。
+
+本项目原型代码按 GPL-3.0-or-later 提供。Blora 原源码文件没有改动；参考目录中的其他 harness 实现没有用于本次移植。弹窗三点为视觉装饰，操作使用弹窗内标注的键盘快捷键。

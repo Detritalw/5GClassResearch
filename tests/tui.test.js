@@ -1,0 +1,113 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { App, clip } = require('../tui');
+const { DemoStore } = require('./demo-store');
+const keys = (app, ...values) => values.forEach(value => typeof value === 'string' ? app.handle(value) : app.handle('', value));
+
+test('single score requires confirmation and supports cancel', () => {
+  const app = new App(new DemoStore());
+  keys(app, '+');
+  assert.deepEqual(app.students[0].scores, {});
+  keys(app, 'n');
+  assert.equal(app.store.records.length, 0);
+  keys(app, '+', 'y');
+  assert.equal(app.students[0].scores.语文, 1);
+});
+
+test('batch scores and subjects remain isolated', () => {
+  const app = new App(new DemoStore());
+  keys(app, ' ', 'j', ' ', '3', 'y');
+  assert.deepEqual(app.students.map(s => s.scores.语文 || 0), [3, 3, 0, 0, 0, 0]);
+  keys(app, { name: 'tab' }, 'a', '-', 'y');
+  assert.equal(app.students[0].scores.数学, -1);
+  assert.equal(app.students[0].scores.语文, 3);
+});
+
+test('class switch clears selection and preserves independent scores', () => {
+  const app = new App(new DemoStore());
+  keys(app, 'a', 'c');
+  assert.equal(app.selected.size, 0);
+  keys(app, '+', 'y', 'c');
+  assert.deepEqual(app.students[0].scores, {});
+});
+
+test('custom values, invalid input, backspace and escape', () => {
+  const app = new App(new DemoStore());
+  keys(app, 's', '-', '1', '2', { name: 'return' }, 'y');
+  assert.equal(app.students[0].scores.语文, -12);
+  keys(app, 's', '0', { name: 'return' });
+  assert.equal(app.pending, null);
+  assert.match(app.message, /非零整数/);
+  keys(app, 's', '1', { name: 'backspace' });
+  assert.equal(app.input, '');
+  keys(app, { name: 'escape' });
+  assert.equal(app.input, null);
+});
+
+test('history is read only and filters class and subject', () => {
+  const app = new App(new DemoStore());
+  keys(app, 'h', '+', 's');
+  assert.equal(app.pending, null);
+  assert.equal(app.input, null);
+  assert.match(app.render(), /暂无记录/);
+  keys(app, 'h', '+', 'y', 'h');
+  assert.match(app.render(), /共 1 条/);
+  keys(app, { name: 'tab' });
+  assert.match(app.render(), /暂无记录/);
+});
+
+test('invalid store operations leave no partial updates', () => {
+  const store = new DemoStore();
+  for (const [ids, delta] of [[[], 1], [[1001, 9999], 1], [[1001], 0], [[1001], 1000], [[1001], true]]) {
+    assert.throws(() => store.apply('七年级一班', '语文', new Set(ids), delta));
+  }
+  assert.equal(store.records.length, 0);
+  assert.deepEqual(store.classes.get('七年级一班')[0].scores, {});
+});
+
+test('Chinese clipping and small terminals', () => {
+  assert.equal(clip('中文abc', 5), '中文a');
+  assert.match(new App(new DemoStore()).render(50, 15), /请将终端放大/);
+});
+
+test('confirmation locks targets until submitted', () => {
+  const app = new App(new DemoStore());
+  keys(app, '+', 'c', { name: 'tab' }, 'j', 'y');
+  assert.equal(app.className, '七年级一班');
+  assert.equal(app.subject, '语文');
+  assert.equal(app.students[0].scores.语文, 1);
+  assert.equal(app.handle('', { ctrl: true, name: 'c' }), false);
+});
+
+test('Blora sidebar breakpoint and light theme', () => {
+  const app = new App(new DemoStore());
+  assert.match(app.render(100, 30), /✦ 5G 课堂/);
+  assert.doesNotMatch(app.render(80, 24), /✦ 5G 课堂/);
+  keys(app, 't');
+  assert.equal(app.theme, 'light');
+  assert.match(app.render(), /Coral light/);
+});
+
+test('confirmation dialog displays all selected names at minimum size', () => {
+  const app = new App(new DemoStore());
+  keys(app, 'a', '3');
+  const output = app.render(64, 22).replace(/\x1b\[[0-9;]*m/g, '');
+  assert.match(output, /确认评分/);
+  for (const student of app.students) assert.ok(output.includes(student.name));
+  keys(app, 'c', 't', 'h');
+  assert.equal(app.theme, 'dark');
+  assert.equal(app.history, false);
+});
+
+test('frames stay within terminal bounds across sizes and modal states', () => {
+  for (const [width, height] of [[64, 22], [80, 24], [100, 30], [140, 40]]) {
+    const app = new App(new DemoStore());
+    for (const action of [[], ['a', '+'], ['n', 's'], [{ name: 'escape' }, 'h'], ['t']]) {
+      keys(app, ...action);
+      const lines = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '').split('\r\n');
+      assert.equal(lines.length, height - 1);
+      for (const line of lines) assert.equal(clip(line, width - 1), line);
+    }
+  }
+});
