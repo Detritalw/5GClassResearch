@@ -116,3 +116,34 @@ test('QR canvas has contrast, quiet zone and responsive fallback; fields remain 
   app.render(30, 10);
   assert.equal(app.hits.length, 0);
 });
+
+test('pasting an entry link selects link login without submitting', async () => {
+  const { app, client, calls } = fixture();
+  app.paste(' https://tea.5gzhike.com/?path=class_manage&uid=71861&sessionid=test-link-token\r\n');
+  assert.equal(app.mode, 1);
+  assert.deepEqual(app.credentials(), { uid: '71861', sessionid: 'test-link-token' });
+  assert.equal(app.confirm, false);
+  assert.equal(calls.length, 0);
+  assert.ok(!app.render().includes('test-link-token'));
+  await app.submit();
+  assert.equal(calls.length, 0);
+  await app.submit(true);
+  assert.deepEqual(calls, [{ sessionid: 'test-link-token' }]);
+  assert.equal(client.uid, '71861');
+});
+
+test('paste never confirms dialogs or executes keyboard shortcuts', async () => {
+  const { app, calls } = fixture();
+  app.values.username = '13800000000'; app.values.password = 'secret';
+  await app.submit();
+  app.paste('y\n');
+  assert.equal(calls.length, 0);
+  assert.equal(app.confirm, true);
+  app.confirm = false;
+  app.setMode(3);
+  app.createQR();
+  app.paste('https://tea.5gzhike.com/?uid=7&sessionid=token.');
+  assert.equal(app.mode, 1);
+  assert.equal(app.qr, null);
+  assert.equal(app.credentials().sessionid, 'token.');
+});

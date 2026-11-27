@@ -4,13 +4,15 @@ const { PassThrough } = require('node:stream');
 const { StringDecoder } = require('node:string_decoder');
 
 const ENABLE_MOUSE = '\x1b[?1000h\x1b[?1006h';
+const ENABLE_PASTE = '\x1b[?2004h';
+const DISABLE_PASTE = '\x1b[?2004l';
 const DISABLE_MOUSE = '\x1b[?1000l\x1b[?1006l';
 
 // Remove mouse reports before readline sees their printable digits and letters.
-function mouseInput(input, onMouse) {
+function mouseInput(input, onMouse, onPaste) {
   const keyboard = new PassThrough();
   const decoder = new StringDecoder('utf8');
-  let buffer = '', timer;
+  let buffer = '', timer, pasting = false, pasted = '';
   const flush = () => {
     if (buffer) keyboard.write(buffer);
     buffer = '';
@@ -19,6 +21,31 @@ function mouseInput(input, onMouse) {
     clearTimeout(timer);
     buffer += typeof chunk === 'string' ? chunk : decoder.write(chunk);
     while (buffer) {
+      if (pasting) {
+        const end = buffer.indexOf('\x1b[201~');
+        if (end < 0) {
+          // Keep a possible split end delimiter for the next input chunk.
+          const take = Math.max(0, buffer.length - 5);
+          pasted = (pasted + buffer.slice(0, take)).slice(0, 8192);
+          buffer = buffer.slice(take);
+          break;
+        }
+        pasted = (pasted + buffer.slice(0, end)).slice(0, 8192);
+        buffer = buffer.slice(end + 6);
+        pasting = false;
+        if (onPaste) onPaste(pasted);
+        pasted = '';
+        continue;
+      }
+      if (buffer.startsWith('\x1b[200~')) {
+        buffer = buffer.slice(6);
+        pasting = true;
+        continue;
+      }
+      if ('\x1b[200~'.startsWith(buffer) && buffer.length > 2) {
+        timer = setTimeout(flush, 250);
+        break;
+      }
       const start = buffer.indexOf('\x1b');
       if (start < 0) { flush(); break; }
       if (start > 0) { keyboard.write(buffer.slice(0, start)); buffer = buffer.slice(start); }
@@ -54,4 +81,4 @@ function mouseInput(input, onMouse) {
   };
 }
 
-module.exports = { mouseInput, ENABLE_MOUSE, DISABLE_MOUSE };
+module.exports = { mouseInput, ENABLE_MOUSE, DISABLE_MOUSE, ENABLE_PASTE, DISABLE_PASTE };

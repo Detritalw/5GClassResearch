@@ -4,7 +4,7 @@ const readline = require('node:readline');
 const { randomInt } = require('node:crypto');
 const QRCode = require('qrcode');
 const { Canvas, themes, clip, textWidth } = require('./ui');
-const { mouseInput, ENABLE_MOUSE, DISABLE_MOUSE } = require('./mouse');
+const { mouseInput, ENABLE_MOUSE, DISABLE_MOUSE, ENABLE_PASTE, DISABLE_PASTE } = require('./mouse');
 
 const MODES = ['密码登录', '链接兑换', '业务会话', 'APP 扫码'];
 const FIELDS = [
@@ -23,7 +23,7 @@ class LoginApp {
     this.values = { username: '', password: '', link: '', uid: client.uid || '', sessionid: client.sessionid || '' };
     if (client.uid && client.sessionid) this.mode = 2;
     this.theme = 'dark';
-    this.message = '凭据仅保存在本次内存；点击输入框，Tab 切换，Enter 继续。';
+    this.message = '可直接粘贴完整入口链接；Tab 切换输入框，Enter 继续。';
     this.confirm = false;
     this.busy = false;
     this.closed = false;
@@ -54,6 +54,23 @@ class LoginApp {
     this.mode = index;
     this.focus = 0;
     this.message = index === 3 ? '使用教师 APP 扫码；点击“生成二维码”开始，可能影响其他设备会话。' : '点击输入框输入，Tab 切换，Enter 继续。';
+  }
+
+  paste(text) {
+    if (this.closed || this.confirm || (this.busy && this.mode !== 3)) return;
+    const clean = text.replace(/[\x00-\x1f\x7f-\x9f]/g, '').trim();
+    if (/^https:\/\/tea\.5gzhike\.com(?:[/?#]|$)/i.test(clean)) {
+      this.setMode(1);
+      this.values.link = clean.slice(0, 8192);
+      try {
+        const credentials = this.credentials();
+        this.message = `已识别入口链接 · UID ${credentials.uid} · 点击继续后确认登录`;
+      } catch (error) { this.message = error.message; }
+      return;
+    }
+    if (this.mode === 3) return;
+    const field = FIELDS[this.mode][this.focus].key;
+    this.values[field] = (this.values[field] + text.replace(/[\x00-\x1f\x7f-\x9f]/g, '')).slice(0, 8192);
   }
 
   credentials() {
@@ -132,6 +149,7 @@ class LoginApp {
   }
 
   async handle(str, key = {}) {
+    if (str && str.length > 1 && /^\s*https:\/\/tea\.5gzhike\.com(?:[/?#]|$)/i.test(str)) { this.paste(str); return; }
     if (key.ctrl && key.name === 'c') { this.close(); return; }
     if (this.confirm) {
       if (str === 'y' || key.name === 'return') await this.submit(true);
@@ -251,7 +269,7 @@ function authenticate(client) {
       process.removeListener('SIGINT', onCancel);
       process.stdin.setRawMode(Boolean(wasRaw));
       process.stdin.pause();
-      process.stdout.write(`${DISABLE_MOUSE}\x1b[0m\x1b[?25h\x1b[?1049l`);
+      process.stdout.write(`${DISABLE_PASTE}${DISABLE_MOUSE}\x1b[0m\x1b[?25h\x1b[?1049l`);
       const success = app.done;
       app.close();
       if (success) resolve(client); else reject(new Error('已取消登录'));
@@ -264,12 +282,12 @@ function authenticate(client) {
     const onKey = async (str, key) => { await app.handle(str, key); draw(); };
     const onCancel = () => { app.close(); finish(); };
     const onTerm = () => { process.exitCode = 143; onCancel(); };
-    const input = mouseInput(process.stdin, async event => { await app.mouse(event); draw(); });
+    const input = mouseInput(process.stdin, async event => { await app.mouse(event); draw(); }, text => { app.paste(text); draw(); });
     readline.emitKeypressEvents(input.keyboard);
     input.keyboard.on('keypress', onKey);
     process.stdin.setRawMode(true);
     process.stdin.resume();
-    process.stdout.write(`\x1b[?1049h\x1b[?25l\x1b[2J${ENABLE_MOUSE}`);
+    process.stdout.write(`\x1b[?1049h\x1b[?25l\x1b[2J${ENABLE_MOUSE}${ENABLE_PASTE}`);
     process.stdout.on('resize', draw);
     process.once('SIGTERM', onTerm);
     process.once('SIGINT', onCancel);

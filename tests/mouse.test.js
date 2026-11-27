@@ -92,3 +92,17 @@ test('wheel scrolls students and history, modal blocks wheel, resize clears hits
   app.mouse({ x: 10, y: 10, action: 'click' });
   assert.equal(app.pending, null);
 });
+
+test('bracketed paste handles fragmented delimiters and isolates mouse-like content', () => {
+  const source = new PassThrough(), events = [], pastes = [];
+  const input = mouseInput(source, e => events.push(e), text => pastes.push(text));
+  let keys = '';
+  input.keyboard.on('data', data => { keys += data; });
+  source.write('\x1b[2'); source.write('00~https://tea.5gzhike.com/?uid=7&sessionid=test');
+  source.write('\ny\x1b[<0;1;1M\x1b[20'); source.write('1~');
+  assert.deepEqual(pastes, ['https://tea.5gzhike.com/?uid=7&sessionid=test\ny\x1b[<0;1;1M']);
+  assert.equal(keys, '');
+  assert.equal(events.length, 0);
+  source.write('j'); assert.equal(keys, 'j');
+  input.close();
+});
