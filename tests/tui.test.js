@@ -5,6 +5,26 @@ const { App, clip } = require('../tui');
 const { DemoStore } = require('./demo-store');
 const keys = (app, ...values) => values.forEach(value => typeof value === 'string' ? app.handle(value) : app.handle('', value));
 
+test('sidebar modules are visible and clickable', async () => {
+  const store = new DemoStore();
+  store.client = { request: async path => path.includes('/class/list/') ? { class_list: [] } : path.includes('/stu/list/') ? { stu_list: [] } : { class_list: [] } };
+  const app = new App(store);
+  app.live = true;
+  app.page = 'score';
+  const sidebar = app.render(100, 30);
+  assert.match(sidebar, /班级浏览/);
+  assert.match(sidebar, /学生名册/);
+  assert.match(sidebar, /综合评价/);
+  for (const page of ['classes', 'students', 'evaluation']) {
+    app.render(100, 30);
+    const hit = app.hits.find(item => item.action === 'features' && item.data === page);
+    await app.mouse({ action: 'click', x: hit.x, y: hit.y });
+    assert.equal(app.page, 'features');
+    assert.equal(app.featurePage, page);
+    app.page = 'score';
+  }
+});
+
 test('API workspace navigates the catalog and blocks unsafe calls', async () => {
   const store = new DemoStore();
   store.client = { catalogRequest: async () => ({ ok: true }) };
@@ -100,7 +120,11 @@ test('confirmation locks targets until submitted', () => {
 
 test('Blora sidebar breakpoint and light theme', () => {
   const app = new App(new DemoStore());
-  assert.match(app.render(100, 30), /✦ 5G 课堂/);
+  const sidebar = app.render(100, 30);
+  assert.match(sidebar, /✦ 5G 课堂/);
+  assert.match(sidebar, /班级浏览/);
+  assert.match(sidebar, /学生名册/);
+  assert.match(sidebar, /综合评价/);
   assert.doesNotMatch(app.render(80, 24), /✦ 5G 课堂/);
   keys(app, 't');
   assert.equal(app.theme, 'light');

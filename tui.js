@@ -139,7 +139,7 @@ class App {
       if (action === 'check') return this.handle(' ');
     }
     if (action === 'list') { this.page = 'score'; this.history = false; }
-    if (action === 'features') { this.page = 'features'; this.featurePage = 'classes'; return this.loadFeaturePage(); }
+    if (action === 'features') { this.page = 'features'; this.featurePage = data || 'classes'; this.featureDetail = false; return this.loadFeaturePage(); }
     if (action === 'history' && !this.history) return this.handle('h');
     return true;
   }
