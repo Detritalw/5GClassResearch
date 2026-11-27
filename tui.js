@@ -6,6 +6,7 @@ const readline = require('node:readline');
 const { render, clip } = require('./ui');
 const { ApiClient, RealStore } = require('./api');
 const { authenticate } = require('./login');
+const { mouseInput, ENABLE_MOUSE, DISABLE_MOUSE } = require('./mouse');
 
 const signed = value => value >= 0 ? `+${value}` : String(value);
 
@@ -21,6 +22,7 @@ class App {
     this.cursor = 0;
     this.selected = new Set();
     this.history = false;
+    this.historyOffset = 0;
     this.pending = null;
     this.input = null;
     this.message = this.live ? '真实 API · 本周评分 · 按 r 刷新' : '测试数据';
@@ -36,6 +38,60 @@ class App {
       return;
     }
     this.pending = { ids: this.selected.size ? new Set(this.selected) : new Set([this.students[this.cursor].id]), delta };
+  }
+
+  chooseClass(index) {
+    if (index < 0 || index >= this.store.classes.size || index === this.classIndex) return true;
+    this.classIndex = index;
+    this.cursor = 0;
+    this.selected.clear();
+    this.history = false;
+    this.historyOffset = 0;
+    if (this.live) return this.refresh(true);
+    return true;
+  }
+
+  chooseSubject(index) {
+    if (index < 0 || index >= this.store.subjects.length || index === this.subjectIndex) return true;
+    this.subjectIndex = index;
+    this.selected.clear();
+    this.history = false;
+    this.historyOffset = 0;
+    if (this.live) return this.refresh();
+    return true;
+  }
+
+  mouse(event) {
+    if (this.busy) return true;
+    const contains = r => r && event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h;
+    if (event.action !== 'click') {
+      if (this.pending || this.input !== null) return true;
+      const step = event.action === 'up' ? -1 : 1;
+      if (contains(this.classRegion)) return this.chooseClass(Math.max(0, Math.min(this.store.classes.size - 1, this.classIndex + step)));
+      if (contains(this.subjectRegion)) return this.chooseSubject(Math.max(0, Math.min(this.store.subjects.length - 1, this.subjectIndex + step)));
+      if (contains(this.tableRegion)) {
+        if (this.history) this.historyOffset = Math.max(0, Math.min(Math.max(0, this.store.records.length - this.tableRegion.h), this.historyOffset + step * 3));
+        else this.cursor = Math.max(0, Math.min(Math.max(0, this.students.length - 1), this.cursor + step * 3));
+      }
+      return true;
+    }
+    const target = (this.hits || []).slice().reverse().find(contains);
+    if (!target) return true;
+    const { action, data } = target;
+    if (action === 'confirm') return this.handle('y');
+    if (action === 'cancel') return this.handle('', { name: 'escape' });
+    if (action === 'continue') return this.handle('', { name: 'return' });
+    if (this.pending || this.input !== null) return true;
+    if (action === 'key') return this.handle(data === 'tab' ? '' : data, data === 'tab' ? { name: 'tab' } : {});
+    if (action === 'class') return this.chooseClass(data);
+    if (action === 'subject') return this.chooseSubject(data);
+    if (action === 'student' || action === 'check') {
+      this.cursor = data;
+      if (action === 'check') return this.handle(' ');
+    }
+    if (action === 'list') this.history = false;
+    if (action === 'history' && !this.history) return this.handle('h');
+    return true;
   }
 
   handle(str, key = {}) {
@@ -69,6 +125,7 @@ class App {
     if (str === 'r' && this.live) return this.refresh();
     if (str === 't') this.theme = this.theme === 'dark' ? 'light' : 'dark';
     else if (str === 'c') {
+      this.historyOffset = 0;
       this.classIndex = (this.classIndex + 1) % Math.max(1, this.store.classes.size);
       this.cursor = 0;
       this.selected.clear();
@@ -78,6 +135,7 @@ class App {
       this.selected.clear();
       if (this.live) return this.refresh();
     } else if (str === 'h') {
+      this.historyOffset = 0;
       this.history = !this.history;
       if (this.live && this.history) return this.loadHistory();
     }
@@ -177,11 +235,12 @@ async function main() {
   const stop = () => {
     if (stopped) return;
     stopped = true;
-    process.stdin.removeListener('keypress', onKey);
+    input.keyboard.removeListener('keypress', onKey);
+    input.close();
     process.stdout.removeListener('resize', draw);
     process.stdin.setRawMode(Boolean(wasRaw));
     process.stdin.pause();
-    process.stdout.write('\x1b[0m\x1b[?25h\x1b[?1049l');
+    process.stdout.write(`${DISABLE_MOUSE}\x1b[0m\x1b[?25h\x1b[?1049l`);
   };
   const onKey = async (str, key) => {
     try {
@@ -192,11 +251,21 @@ async function main() {
       process.exitCode = 1;
     }
   };
-  readline.emitKeypressEvents(process.stdin);
+  const input = mouseInput(process.stdin, async event => {
+    if (stopped) return;
+    try {
+      if (!await app.mouse(event)) stop(); else draw();
+    } catch (error) {
+      stop();
+      console.error(error.message);
+      process.exitCode = 1;
+    }
+  });
+  readline.emitKeypressEvents(input.keyboard);
   process.stdin.setRawMode(true);
   process.stdin.resume();
-  process.stdout.write('\x1b[?1049h\x1b[?25l\x1b[2J');
-  process.stdin.on('keypress', onKey);
+  process.stdout.write(`\x1b[?1049h\x1b[?25l\x1b[2J${ENABLE_MOUSE}`);
+  input.keyboard.on('keypress', onKey);
   process.stdout.on('resize', draw);
   process.once('SIGTERM', () => { stop(); process.exitCode = 143; });
   process.once('SIGINT', stop);

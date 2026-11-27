@@ -93,53 +93,91 @@ class Canvas {
 }
 
 function render(app, width = 100, height = 30) {
+  app.hits = [];
+  app.classRegion = null;
+  app.subjectRegion = null;
+  app.tableRegion = null;
   const t = themes[app.theme];
   const canvas = new Canvas(width, height, t);
   if (width < 64 || height < 22) {
     canvas.text(1, 0, '请将终端放大至至少 64 列 × 22 行；按 q 退出。', t.accent);
     return canvas.output();
   }
+  const hit = (x, y, w, action, data) => app.hits.push({ x, y, w, h: 1, action, data });
+  const button = (x, y, text, action, data) => {
+    const shown = clip(text, canvas.width - x - 1);
+    canvas.text(x, y, shown, t.accent);
+    hit(x, y, textWidth(shown), action, data);
+  };
+  app.classRegion = null;
+  app.subjectRegion = null;
   const sidebar = width >= 100 ? 28 : 0;
   if (sidebar) {
     canvas.fill(0, 0, sidebar, height - 1, t.raised);
     for (let y = 0; y < height - 1; y++) canvas.text(27, y, '│', t.border);
     canvas.text(3, 1, '✦ 5G 课堂', t.accent, null, true);
-    canvas.text(3, 3, '学生评分', app.history ? t.dim : t.accent);
-    canvas.text(3, 4, '评分记录  [h]', app.history ? t.accent : t.dim);
+    button(3, 3, '学生评分', 'list');
+    button(3, 4, '评分记录  [h]', 'history');
     canvas.text(3, 6, '班级 ›  [c 切换]', t.muted);
-    [...app.store.classes.keys()].forEach((name, index) => {
-      const active = index === app.classIndex;
-      if (active) canvas.fill(1, 7 + index, 25, 1, t.select);
-      canvas.text(2, 7 + index, `${active ? '›' : ' '} ${name}`, active ? t.accent : t.dim, null, active);
+    const classRows = Math.max(1, Math.min(4, Math.floor((height - 15) / 2)));
+    const classStart = Math.max(0, app.classIndex - classRows + 1);
+    [...app.store.classes.keys()].slice(classStart, classStart + classRows).forEach((name, visible) => {
+      const index = classStart + visible, active = index === app.classIndex;
+      if (active) canvas.fill(1, 7 + visible, 25, 1, t.select);
+      canvas.text(2, 7 + visible, clip(`${active ? '›' : ' '} ${name}`, 23), active ? t.accent : t.dim, null, active);
+      hit(1, 7 + visible, 25, 'class', index);
     });
-    canvas.text(3, 11, '学科 ›  [Tab 切换]', t.muted);
-    app.store.subjects.forEach((name, index) => canvas.text(3, 12 + index, `${index === app.subjectIndex ? '›' : ' '} ${name}`, index === app.subjectIndex ? t.accent : t.dim));
-    canvas.text(3, height - 4, '◐ 主题  [t 切换]', t.dim);
+    app.classRegion = { x: 0, y: 7, w: 27, h: classRows };
+    const subjectY = 8 + classRows;
+    canvas.text(3, subjectY, '学科 ›  [Tab 切换]', t.muted);
+    const subjectRows = Math.max(1, height - subjectY - 5);
+    const subjectStart = Math.max(0, app.subjectIndex - subjectRows + 1);
+    app.store.subjects.slice(subjectStart, subjectStart + subjectRows).forEach((name, visible) => {
+      const index = subjectStart + visible;
+      canvas.text(3, subjectY + 1 + visible, clip(`${index === app.subjectIndex ? '›' : ' '} ${name}`, 22), index === app.subjectIndex ? t.accent : t.dim);
+      hit(1, subjectY + 1 + visible, 25, 'subject', index);
+    });
+    app.subjectRegion = { x: 0, y: subjectY + 1, w: 27, h: subjectRows };
+    button(3, height - 4, '◐ 主题  [t 切换]', 'key', 't');
     canvas.text(3, height - 3, app.live ? `● ${app.store.user}` : '○ 测试模式', t.muted);
   }
   const x = sidebar + 2, contentWidth = canvas.width - x - 2;
   const put = (row, text, fg = t.fg, bold = false) => canvas.text(x, row, text, fg, null, bold, contentWidth);
   put(1, '5G 高效课堂 / 学生评分', t.accent, true);
-  put(2, `${app.className}  /  ${app.subject}  /  ${app.history ? '评分记录' : '学生列表'}`, t.dim);
+  put(2, `${app.className || '暂无班级'}  /  ${app.subject}  /  ${app.history ? '评分记录' : '学生列表'}`, t.dim);
+  button(x, 3, '[班级 ›]', 'key', 'c');
+  button(x + 10, 3, '[学科 ›]', 'key', 'tab');
+  button(x + 20, 3, '[刷新]', 'key', 'r');
+  button(x + 29, 3, '[退出]', 'key', 'q');
   put(4, app.live ? (app.busy ? '● 真实 API · 请求处理中…' : '● 真实 API · 本周评分 · 提交将修改真实成绩') : '[测试模式] 离线数据', t.good);
   put(6, app.history ? '评分记录 · 当前班级与学科' : '学生名单', t.fg, true);
-  const rows = height - 18;
+  const rows = height - 19;
+  app.tableRegion = { x, y: 9, w: contentWidth, h: rows };
   if (app.history) {
     const records = app.store.records.filter(r => r.className === app.className && r.subject === app.subject);
     put(7, `共 ${records.length} 条 · ${app.store.historyTitle || '当前学科'}`, t.muted);
     if (!records.length) put(9, '暂无记录。按 h 返回列表，选择学生后加减分。', t.dim);
-    records.slice(-rows).reverse().forEach((r, i) => put(9 + i, `${r.time}  ${r.name}  ${signed(r.delta)} 分`, r.delta > 0 ? t.good : t.accent));
+    records.slice().reverse().slice(app.historyOffset, app.historyOffset + rows).forEach((r, i) => put(9 + i, `${r.time}  ${r.name}  ${signed(r.delta)} 分`, r.delta > 0 ? t.good : t.accent));
   } else {
     if (!app.students.length) put(9, app.busy ? '正在读取学生…' : '暂无学生或数据未加载，请按 r 刷新。', t.dim);
     put(7, '选择   姓名              学生 ID       积分', t.muted);
     const start = Math.max(0, app.cursor - rows + 1);
     app.students.slice(start, start + rows).forEach((student, index) => {
       const active = index + start === app.cursor;
+      hit(x, 9 + index, contentWidth, 'student', index + start);
+      hit(x + 2, 9 + index, 3, 'check', index + start);
       if (active) canvas.fill(x, 9 + index, contentWidth, 1, t.select);
       const name = student.name + ' '.repeat(Math.max(0, 14 - textWidth(student.name)));
       put(9 + index, `${active ? '›' : ' '} ${app.selected.has(student.id) ? '[x]' : '[ ]'}  ${name}  ${student.id}        ${signed(student.scores[app.subject] || 0)}`, active ? t.accent : t.fg, active);
     });
   }
+  button(x, height - 9, '[全选]', 'key', 'a');
+  button(x + 9, height - 9, '[-1]', 'key', '-');
+  button(x + 16, height - 9, '[+1]', 'key', '+');
+  button(x + 23, height - 9, '[+2]', 'key', '2');
+  button(x + 30, height - 9, '[+3]', 'key', '3');
+  button(x + 37, height - 9, '[分数]', 'key', 's');
+  button(x + 46, height - 9, '[明细]', 'key', 'h');
   put(height - 8, `已选 ${app.selected.size} 人 · 未勾选时对光标所在学生操作`, t.dim);
   put(height - 7, '─'.repeat(contentWidth), t.border);
   put(height - 6, `› ${app.message}`, t.dim);
@@ -162,18 +200,22 @@ function render(app, width = 100, height = 30) {
     const dialogHeight = app.pending ? 9 + visibleNames.length : 9;
     const dx = Math.floor((canvas.width - dialogWidth) / 2);
     const dy = Math.floor((canvas.height - dialogHeight) / 2);
+    app.hits = []; // Modal owns all pointer input, including clicks outside its frame.
     canvas.box(dx, dy, dialogWidth, dialogHeight, app.pending ? '确认评分' : '自定义分数');
+    hit(dx + 2, dy + 1, 1, 'cancel');
     const label = (row, text, fg = t.fg) => canvas.text(dx + 3, dy + row, text, fg, null, false, dialogWidth - 6);
     if (app.pending) {
       label(3, `${app.className} / ${app.subject}`);
       label(4, `${app.pending.ids.size} 人 · 每人 ${signed(app.pending.delta)} 分`, t.accent);
       visibleNames.forEach((line, index) => label(5 + index, line, t.dim));
-      label(6 + visibleNames.length, '[y] 确认    [n / Esc] 取消', t.good);
+      button(dx + 3, dy + 6 + visibleNames.length, '[y] 确认', 'confirm');
+      button(dx + 16, dy + 6 + visibleNames.length, '[n / Esc] 取消', 'cancel');
       label(7 + visibleNames.length, app.live ? '此操作将修改真实成绩，提交后无法在此撤销' : '仅修改测试数据', t.muted);
     } else {
       label(3, '请输入 -999 到 999 之间的非零整数', t.dim);
       label(4, `› ${app.input}▏`, t.accent);
-      label(6, '[Enter] 继续    [Esc] 取消', t.good);
+      button(dx + 3, dy + 6, '[Enter] 继续', 'continue');
+      button(dx + 20, dy + 6, '[Esc] 取消', 'cancel');
     }
   }
   return canvas.output();
