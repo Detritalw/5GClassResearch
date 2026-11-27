@@ -42,6 +42,11 @@ class FeatureStore {
     this.moralPraiseWarn = [];
     this.moralSettings = null;
     this.currentCatalog = null;
+    this.stageId = 0;
+    this.bookCatalog = [];
+    this.handoutMeta = null;
+    this.handoutResources = [];
+    this.handoutResourceMeta = null;
     this.handoutDetail = null;
     this.teaId = 0;
   }
@@ -122,10 +127,51 @@ class FeatureStore {
     return this.client.request('/tea/test/inlesson/make_lesson_analysis/', { body: { lesson_id: lessonId } });
   }
 
-  async loadHandouts({ catalogId = 0, bookId = 0, curPage = 1, perPage = 12, status = 2 } = {}) {
-    const data = await this.client.request('/tea/test/teaching/handouts/info/list/', { params: { catalog_id: catalogId, book_id: bookId, per_page: perPage, cur_page: curPage, status } });
+  // 网页版 handouts_index 先取 TEACHING_CURRENT_CATALOG，再用其 catalog_id/book_id
+  // 调列表；catalog_id=0 表示“全部章节”，仍需带 book_id。参数缺省时按此链路补全。
+  async loadHandouts({ catalogId, bookId, curPage = 1, perPage = 12, status = 2 } = {}) {
+    let catalog = this.currentCatalog;
+    if (catalogId === undefined || bookId === undefined) catalog = catalog || await this.loadCurrentCatalog();
+    const resolvedCatalogId = catalogId ?? (Number(catalog?.catalog_id) || 0);
+    const resolvedBookId = bookId ?? (Number(catalog?.book_id || catalog?.id) || 0);
+    const data = await this.client.request('/tea/test/teaching/handouts/info/list/', { params: { catalog_id: resolvedCatalogId, book_id: resolvedBookId, per_page: perPage, cur_page: curPage, status } });
     this.handouts = checkedArray(data, 'object_list', '讲义列表');
+    this.handoutMeta = { catalogId: resolvedCatalogId, bookId: resolvedBookId, status, count: Number(data.count) || 0, curPage, perPage };
     return this.handouts;
+  }
+
+  // 教材章节树：网页 left_catalog 用 book/catalog 渲染章节并取 is_node 章节 id。
+  async loadBookCatalog(bookId) {
+    if (!bookId) throw new ApiError('缺少教材 ID，无法读取章节');
+    const data = await this.client.request('/tea/test/teaching/book/catalog/', { params: { book_id: bookId } });
+    this.bookCatalog = checkedArray(data, 'catalog_list', '教材章节');
+    return this.bookCatalog;
+  }
+
+  async loadStage() {
+    if (this.stageId) return this.stageId;
+    const data = await this.client.request('/tea/stage/', { params: { stage_id: 0 } });
+    this.stageId = Number(data?.stage_id) || 0;
+    return this.stageId;
+  }
+
+  // 资源库检索：网页 RS_GET_RESOURCE 的字段契约（resource_type 1 习题 / 2 素材）。
+  async loadHandoutResources({ resourceType = 2, catalogId, bookId, curPage = 1, perPage = 20, keyword = '', stageId } = {}) {
+    const catalog = this.currentCatalog || await this.loadCurrentCatalog();
+    const stage = stageId ?? await this.loadStage();
+    const body = {
+      stage_id: stage, book_id: bookId ?? (Number(catalog.book_id || catalog.id) || 0),
+      subject_id: Number(catalog.subject_id) || 0, press_id: Number(catalog.press_id) || 0,
+      grade_id: Number(catalog.grade_id) || 0, catalog_id: catalogId ?? (Number(catalog.catalog_id) || 0),
+      resource_type: resourceType, key_words: keyword, per_page: perPage, cur_page: curPage,
+      order_by: 1, k_ids: [], from_platform: 2, school_id: Number(this.client.schoolId) || 0,
+    };
+    if (resourceType === 1) Object.assign(body, { q_type_id: 0, ability_id: 0, ask_type: 0, exclude_correct: 0 });
+    else body.material_type = 0;
+    const data = await this.client.request('/rs/get_resource/', { body });
+    this.handoutResources = checkedArray(data, 'object_list', '资源列表');
+    this.handoutResourceMeta = { count: Number(data.count) || 0, curPage, perPage, resourceType };
+    return this.handoutResources;
   }
 
   async loadTasks({ catalogId = 0, bookId = 0, curPage = 1, perPage = 12, publishStatus = 3 } = {}) {
@@ -198,7 +244,6 @@ class FeatureStore {
     this.currentCatalog = data;
     return data;
   }
-
   async loadHandoutDetail(teaHandoutsId) {
     if (!teaHandoutsId) throw new ApiError('请选择要查看的讲义');
     const data = await this.client.request('/tea/test/common/handouts/info/', { params: { tea_handouts_id: teaHandoutsId } });
@@ -210,15 +255,17 @@ class FeatureStore {
   // 前端 dataSave 构建：id/old_catalog_id/catalog_id/name/share_type/cls_ids/start_time/resource_list；
   // resource_list 逐项只保留 id/resource_id/resource_type/name/level，仅 resource_type===0 的分组保留 name。
   // start_time 原样发送（日期串），不套用作业的毫秒转秒规则。
-  async saveHandout({ id = 0, catalogId, name, shareType = 0, clsIds = [], startTime = '', resources = [] } = {}) {
+  async saveHandout({ id = 0, catalogId, oldCatalogId, name, shareType = 0, clsIds = [], startTime = '', resources = [] } = {}) {
     if (!catalogId) throw new ApiError('讲义缺少教材目录，无法保存');
     if (!name || !name.trim()) throw new ApiError('请填写讲义名称（1-40 字）');
     const trimmed = name.trim();
     if ([...trimmed].length < 1 || [...trimmed].length > 40) throw new ApiError('讲义名称需在 1-40 字之间');
     if (!Array.isArray(clsIds) || !clsIds.length) throw new ApiError('请至少选择一个适用班级');
+    if (!startTime) throw new ApiError('请填写上课时间');
+    if (!Array.isArray(resources) || !resources.length) throw new ApiError('讲义内容不能为空，请先选择素材或习题');
     const body = {
       id: id || 0,
-      old_catalog_id: catalogId,
+      old_catalog_id: oldCatalogId || catalogId,
       catalog_id: catalogId,
       name: trimmed,
       share_type: shareType,

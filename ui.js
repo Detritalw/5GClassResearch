@@ -279,7 +279,11 @@ function renderFeatures(app, width = 100, height = 30) {
     canvas.text(x, 9 + i, `${active ? '›' : ' '} ${text}`, active ? t.accent : t.fg, null, active);
     app.hits.push({ x, y: 9 + i, w: contentWidth, h: 1, action: 'feature-row', data: idx });
   });
-  if (!rows.length) canvas.text(x, 9, app.busy ? '正在读取…' : '暂无数据。按 r 重试或切换页面。', t.dim);
+  if (!rows.length) {
+    // 功能页与讲义浏览页共用行 9，这里只给通用空态，讲义提示只在浏览页出现。
+    const empty = app.busy ? '正在读取…' : '暂无数据。按 r 重试或切换页面。';
+    canvas.text(x, 9, empty, t.dim);
+  }
   canvas.text(x, height - 3, app.message, t.good);
   canvas.text(x, height - 2, app.featurePage === 'classroom' ? '课堂接口来源：抓包静态研究 · 在线名单不含头像与个人账号信息' : '查询接口不会改变学生/评分数据；评分提交仍需单独确认', t.muted);
   canvas.text(x, height - 1, `Coral ${app.theme} · ${app.live ? '只显示已接入真实 API 的查询功能' : '测试状态不可用于生产操作'}`, t.muted);
@@ -323,17 +327,26 @@ function renderBrowse(app, width = 100, height = 30) {
     app.hits.push({ x: tabX, y: 4, w: textWidth(label), h: 1, action: 'browse-tab', data: id });
     tabX += textWidth(label) + 2;
   }
-  app.hits.push({ x: width - 20, y: 4, w: 8, h: 1, action: 'browse-key', data: 'r' });
-  canvas.text(width - 20, 4, '[r 刷新]', t.accent);
-  app.hits.push({ x: width - 12, y: 4, w: 8, h: 1, action: 'browse-back' });
-  canvas.text(width - 12, 4, '[b 返回]', t.accent);
+  // 刷新/返回放在标题行右侧，避免与底部 tabs 在窄屏重叠。
+  app.hits.push({ x: width - 20, y: 3, w: 8, h: 1, action: 'browse-key', data: 'r' });
+  canvas.text(width - 20, 3, '[r 刷新]', t.accent);
+  app.hits.push({ x: width - 12, y: 3, w: 8, h: 1, action: 'browse-back' });
+  canvas.text(width - 12, 3, '[b 返回]', t.accent);
+  // 讲义内容选择器覆盖列表区
+  if (app.browsePage === 'handouts' && app.handoutPicker) return renderHandoutPicker(app, canvas, t, x, width, height);
+  // 讲义章节选择器覆盖列表区
+  if (app.browsePage === 'handouts' && app.handoutChapterPicker) return renderHandoutChapterPicker(app, canvas, t, x, width, height);
   // 讲义编辑表单覆盖列表区
   if (app.browsePage === 'handouts' && app.handoutEdit) return renderHandoutEdit(app, canvas, t, x, width, height);
   // 讲义只读详情覆盖列表区
   if (app.browsePage === 'handouts' && app.handoutDetail) return renderHandoutDetail(app, canvas, t, x, width, height);
   // 讲义页操作提示行
   if (app.browsePage === 'handouts') {
-    canvas.text(x, 6, 'n 新建 · e 编辑 · Enter 详情 · d 删除 · u 撤回 · s 发送（写操作均需确认）', t.dim);
+    const statusLabel = { 2: '全部', 1: '已发送', 0: '未发送' }[app.handoutStatus] ?? '全部';
+    const chapter = app.handoutCatalogName || '当前教材章节';
+    canvas.text(x, 6, `${chapter} · 状态 ${statusLabel}　c 选章节 · v 切状态 · n 新建 · e 编辑 · Enter 详情 · d 删除 · u 撤回 · s 发送`, t.dim);
+  } else {
+    canvas.text(x, 6, 'r 刷新 · ↑↓ 选择 · 1-7 切换页面', t.dim);
   }
   const rows = app.browseRows || [];
   const visibleRows = Math.max(1, height - 12);
@@ -341,7 +354,11 @@ function renderBrowse(app, width = 100, height = 30) {
   rows.slice(start, start + visibleRows).forEach((row, i) => {
     const idx = start + i, active = idx === app.browseIndex;
     let text;
-    if (app.browsePage === 'handouts') text = `${row.name || ''}  讲义ID ${row.tea_handouts_id ?? row.id ?? '-'}`;
+    if (app.browsePage === 'handouts') {
+      const send = Number(row.send_status) === 1 ? '已发送' : Number(row.send_status) === 0 ? '未发送' : `状态 ${row.send_status ?? '-'}`;
+      const classes = (row.cls_list || []).map(c => c.name).filter(Boolean).join('、');
+      text = `${row.name || ''}  ${row.start_time || ''}  ${send}${classes ? `  ${classes}` : ''}  讲义ID ${row.tea_handouts_id ?? row.id ?? '-'}`;
+    }
     else if (app.browsePage === 'tasks') text = `${row.name || ''}  状态 ${row.publish_status ?? row.send_status ?? '-'}`;
     else if (app.browsePage === 'exams') text = `${row.name || ''}  考试ID ${row.id ?? row.tea_exam_id ?? '-'}`;
     else if (app.browsePage === 'lesson-analysis') text = `${row.class_name || row.cls_name || ''}  ${row.lesson_date || row.lesson_start_date || ''}  分析ID ${row.lesson_analysis_id ?? '-'}`;
@@ -352,7 +369,12 @@ function renderBrowse(app, width = 100, height = 30) {
     canvas.text(x, 9 + i, `${active ? '›' : ' '} ${text}`, active ? t.accent : t.fg, null, active);
     app.hits.push({ x, y: 9 + i, w: contentWidth, h: 1, action: 'browse-row', data: idx });
   });
-  if (!rows.length) canvas.text(x, 9, app.busy ? '正在读取…' : '暂无数据。按 r 重试或切换页面。', t.dim);
+  if (!rows.length) {
+    const empty = app.busy ? '正在读取…'
+      : app.browsePage === 'handouts' ? '当前章节与状态下暂无讲义。按 c 换章节 · v 切状态 · r 重试 · n 新建。'
+      : '暂无数据。按 r 重试或切换页面。';
+    canvas.text(x, 9, empty, t.dim);
+  }
   if (app.browsePage === 'moral-templates') canvas.text(x, height - 3, `m 删除选中模板（需确认） · ${app.message}`, t.good);
   else canvas.text(x, height - 3, app.message, t.good);
   canvas.text(x, height - 2, '来源：静态抓包研究的讲义/作业/考试/课堂分析/德育接口', t.muted);
@@ -363,32 +385,41 @@ function renderBrowse(app, width = 100, height = 30) {
 
 // 讲义编辑表单：覆盖讲义列表区，Tab 切换字段，Enter/空格操作。
 function renderHandoutEdit(app, canvas, t, x, width, height) {
-  canvas.fill(x, 4, width - x - 1, height - 5, t.bg); // 清掉浏览页 tabs 与列表残留
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg); // 清掉浏览页 tabs 与列表残留
   const edit = app.handoutEdit;
-  const put = (row, text, fg = t.fg, bold = false) => canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  // 覆盖层逐行先清空，避免底层标题/提示行尾部残留。
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
   put(1, `5G 高效课堂 / ${edit.isNew ? '新建讲义' : '编辑讲义'}`, t.accent, true);
   put(2, 'Tab 切换字段 · Esc 退出 · 写操作在保存字段按 Enter 后仍需确认', t.dim);
   const active = field => edit.field === field;
   put(4, `${active('name') ? '›' : ' '} 名称：${edit.name || ''}${active('name') ? '▏' : ''}（1-40 字）`, active('name') ? t.accent : t.fg, active('name'));
   put(5, `${active('catalog') ? '›' : ' '} 目录：${edit.catalogName || (edit.catalogId ? `目录 ${edit.catalogId}` : '未选择')}（f 选当前教材目录）`, active('catalog') ? t.accent : t.fg, active('catalog'));
   const classEntries = [...app.store.classes.keys()];
-  const selectedNames = classEntries.filter(name => edit.clsIds.includes(app.store.metadata?.get(name)?.id));
+  const displayName = name => app.store.metadata?.get(name)?.name || name;
+  const selectedNames = classEntries.filter(name => edit.clsIds.includes(app.store.metadata?.get(name)?.id)).map(displayName);
   put(6, `${active('classes') ? '›' : ' '} 班级：${selectedNames.length ? selectedNames.join('、') : '未选择'}（↑↓ 移动 · 空格 勾选）`, active('classes') ? t.accent : t.fg, active('classes'));
   const classRows = Math.min(classEntries.length, height - 12);
   classEntries.slice(0, classRows).forEach((name, i) => {
     const classId = app.store.metadata?.get(name)?.id ?? 0;
     const cursor = i === (edit.clsCursor ?? 0);
     const checked = edit.clsIds.includes(classId) ? '[x]' : '[ ]';
-    put(7 + i, `    ${cursor ? '›' : ' '} ${checked} ${name}`, cursor && active('classes') ? t.accent : edit.clsIds.includes(classId) ? t.good : t.dim, cursor && active('classes'));
+    put(7 + i, `    ${cursor ? '›' : ' '} ${checked} ${displayName(name)}`, cursor && active('classes') ? t.accent : edit.clsIds.includes(classId) ? t.good : t.dim, cursor && active('classes'));
   });
   const timeY = 7 + classRows + 1;
   put(timeY, `${active('time') ? '›' : ' '} 上课时间：${edit.startTime || ''}${active('time') ? '▏' : ''}（原样发送，如 2026-11-28 08:00）`, active('time') ? t.accent : t.fg, active('time'));
   const resources = edit.resources || [];
-  resources.slice(0, Math.max(0, height - timeY - 6)).forEach((item, i) => {
-    const label = Number(item.resource_type) === 0 ? `分组 ${item.name || ''}` : `资源 ${item.name || item.resource_id || ''}`;
-    put(timeY + 2 + i, `    · ${label}`, t.dim);
+  // 内容字段：Enter 打开资源库选择；↑↓ 移动光标，x 移除选中项。
+  put(timeY + 1, `${active('content') ? '›' : ' '} 内容 ${resources.length} 项：${active('content') ? 'Enter 打开资源库 · ↑↓ 选择 · x 移除' : ''}`, active('content') ? t.accent : t.fg, active('content'));
+  const contentRows = Math.max(0, height - timeY - 8);
+  resources.slice(0, contentRows).forEach((item, i) => {
+    const label = Number(item.resource_type) === 0 ? `分组 ${item.name || ''}` : `${Number(item.resource_type) === 1 ? '习题' : '素材'} ${item.name || item.resource_id || ''}`;
+    const cursor = active('content') && i === (edit.contentCursor ?? 0);
+    put(timeY + 2 + i, `    ${cursor ? '›' : ' '} · ${label}`, cursor ? t.accent : t.dim);
   });
-  if (resources.length > Math.max(0, height - timeY - 6)) put(height - 6, `    … 共 ${resources.length} 项内容`, t.muted);
+  if (resources.length > contentRows) put(height - 6, `    … 共 ${resources.length} 项内容`, t.muted);
   put(height - 5, `${active('save') ? '›' : ' '} 保存：${active('save') ? '按 Enter 提交确认' : '切到此字段按 Enter 提交确认'}`, active('save') ? t.accent : t.dim, active('save'));
   put(height - 3, app.message, t.good);
   put(height - 2, '接口：/tea/test/teaching/make/handouts/info/ · 字段契约见 docs/教学与资源接口.md', t.muted);
@@ -397,21 +428,82 @@ function renderHandoutEdit(app, canvas, t, x, width, height) {
   return canvas.output();
 }
 
+// 章节选择器：对应网页版左栏教材目录，仅列章节节点（is_node=1）。
+function renderHandoutChapterPicker(app, canvas, t, x, width, height) {
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const picker = app.handoutChapterPicker;
+  // 覆盖层逐行先清空，避免底层标题/提示行尾部残留。
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
+  put(1, '5G 高效课堂 / 讲义章节', t.accent, true);
+  put(2, `教材：${app.features?.currentCatalog?.book_name || '-'} · ${picker.items.length} 个章节节点`, t.dim);
+  put(3, '↑↓ 移动 · Enter 应用并刷新讲义 · Esc 取消', t.dim);
+  const visible = Math.max(1, height - 8);
+  const start = Math.max(0, Math.min(picker.index - Math.floor(visible / 2), Math.max(0, picker.items.length - visible)));
+  picker.items.slice(start, start + visible).forEach((item, i) => {
+    const idx = start + i, active = idx === picker.index;
+    const mark = Number(item.id) === Number(app.handoutCatalogId) ? '●' : ' ';
+    put(5 + i, `${active ? '›' : ' '} ${mark} ${item.name || `章节 ${item.id}`}${item.id ? ` (#${item.id})` : ''}`, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: 5 + i, w: width - x - 2, h: 1, action: 'handout-chapter', data: idx });
+  });
+  put(height - 3, app.message, t.good);
+  put(height - 2, '接口：/tea/test/teaching/book/catalog/?book_id=…', t.muted);
+  put(height - 1, `Coral ${app.theme} · 章节选择`, t.muted);
+  return canvas.output();
+}
+
+// 讲义内容选择器：检索资源库，空格/Enter 加入或移出，Tab 切换习题/素材。
+function renderHandoutPicker(app, canvas, t, x, width, height) {
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const picker = app.handoutPicker;
+  const edit = app.handoutEdit || {};
+  // 覆盖层逐行先清空，避免底层标题/提示行尾部残留。
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
+  put(1, `5G 高效课堂 / 选择讲义内容 · ${picker.type === 1 ? '习题' : '素材'}`, t.accent, true);
+  put(2, `资源库共 ${picker.total ?? picker.items.length} 项 · 已选 ${(edit.resources || []).length} 项 · 空格/Enter 加入或移出 · Tab 切换类型 · Esc 返回`, t.dim);
+  const visible = Math.max(1, height - 9);
+  const start = Math.max(0, Math.min(picker.index - Math.floor(visible / 2), Math.max(0, picker.items.length - visible)));
+  picker.items.slice(start, start + visible).forEach((item, i) => {
+    const idx = start + i, active = idx === picker.index;
+    const chosen = (edit.resources || []).some(r => Number(r.resource_id) === Number(item.resource_id) && Number(r.resource_type) === Number(item.resource_type));
+    const label = picker.type === 1 ? (item.content || item.display_name || '').replace(/<[^>]+>/g, '').slice(0, 48) : (item.name || item.file_type);
+    put(4 + i, `${active ? '›' : ' '} ${chosen ? '[x]' : '[ ]'} ${label || `资源 ${item.resource_id}`}`, active ? t.accent : chosen ? t.good : t.fg, active);
+    app.hits.push({ x, y: 4 + i, w: width - x - 2, h: 1, action: 'handout-resource', data: idx });
+  });
+  if (!picker.items.length) put(4, '该类型暂无资源；Tab 切换习题/素材，或 Esc 返回修改章节', t.dim);
+  put(height - 3, app.message, t.good);
+  put(height - 2, '接口：/rs/get_resource/ · 字段 contract 见 docs/教学与资源接口.md', t.muted);
+  put(height - 1, `Coral ${app.theme} · 讲义内容`, t.muted);
+  return canvas.output();
+}
+
 // 讲义只读详情：覆盖讲义列表区，Esc/b 返回。
 function renderHandoutDetail(app, canvas, t, x, width, height) {
-  canvas.fill(x, 4, width - x - 1, height - 5, t.bg); // 清掉浏览页 tabs 与列表残留
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg); // 清掉浏览页 tabs 与列表残留
   const detail = app.handoutDetail || {};
-  const put = (row, text, fg = t.fg, bold = false) => canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  // 覆盖层逐行先清空，避免底层标题/提示行尾部残留。
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
   put(1, '5G 高效课堂 / 讲义详情', t.accent, true);
   put(2, '只读视图 · Esc 或 b 返回讲义列表', t.dim);
   put(4, `名称：${detail.name || '-'}`, t.fg, true);
-  put(5, `讲义 ID：${detail.id ?? detail.tea_handouts_id ?? '-'}  目录 ${detail.catalog_id ?? '-'}  状态 ${detail.status ?? '-'}`, t.muted);
-  put(6, `适用班级：${Array.isArray(detail.cls_ids) ? detail.cls_ids.join(', ') : (detail.cls_ids ?? '-')}`, t.fg);
+  const share = { 1: '个人使用', 2: '本校共享' }[Number(detail.share_type)] || '未设置';
+  const classes = (detail.class_list || []).map(c => c.name || `班级 ${c.id}`).filter(Boolean);
+  put(5, `讲义 ID：${detail.id ?? detail.tea_handouts_id ?? '-'}  目录 ${detail.catalog_id ?? '-'}  分享 ${share}  上课时间 ${detail.start_time || '-'}`, t.muted);
+  put(6, `适用班级：${classes.length ? classes.join('、') : '未设置'}`, t.fg);
   const resources = detail.resource_list || detail.resourceList || [];
   put(8, `内容 ${resources.length} 项：`, t.fg, true);
   resources.slice(0, Math.max(1, height - 12)).forEach((item, i) => {
-    const type = Number(item.resource_type) === 0 ? '分组' : `类型 ${item.resource_type}`;
-    put(9 + i, `  ${type}  ${item.name || item.resource_id || '-'}  level ${item.level ?? 0}`, t.fg);
+    const type = ({ 0: '分组', 1: '习题', 2: '素材' })[Number(item.resource_type)] || `类型 ${item.resource_type}`;
+    const label = item.name || (item.content ? String(item.content).replace(/<[^>]+>/g, '').slice(0, 40) : item.resource_id);
+    put(9 + i, `  ${type}  ${label || '-'}  level ${item.level ?? 0}`, t.fg);
   });
   put(height - 3, app.message, t.good);
   put(height - 2, '接口：/tea/test/common/handouts/info/ · 编辑按列表页 e 键', t.muted);

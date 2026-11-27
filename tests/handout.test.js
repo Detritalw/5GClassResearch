@@ -10,7 +10,8 @@ const { FeatureStore } = require('../features');
 function fixture() {
   const requests = [];
   const detail = {
-    id: 55, name: '第一课讲义', catalog_id: 7, cls_ids: [20],
+    id: 55, name: '第一课讲义', catalog_id: 7, cls_ids: [20], start_time: '2026-11-19',
+    class_list: [{ id: 20, name: '七年级一班', is_select: 1 }],
     resource_list: [{ id: 1, resource_id: 900, resource_type: 0, name: '导入分组', level: 0 }, { id: 2, resource_id: 901, resource_type: 1, name: '视频', level: 1 }],
   };
   const client = new ApiClient({ uid: '71', sessionid: 'test-session', fetchImpl: async (url, options) => {
@@ -21,9 +22,12 @@ function fixture() {
       case '/tea/test/common/class/list/': data = { class_list: [{ id: 20, grade_name: '七年级', name: '一班', subject_list: [{ id: 3, name: '数学' }] }] }; break;
       case '/tea/test/common/stu/list/': data = { stu_list: [{ stu_id: 100, stu_name: '测试学生', username: 'test' }] }; break;
       case '/tea/study/new/class/list/v2/': data = { class_list: [{ class_id: 20, class_name: '一班', grade_name: '七年级', stage_id: 2 }] }; break;
-      case '/tea/test/teaching/handouts/info/list/': data = { object_list: [{ tea_handouts_id: 55, name: '第一课讲义' }] }; break;
+      case '/tea/test/teaching/handouts/info/list/': data = { count: 1, object_list: [{ tea_handouts_id: 55, name: '第一课讲义' }] }; break;
       case '/tea/test/common/handouts/info/': data = detail; break;
-      case '/tea/test/teaching/user/current/catalog/': data = { catalog_id: 7, catalog_name: '第一章', book_id: 3 }; break;
+      case '/tea/test/teaching/user/current/catalog/': data = { catalog_id: 7, catalog_name: '第一章', book_id: 3, subject_id: 3, grade_id: 7, press_id: 1 }; break;
+      case '/tea/test/teaching/book/catalog/': data = { catalog_list: [{ id: 7, name: '第一章', is_node: 1 }, { id: 8, name: '第二章', is_node: 1 }] }; break;
+      case '/tea/stage/': data = { stage_id: 2 }; break;
+      case '/rs/get_resource/': data = { count: 1, object_list: [{ resource_id: 900, resource_type: 2, name: '素材一', file_type: 4 }] }; break;
       case '/tea/test/teaching/make/handouts/info/': data = { id: 88 }; break;
       case '/tea/test/common/delete/resource/': data = {}; break;
       case '/tea/test/common/send/teaching/handouts/back/': data = {}; break;
@@ -115,10 +119,22 @@ test('handout edit flow creates a handout through the confirm dialog', async () 
   assert.equal(app.handoutEdit.field, 'classes');
   app.handleHandoutEdit(' ', {});
   assert.deepEqual(app.handoutEdit.clsIds, [20]);
-  // 切到保存字段并提交确认，再按 y 执行
+  // 班级 -> 上课时间（新建时已有当天日期，直接切到内容）
   app.handleHandoutEdit('', { name: 'tab' });
-  app.handleHandoutEdit('', { name: 'return' }); // classes -> time
-  app.handleHandoutEdit('', { name: 'return' }); // time -> save
+  assert.equal(app.handoutEdit.field, 'time');
+  app.handleHandoutEdit('', { name: 'tab' });
+  assert.equal(app.handoutEdit.field, 'content');
+  // 内容字段打开资源库选择器，空格加入素材
+  await app.handleHandoutEdit('', { name: 'return' });
+  assert.ok(app.handoutPicker, 'resource picker should open');
+  assert.equal(app.handoutPicker.type, 2);
+  app.handleHandoutPicker(' ', {});
+  assert.equal(app.handoutEdit.resources.length, 1);
+  assert.equal(app.handoutEdit.resources[0].resource_id, 900);
+  app.handleHandoutPicker('', { name: 'escape' });
+  assert.equal(app.handoutPicker, null);
+  // 内容 -> 保存并提交确认
+  app.handleHandoutEdit('', { name: 'tab' });
   assert.equal(app.handoutEdit.field, 'save');
   app.handleHandoutEdit('', { name: 'return' });
   assert.ok(app.confirmAction, 'confirm dialog should be pending');
@@ -130,6 +146,8 @@ test('handout edit flow creates a handout through the confirm dialog', async () 
   assert.equal(body.name, '期中复习');
   assert.equal(body.catalog_id, 7);
   assert.deepEqual(body.cls_ids, [20]);
+  assert.equal(body.start_time, new Date().toISOString().slice(0, 10));
+  assert.deepEqual(body.resource_list, [{ id: 0, resource_id: 900, resource_type: 2, name: '', level: 1 }]);
   assert.equal(app.handoutEdit, null);
 });
 
@@ -194,7 +212,95 @@ test('handout delete recall and send run through confirmation', async () => {
   assert.ok(send, 'send should be sent');
   const body = JSON.parse(send.options.body);
   assert.equal(body.send_type, 1);
-  assert.deepEqual(body.class_list, [{ id: 20, name: '七年级一班 (#20)', group_list: [], stu_list: [] }]);
+  assert.deepEqual(body.class_list, [{ id: 20, name: '一班', group_list: [], stu_list: [] }]);
+});
+
+test('handout list follows the web current-catalog chain and chapter/status filters', async () => {
+  const f = setup();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await app.refresh(true);
+  app.page = 'browse';
+  await app.loadBrowsePage();
+  // 首次加载带出当前教材章节（catalog_id=7 / book_id=3）
+  const first = f.requests.find(r => r.url.pathname === '/tea/test/teaching/handouts/info/list/');
+  assert.equal(first.url.searchParams.get('catalog_id'), '7');
+  assert.equal(first.url.searchParams.get('book_id'), '3');
+  assert.equal(first.url.searchParams.get('status'), '2');
+  assert.equal(app.handoutCatalogId, 7);
+  assert.equal(app.handoutCatalogName, '第一章');
+  assert.match(app.message, /讲义 1 项/);
+
+  // v 循环 2 -> 1 -> 0 -> 2，每次都按当前章节重新查询
+  await app.handle('v');
+  assert.equal(app.handoutStatus, 1);
+  await app.handle('v');
+  assert.equal(app.handoutStatus, 0);
+  await app.handle('v');
+  assert.equal(app.handoutStatus, 2);
+  const listCalls = f.requests.filter(r => r.url.pathname === '/tea/test/teaching/handouts/info/list/');
+  assert.deepEqual(listCalls.slice(-3).map(r => r.url.searchParams.get('status')), ['1', '0', '2']);
+  assert.ok(listCalls.every(r => r.url.searchParams.get('book_id') === '3'));
+
+  // c 打开章节选择器，只列 is_node=1 节点并带“全部章节”
+  await app.handle('c');
+  assert.ok(app.handoutChapterPicker, 'chapter picker should open');
+  assert.deepEqual(app.handoutChapterPicker.items.map(i => i.id), [0, 7, 8]);
+  app.handleHandoutChapterPicker('', { name: 'down' });
+  await app.handleHandoutChapterPicker('', { name: 'return' });
+  assert.equal(app.handoutCatalogId, 7);
+  assert.equal(app.handoutCatalogName, '第一章');
+  // 选“全部章节”时 catalog_id=0 仍带 book_id
+  await app.handle('c');
+  app.handleHandoutChapterPicker('', { name: 'up' });
+  await app.handleHandoutChapterPicker('', { name: 'return' });
+  const last = f.requests.filter(r => r.url.pathname === '/tea/test/teaching/handouts/info/list/').pop();
+  assert.equal(last.url.searchParams.get('catalog_id'), '0');
+  assert.equal(last.url.searchParams.get('book_id'), '3');
+});
+
+test('resource picker toggles items by type and id and blocks empty save', async () => {
+  const f = setup();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await app.refresh(true);
+  app.page = 'browse';
+  await app.loadBrowsePage();
+  app.handle('n');
+  // 直接切到内容字段
+  for (let i = 0; i < 4; i++) app.handleHandoutEdit('', { name: 'tab' });
+  assert.equal(app.handoutEdit.field, 'content');
+  // 空内容时保存被拦截，不产生确认框
+  app.handleHandoutEdit('', { name: 'tab' });
+  assert.equal(app.handoutEdit.field, 'save');
+  app.handleHandoutEdit('', { name: 'return' });
+  assert.equal(app.confirmAction, null, 'empty content must not open confirm dialog');
+  assert.match(app.message, /内容不能为空/);
+  // 回内容字段（save 之后的 tab 会回到 name，再走 4 次到 content）
+  for (let i = 0; i < 5; i++) app.handleHandoutEdit('', { name: 'tab' });
+  assert.equal(app.handoutEdit.field, 'content');
+  await app.handleHandoutEdit('', { name: 'return' });
+  assert.equal(app.handoutPicker.type, 2);
+  app.handleHandoutPicker(' ', {});
+  assert.equal(app.handoutEdit.resources.length, 1);
+  app.handleHandoutPicker(' ', {});
+  assert.equal(app.handoutEdit.resources.length, 0, 'same resource toggles off');
+  // 加入一项后用 x 移除
+  app.handleHandoutPicker(' ', {});
+  app.handleHandoutPicker('', { name: 'escape' });
+  assert.equal(app.handoutEdit.resources.length, 1);
+  app.handleHandoutEdit('x', {});
+  assert.equal(app.handoutEdit.resources.length, 0);
+  // Tab 切换类型后请求带 resource_type=1 的习题契约
+  await app.handleHandoutEdit('', { name: 'return' });
+  await app.handleHandoutPicker('', { name: 'tab' });
+  const resources = f.requests.filter(r => r.url.pathname === '/rs/get_resource/');
+  const body = JSON.parse(resources.pop().options.body);
+  assert.equal(body.resource_type, 1);
+  assert.equal(body.from_platform, 2);
+  assert.equal(body.book_id, 3);
+  assert.equal(body.school_id, 10);
+  assert.equal(body.q_type_id, 0);
 });
 
 test('browse confirm dialog is clickable in handout edit view', async () => {
@@ -206,12 +312,16 @@ test('browse confirm dialog is clickable in handout edit view', async () => {
   await app.loadBrowsePage();
   app.handle('n');
   app.handleHandoutEdit('点击保存', {});
-  app.handleHandoutEdit('', { name: 'tab' });
+  app.handleHandoutEdit('', { name: 'tab' }); // catalog
   await app.handleHandoutEdit('f', {});
-  app.handleHandoutEdit('', { name: 'tab' });
+  app.handleHandoutEdit('', { name: 'tab' }); // classes
   app.handleHandoutEdit(' ', {});
-  app.handleHandoutEdit('', { name: 'tab' });
-  app.handleHandoutEdit('', { name: 'tab' });
+  app.handleHandoutEdit('', { name: 'tab' }); // time
+  app.handleHandoutEdit('', { name: 'tab' }); // content
+  await app.handleHandoutEdit('', { name: 'return' });
+  app.handleHandoutPicker(' ', {});
+  app.handleHandoutPicker('', { name: 'escape' });
+  app.handleHandoutEdit('', { name: 'tab' }); // save
   app.handleHandoutEdit('', { name: 'return' });
   assert.ok(app.confirmAction);
   app.render(120, 32);

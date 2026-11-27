@@ -62,7 +62,8 @@ test('browse tabs load teaching modules and require delete confirmation', async 
   store.client = { request: async (path, options = {}) => {
     calls.push({ path, options });
     if (path.endsWith('/tea/info/')) return { id: 88 };
-    if (path.includes('/handouts/info/list/')) return { object_list: [{ tea_handouts_id: 5, name: '测试讲义' }] };
+    if (path.endsWith('/current/catalog/')) return { catalog_id: 7, catalog_name: '第一章', book_id: 3 };
+    if (path.includes('/handouts/info/list/')) return { count: 1, object_list: [{ tea_handouts_id: 5, name: '测试讲义' }] };
     if (path.includes('/task/info/list/')) return { object_list: [{ name: '测试作业', publish_status: 2 }] };
     if (path.includes('/exam/info/list/')) return { exam_list: [{ id: 9, name: '测试考试' }] };
     if (path.endsWith('/lesson_analysis/list/')) return { lesson_list: [{ lesson_analysis_id: 31, class_name: '一班' }] };

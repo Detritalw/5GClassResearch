@@ -54,6 +54,12 @@ class App {
     // 讲义编辑流：handoutEdit 为编辑表单状态，handoutDetail 为只读详情
     this.handoutEdit = null;
     this.handoutDetail = null;
+    // 讲义列表筛选（对应网页版左栏章节 + 状态）：null 表示沿用当前教材章节
+    this.handoutCatalogId = null;
+    this.handoutCatalogName = '';
+    this.handoutStatus = 2;
+    this.handoutChapterPicker = null;
+    this.handoutPicker = null;
   }
 
   get className() { return [...this.store.classes.keys()][this.classIndex]; }
@@ -102,6 +108,20 @@ class App {
       if (event.action !== 'click') return true;
       const hit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
       if (hit?.action === 'browse-tab') { this.browsePage = hit.data; return this.loadBrowsePage(); }
+      // 讲义覆盖层（表单/详情/选择器）打开时，标题行按钮不生效，避免误刷新冲掉输入。
+      if (this.handoutEdit || this.handoutDetail || this.handoutChapterPicker) {
+        if (['browse-key', 'browse-back'].includes(hit?.action)) return true;
+      }
+      if (hit?.action === 'handout-chapter') {
+        if (!this.handoutChapterPicker) return true;
+        this.handoutChapterPicker.index = hit.data;
+        return this.handleHandoutChapterPicker('', { name: 'return' });
+      }
+      if (hit?.action === 'handout-resource') {
+        if (!this.handoutPicker) return true;
+        this.handoutPicker.index = hit.data;
+        return this.handleHandoutPicker(' ', {});
+      }
       if (hit?.action === 'main-tab') return this.openMainTab(hit.data);
       if (hit?.action === 'browse-row') this.browseIndex = hit.data;
       if (hit?.action === 'browse-back') { this.page = 'score'; this.message = '返回学生评分'; }
@@ -353,21 +373,26 @@ class App {
       } else if (action.type === 'handout-save') {
         await this.features.saveHandout(action.entry);
         this.handoutEdit = null;
-        await this.features.loadHandouts();
+        await this.reloadHandouts();
         this.message = '讲义已保存，列表已刷新';
       } else if (action.type === 'handout-delete') {
         await this.features.deleteHandout(action.id);
-        await this.features.loadHandouts();
+        await this.reloadHandouts();
         this.message = '讲义已删除，列表已刷新';
       } else if (action.type === 'handout-recall') {
         await this.features.recallHandout(action.id);
-        await this.features.loadHandouts();
+        await this.reloadHandouts();
         this.message = '讲义已撤回，列表已刷新';
       } else if (action.type === 'handout-send') {
         await this.features.sendHandout(action.params);
         this.message = `讲义已发送至 ${action.params.classList.length} 个班级`;
       }
     });
+  }
+
+  // 写操作后按当前筛选刷新讲义列表，保持章节与状态不变。
+  async reloadHandouts() {
+    return this.features.loadHandouts({ catalogId: this.handoutCatalogId ?? undefined, status: this.handoutStatus });
   }
 
   get featureClasses() { return this.features?.classes || []; }
@@ -452,7 +477,15 @@ class App {
     const f = this.features;
     return this.operation(async () => {
       this.browseIndex = 0;
-      if (this.browsePage === 'handouts') { await f.loadHandouts(); this.message = `讲义 ${f.handouts.length} 项`; }
+      if (this.browsePage === 'handouts') {
+        // 网页版链路：先取当前教材章节，再按章节 + 状态查讲义；catalogId=null 表示跟随当前教材。
+        const rows = await f.loadHandouts({ catalogId: this.handoutCatalogId ?? undefined, status: this.handoutStatus });
+        if (this.handoutCatalogId === null) {
+          this.handoutCatalogId = f.handoutMeta?.catalogId ?? 0;
+          this.handoutCatalogName = f.currentCatalog?.catalog_name || '全部章节';
+        }
+        this.message = `讲义 ${rows.length} 项 · 共 ${f.handoutMeta?.count ?? rows.length} 项 · ${this.handoutCatalogName || '全部章节'}`;
+      }
       else if (this.browsePage === 'tasks') { await f.loadTasks(); this.message = `作业 ${f.tasks.length} 项`; }
       else if (this.browsePage === 'exams') { await f.loadExams(); this.message = `考试 ${f.exams.length} 项`; }
       else if (this.browsePage === 'lesson-analysis') {
@@ -474,6 +507,7 @@ class App {
     const rows = this.browseRows;
     // ===== 讲义编辑流 =====
     if (this.handoutEdit) return this.handleHandoutEdit(str, key);
+    if (this.handoutChapterPicker) return this.handleHandoutChapterPicker(str, key);
     if (this.handoutDetail) {
       if (key.name === 'escape' || str === 'b' || ['1', '2', '3', '4', '5', '6', '7'].includes(str)) {
         this.handoutDetail = null;
@@ -491,6 +525,27 @@ class App {
       return this.loadBrowsePage();
     }
     else if (str === 'r') return this.loadBrowsePage();
+    else if (this.browsePage === 'handouts' && str === 'c') {
+      // 网页版左栏章节树：c 打开章节选择，选中后按该章节重新查讲义。
+      if (!this.live) { this.message = '测试模式不能切换章节'; return true; }
+      return this.operation(async () => {
+        const f = this.features;
+        const catalog = await f.loadCurrentCatalog();
+        const bookId = Number(catalog.book_id || catalog.id) || 0;
+        const list = await f.loadBookCatalog(bookId);
+        this.handoutChapterPicker = {
+          items: [{ id: 0, name: '全部章节' }, ...list.filter(item => Number(item.is_node) === 1)],
+          index: 0,
+          cursor: 0,
+        };
+        this.message = `选择章节 · ${this.handoutChapterPicker.items.length} 项 · ↑↓ 移动 · Enter 应用 · Esc 取消`;
+      });
+    }
+    else if (this.browsePage === 'handouts' && str === 'v') {
+      // 网页版状态筛选：2 全部 / 1 已发送 / 0 未发送。
+      this.handoutStatus = ({ 2: 1, 1: 0, 0: 2 })[this.handoutStatus] ?? 2;
+      return this.loadBrowsePage();
+    }
     else if (str === 'm' && this.browsePage === 'moral-templates') {
       const row = rows[this.browseIndex];
       if (!row) this.message = '请先选择模板';
@@ -506,7 +561,17 @@ class App {
         else return this.operation(async () => { await this.features.loadHandoutDetail(row.tea_handouts_id ?? row.id); this.handoutDetail = this.features.handoutDetail; this.message = `讲义「${row.name}」详情已读取`; });
       } else if (str === 'n') {
         if (!this.live) this.message = '测试模式不能新建讲义';
-        else this.handoutEdit = { id: 0, name: '', catalogId: 0, clsIds: [], field: 'name', resources: [], isNew: true, error: '' };
+        else {
+          // 当前教材已随列表加载；新建直接带出章节与当天上课时间。
+          const catalog = this.features.currentCatalog;
+          if (!catalog) { this.message = '当前教材章节未加载，请按 r 刷新讲义列表后再新建'; return true; }
+          this.handoutEdit = {
+            id: 0, name: '', catalogId: Number(catalog.catalog_id) || 0,
+            catalogName: catalog.catalog_name || '', clsIds: [], field: 'name',
+            resources: [], contentCursor: 0, startTime: new Date().toISOString().slice(0, 10), isNew: true, error: '',
+          };
+          this.message = `新建讲义 · 已带出当前教材「${catalog.catalog_name || '未命名章节'}」 · Tab 切换字段`;
+        }
       } else if (str === 'e') {
         if (!row) this.message = '请先选择讲义';
         else if (!this.live) this.message = '测试模式不能编辑讲义';
@@ -516,13 +581,17 @@ class App {
             id: detail.id ?? row.tea_handouts_id ?? row.id,
             name: detail.name || row.name || '',
             catalogId: detail.catalog_id ?? detail.catalogId ?? 0,
-            clsIds: (detail.cls_ids || detail.clsIds || []).map(Number),
+            oldCatalogId: detail.catalog_id ?? detail.catalogId ?? 0,
+            catalogName: this.features.currentCatalog?.catalog_name || '',
+            clsIds: (detail.class_list || detail.cls_list || detail.cls_ids || []).map(c => Number(c?.id ?? c)).filter(id => id > 0),
+            startTime: detail.start_time || '',
+            contentCursor: 0,
             resources: (detail.resource_list || detail.resourceList || []).map(r => ({ id: r.id, resource_id: r.resource_id, resource_type: r.resource_type, name: r.name || '', level: r.level ?? 0 })),
             field: 'name',
             isNew: false,
             error: '',
           };
-          this.message = '编辑讲义 · 切到保存字段按 Enter 提交确认';
+          this.message = '编辑讲义 · Tab 到“内容”可增删素材 · 切到保存字段按 Enter 提交确认';
         });
       } else if (str === 'd') {
         if (!row) this.message = '请先选择讲义';
@@ -540,9 +609,11 @@ class App {
         if (!row) this.message = '请先选择讲义';
         else if (!this.live) this.message = '测试模式不能发送讲义';
         else {
-          const classId = this.store.metadata?.get(this.className)?.id ?? 0;
-          this.confirmAction = { type: 'handout-send', params: { teaHandoutsId: row.tea_handouts_id ?? row.id, sendType: 1, classList: [{ id: classId, name: this.className }] } };
-          this.message = `确认将讲义「${row.name}」发送给「${this.className}」？按 y 确认 / n 取消`;
+          const meta = this.store.metadata?.get(this.className);
+          const classId = meta?.id ?? 0;
+          const className = meta?.name || this.className;
+          this.confirmAction = { type: 'handout-send', params: { teaHandoutsId: row.tea_handouts_id ?? row.id, sendType: 1, classList: [{ id: classId, name: className }] } };
+          this.message = `确认将讲义「${row.name}」发送给「${className}」？按 y 确认 / n 取消`;
         }
       }
     }
@@ -550,16 +621,72 @@ class App {
     return true;
   }
 
+  // 章节选择器：网页版左栏目录，选中后按该章节重新加载讲义列表。
+  handleHandoutChapterPicker(str, key = {}) {
+    const picker = this.handoutChapterPicker;
+    if (key.name === 'escape' || str === 'b') { this.handoutChapterPicker = null; this.message = '已取消章节选择'; return true; }
+    if (key.name === 'down' || str === 'j') { picker.index = Math.min(picker.items.length - 1, picker.index + 1); return true; }
+    if (key.name === 'up' || str === 'k') { picker.index = Math.max(0, picker.index - 1); return true; }
+    if (key.name === 'return' || key.name === 'enter') {
+      const item = picker.items[picker.index];
+      this.handoutChapterPicker = null;
+      this.handoutCatalogId = Number(item?.id) || 0;
+      this.handoutCatalogName = item?.name || '全部章节';
+      return this.loadBrowsePage();
+    }
+    return true;
+  }
+
+  // 讲义内容选择：检索教师资源库（习题/素材），空格加入或移出，Tab 切类型，Esc 返回表单。
+  async openHandoutResourcePicker() {
+    return this.operation(async () => {
+      const f = this.features;
+      const type = this.handoutPicker?.type ?? this.handoutEdit?.pickerType ?? 2;
+      const rows = await f.loadHandoutResources({ resourceType: type, catalogId: this.handoutEdit?.catalogId || undefined });
+      this.handoutPicker = { items: rows, index: 0, type, total: f.handoutResourceMeta?.count ?? rows.length };
+      this.message = `资源库 · ${type === 1 ? '习题' : '素材'} ${rows.length} 项 · 空格加入成品 · Tab 切换类型 · Esc 返回`;
+    });
+  }
+
+  handleHandoutPicker(str, key = {}) {
+    const picker = this.handoutPicker, edit = this.handoutEdit;
+    if (!picker || !edit) return true;
+    if (key.name === 'escape') { this.handoutPicker = null; this.message = '返回讲义编辑'; return true; }
+    if (key.name === 'tab') {
+      const next = picker.type === 2 ? 1 : 2;
+      this.handoutPicker = { ...picker, type: next };
+      return this.openHandoutResourcePicker();
+    }
+    if (key.name === 'down' || str === 'j') { picker.index = Math.min(picker.items.length - 1, picker.index + 1); return true; }
+    if (key.name === 'up' || str === 'k') { picker.index = Math.max(0, picker.index - 1); return true; }
+    if (key.name === 'return' || key.name === 'enter' || str === ' ') {
+      const item = picker.items[picker.index];
+      if (!item) return true;
+      const identity = `${item.resource_type}-${item.resource_id}`;
+      const existing = edit.resources.findIndex(r => `${r.resource_type}-${r.resource_id}` === identity);
+      if (existing >= 0) edit.resources.splice(existing, 1);
+      else edit.resources.push({
+        id: 0, resource_id: item.resource_id, resource_type: item.resource_type,
+        name: item.name || item.display_name || '', level: 1,
+      });
+      this.message = `讲义内容 ${edit.resources.length} 项 · 空格继续选择 · Esc 返回`;
+      return true;
+    }
+    return true;
+  }
+
   // 切换页面或返回列表时清空讲义编辑表单与只读详情，避免跨页残留。
   clearHandoutFlow() {
     this.handoutEdit = null;
     this.handoutDetail = null;
+    this.handoutChapterPicker = null;
   }
 
   // 讲义编辑表单键盘处理：字段间 Tab/↑↓ 切换，回车提交确认。
   handleHandoutEdit(str, key = {}) {
+    if (this.handoutPicker) return this.handleHandoutPicker(str, key);
     const edit = this.handoutEdit;
-    const fields = edit.isNew ? ['name', 'catalog', 'classes', 'time', 'save'] : ['name', 'classes', 'time', 'save'];
+    const fields = ['name', 'catalog', 'classes', 'time', 'content', 'save'];
     const currentIndex = fields.indexOf(edit.field);
     if (key.name === 'tab') {
       edit.field = fields[(currentIndex + 1) % fields.length];
@@ -602,9 +729,23 @@ class App {
       if (key.name === 'return' || key.name === 'enter') { edit.field = fields[(currentIndex + 1) % fields.length]; return true; }
       return true;
     }
+    if (edit.field === 'content') {
+      if (key.name === 'return' || str === 'enter' || str === 'o') return this.openHandoutResourcePicker();
+      if (str === 'x') {
+        if (!edit.resources.length) { this.message = '内容为空'; return true; }
+        edit.resources.splice(Math.max(0, Math.min(edit.contentCursor ?? 0, edit.resources.length - 1)), 1);
+        edit.contentCursor = 0;
+        this.message = `已移除 1 项，剩余 ${edit.resources.length} 项`;
+        return true;
+      }
+      if (key.name === 'down' || str === 'j') { edit.contentCursor = Math.min(Math.max(0, edit.resources.length - 1), (edit.contentCursor ?? 0) + 1); return true; }
+      if (key.name === 'up' || str === 'k') { edit.contentCursor = Math.max(0, (edit.contentCursor ?? 0) - 1); return true; }
+      return true;
+    }
     if (edit.field === 'save') {
       if (key.name === 'return' || key.name === 'enter' || str === 'y') {
-        this.confirmAction = { type: 'handout-save', entry: { id: edit.id, catalogId: edit.catalogId, name: edit.name, shareType: 0, clsIds: edit.clsIds, startTime: edit.startTime || '', resources: edit.resources } };
+        if (!edit.resources.length) { this.message = '讲义内容不能为空，先在“内容”字段按 Enter 从资源库选择'; return true; }
+        this.confirmAction = { type: 'handout-save', entry: { id: edit.id, catalogId: edit.catalogId, oldCatalogId: edit.oldCatalogId, name: edit.name, shareType: 0, clsIds: edit.clsIds, startTime: edit.startTime || '', resources: edit.resources } };
         this.message = `确认${edit.isNew ? '创建' : '保存'}讲义「${edit.name}」？按 y 执行 / n 取消`;
         return true;
       }
