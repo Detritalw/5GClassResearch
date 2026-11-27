@@ -38,6 +38,14 @@ async function setup() {
   return f;
 }
 
+test('expired session invokes persistence cleanup hook', async () => {
+  let cleared = 0;
+  const client = new ApiClient({ uid: '71', sessionid: 'old', sessionInvalidHandler: () => { cleared++; }, fetchImpl: async () => ({ ok: true, json: async () => ({ response: 'fail', error: 9, message: 'expired' }) }) });
+  await assert.rejects(client.request('/tea/test/teaching/tea/info/'), /expired/);
+  assert.equal(client.expired, true);
+  assert.equal(cleared, 1);
+});
+
 test('catalog runner allows only confirmed safe GET endpoints', async () => {
   const f = fixture();
   const entry = { id: 'GET_TEA_INFO', origin: 'teacher', methods: ['GET'], risk: 'read', template: '/tea/test/teaching/tea/info/' };

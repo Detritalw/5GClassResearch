@@ -23,7 +23,7 @@ class LoginApp {
     this.values = { username: '', password: '', link: '', uid: client.uid || '', sessionid: client.sessionid || '' };
     if (client.uid && client.sessionid) this.mode = 2;
     this.theme = 'dark';
-    this.message = '可直接粘贴完整入口链接；Tab 切换输入框，Enter 继续。';
+    this.message = '需要登录或重新授权；成功后本机会记住安全令牌。';
     this.confirm = false;
     this.busy = false;
     this.closed = false;
@@ -110,6 +110,7 @@ class LoginApp {
       } else await this.client.login(credentials);
       const info = await this.client.request('/tea/test/teaching/tea/info/');
       if (!info?.id) throw new Error('教师信息缺少学校 ID');
+      this.client.schoolId = info.id;
       if (!this.closed) { this.done = true; this.values = {}; }
     } catch (error) { if (!this.closed) this.message = error.message; }
     finally { this.busy = false; this.onChange(); }
@@ -210,7 +211,7 @@ class LoginApp {
       button(tabX, 4, `${index === this.mode ? '›' : ' '} ${mode}`, 'mode', index);
       tabX += 15;
     });
-    c.text(x + 3, 6, '真实 API · 凭据仅存内存 · 支持鼠标 / Tab / F1–F4', t.dim, null, false, boxWidth - 6);
+    c.text(x + 3, 6, '真实 API · 登录令牌安全保存 · 支持鼠标 / Tab / F1–F4', t.dim, null, false, boxWidth - 6);
     if (this.mode === 3) {
       if (this.qr && this.now() < this.qr.expires && !this.qr.failed) {
         const size = this.qr.modules.size, margin = 4, qrWidth = size + margin * 2;

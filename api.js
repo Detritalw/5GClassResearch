@@ -12,13 +12,14 @@ class ApiError extends Error {
 }
 
 class ApiClient {
-  constructor({ sessionid = '', uid = '', uuid = randomUUID(), fetchImpl = fetch } = {}) {
+  constructor({ sessionid = '', uid = '', uuid = randomUUID(), fetchImpl = fetch, sessionInvalidHandler = null } = {}) {
     this.sessionid = sessionid;
     this.uid = uid;
     this.uuid = uuid;
     this.schoolId = 0;
     this.fetch = fetchImpl;
     this.expired = false;
+    this.sessionInvalidHandler = sessionInvalidHandler;
   }
 
   async request(path, { publicApi = false, params = {}, body } = {}) {
@@ -40,7 +41,10 @@ class ApiClient {
       throw new ApiError(write ? '请求中断，结果未知。请查询网页明细核对，程序不会自动重试。' : '读取失败，请检查网络后按 r 重试。', undefined, write);
     }
     if (result.response !== 'ok') {
-      if ([8, 9].includes(Number(result.error))) this.expired = true;
+      if ([8, 9].includes(Number(result.error))) {
+        this.expired = true;
+        this.sessionInvalidHandler?.();
+      }
       throw new ApiError(result.message || '服务端拒绝请求', result.error);
     }
     return result.data;
@@ -64,7 +68,7 @@ class ApiClient {
     const data = await this.request('/base/account/auth/', { publicApi: true, body: { from: 2, ...credentials } });
     if (!data?.sessionid || !(data.uid || this.uid)) throw new ApiError('登录响应缺少会话或用户 ID');
     this.sessionid = data.sessionid;
-    this.uid = data.uid || this.uid;
+    this.uid = String(data.uid || this.uid);
     this.expired = false;
   }
 }

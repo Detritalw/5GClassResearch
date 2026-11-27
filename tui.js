@@ -6,6 +6,7 @@ const readline = require('node:readline');
 const { render, clip } = require('./ui');
 const { ApiClient, RealStore } = require('./api');
 const { authenticate } = require('./login');
+const { loadSession, saveSession, clearSession } = require('./session-store');
 const apiCatalog = require('./api-catalog.json').entries;
 const { mouseInput, ENABLE_MOUSE, DISABLE_MOUSE } = require('./mouse');
 
@@ -239,7 +240,25 @@ async function main() {
   }
   let store;
   try {
-    const client = await authenticate(new ApiClient({ sessionid: process.env.FIVEG_SESSIONID, uid: process.env.FIVEG_UID, uuid: process.env.FIVEG_UUID }));
+    let session = process.env.FIVEG_SESSIONID && process.env.FIVEG_UID
+      ? { uid: process.env.FIVEG_UID, sessionid: process.env.FIVEG_SESSIONID, uuid: process.env.FIVEG_UUID }
+      : await loadSession();
+    let client = new ApiClient({ ...session, sessionInvalidHandler: () => clearSession().catch(() => {}) });
+    if (session) {
+      try {
+        const info = await client.request('/tea/test/teaching/tea/info/');
+        if (!info?.id) throw new Error('教师信息缺少学校 ID');
+        client.schoolId = info.id;
+      } catch (error) {
+        if (!client.expired) throw error;
+        await clearSession();
+        client = new ApiClient({ uuid: process.env.FIVEG_UUID, sessionInvalidHandler: () => clearSession().catch(() => {}) });
+        session = null;
+      }
+    }
+    if (!session) client = await authenticate(client);
+    client.sessionInvalidHandler = () => clearSession().catch(() => {});
+    await saveSession(client);
     store = new RealStore(client);
     await store.initialize();
   } catch (error) {
