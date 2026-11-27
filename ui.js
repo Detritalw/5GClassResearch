@@ -205,16 +205,41 @@ function renderFeatures(app, width = 100, height = 30) {
   } else if (app.featurePage === 'students') {
     canvas.text(x, 6, `${app.selectedFeatureClass?.grade_name || ''} ${app.selectedFeatureClass?.name || app.selectedFeatureClass?.class_name || ''} · 班级学生名册`, t.dim);
   } else if (app.featurePage === 'classroom' && !app.features.classroomWorkspace) {
-    canvas.text(x, 6, '选择班级后按 Enter 初始化课堂工作台；上课和结束操作会再次确认', t.dim);
+    canvas.text(x, 6, '↑↓ 选择班级 · Enter 初始化/进入课堂工作台（需确认）· 标记「进行中」的班级已有课堂', t.dim);
   } else if (app.featurePage === 'classroom') {
     const info = app.features.classroomInfo || {};
     if (app.features.classroomWorkspace) {
-      canvas.text(x, 6, `${info.class_name || '课堂信息'} · 课堂 ID ${info.lesson_id ?? '-'} · 在线 ${info.online_num ?? app.features.onlineStudents.length}`, t.dim);
-      canvas.text(x, 7, `讲义 ${app.features.classroomHandouts.length} · 作业 ${app.features.classroomTasks.length} · 考试 ${app.features.classroomExams.length} · 权限项 ${app.features.classroomPermissions.length}`, t.good);
-      button(width - 37, 7, '[r 刷新学生]', 'classroom-refresh');
-      button(width - 54, 7, '[a 生成分析]', 'feature-key', 'a');
-      button(width - 70, 7, '[x 结束课堂]', 'feature-key', 'x');
-      rows = app.features.onlineStudents;
+      const online = Number(info.online_num) || 0;
+      canvas.text(x, 6, `${info.class_name || '课堂信息'} · 课堂 ID ${info.lesson_id ?? '-'} · 在线 ${online}/${info.total_num ?? '-'} · ${info.tea_name || ''}`, t.dim);
+      // 工作台视图切换：学生名册 / 课堂内容
+      const studentsLabel = `${app.classroomView === 'students' ? '›' : ' '} [s 学生名册]`;
+      const contentLabel = `${app.classroomView === 'content' ? '›' : ' '} [c 课堂内容]`;
+      canvas.text(x, 7, studentsLabel + '  ' + contentLabel, app.classroomView === 'students' ? t.accent : t.good);
+      app.hits.push({ x, y: 7, w: textWidth(studentsLabel), h: 1, action: 'classroom-view', data: 's' });
+      app.hits.push({ x: x + textWidth(studentsLabel) + 2, y: 7, w: textWidth(contentLabel), h: 1, action: 'classroom-view', data: 'c' });
+      // 操作按钮右对齐，窄屏时按「结束课堂 > 生成分析 > 刷新」优先级从右往左排布，避免互相覆盖。
+      let bx = canvas.width - 2;
+      for (const [label, action, data] of [['[x 结束课堂]', 'feature-key', 'x'], ['[a 生成分析]', 'feature-key', 'a'], ['[r 刷新学生]', 'classroom-refresh', null]]) {
+        const w = textWidth(label);
+        bx -= w;
+        if (bx <= x + textWidth(studentsLabel) + textWidth(contentLabel) + 6) break;
+        button(bx, 7, label, action, data);
+        bx -= 1;
+      }
+      if (app.classroomView === 'content') {
+        const contentTabs = [['handouts', '讲义'], ['tasks', '作业'], ['exams', '考试'], ['permissions', '权限']];
+        let cx = x;
+        for (const [id, label] of contentTabs) {
+          const shown = `${id === app.classroomContentTab ? '›' : ' '}${label}`;
+          canvas.text(cx, 8, shown, id === app.classroomContentTab ? t.accent : t.dim, null, id === app.classroomContentTab);
+          app.hits.push({ x: cx, y: 8, w: textWidth(shown), h: 1, action: 'classroom-content-tab', data: id });
+          cx += textWidth(shown) + 2;
+        }
+        canvas.text(cx + 1, 8, app.classroomContentTab === 'handouts' ? 'e 结束选中讲义的下发（需确认）' : '内容来自课堂初始化响应', t.muted);
+        rows = app.classroomContentRows;
+      } else {
+        rows = app.features.onlineStudents;
+      }
     }
   } else if (app.featurePage === 'evaluation' && !app.features.report && !app.featureDetail) {
     canvas.text(x, 6, '选择班级后按 Enter 读取综合评价；排序键 s 可切换', t.dim);
@@ -233,9 +258,22 @@ function renderFeatures(app, width = 100, height = 30) {
   rows.slice(start, start + visibleRows).forEach((row, i) => {
     const idx = start + i, active = idx === app.featureIndex;
     let text;
-    if (app.featurePage === 'classes' || (app.featurePage === 'evaluation' && !app.features.report) || (app.featurePage === 'classroom' && !app.features.classroomWorkspace)) text = `${row.grade_name || ''} ${row.name || row.class_name || ''}  ${app.featurePage === 'classroom' ? `学科 ${row.subject_name || row.subject_id || '-'}` : `班级ID ${row.id ?? row.class_id}`}`;
+    if (app.featurePage === 'classes' || (app.featurePage === 'evaluation' && !app.features.report) || (app.featurePage === 'classroom' && !app.features.classroomWorkspace)) {
+      if (app.featurePage === 'classroom') {
+        const live = Number(row.lesson_id) > 0;
+        text = `${row.grade_name || ''} ${row.class_name || row.name || ''}  学科 ${row.subject_name || row.subject_id || '-'}  ${live ? `进行中 · 课堂 ${row.lesson_id}` : '未开课'}`;
+      } else {
+        text = `${row.grade_name || ''} ${row.name || row.class_name || ''}  班级ID ${row.id ?? row.class_id}`;
+      }
+    }
     else if (app.featurePage === 'students') text = `${row.stu_name || row.name || ''}  学生ID ${row.stu_id ?? row.id}  账号 ${row.username || ''}`;
-    else if (app.featurePage === 'classroom') text = `${row.stu_name || ''}  在线状态 ${row.online_status ?? '-'}`;
+    else if (app.featurePage === 'classroom' && app.classroomView === 'content') {
+      if (app.classroomContentTab === 'handouts') text = `${row.name || ''}  ${row.book_name || ''}  内容 ${Array.isArray(row.q_list) ? row.q_list.length : 0} 项  发送状态 ${row.send_status ?? '-'}  讲义 ${row.object_id ?? '-'}`;
+      else if (app.classroomContentTab === 'tasks') text = `${row.name || ''}  作业 ${row.object_id ?? row.id ?? '-'}  状态 ${row.send_status ?? '-'}`;
+      else if (app.classroomContentTab === 'exams') text = `${row.name || ''}  考试 ${row.object_id ?? row.id ?? '-'}  状态 ${row.send_status ?? '-'}`;
+      else text = `${row.name || ''}  状态 ${row.status ?? '-'}  权限 ${row.id ?? '-'}`;
+    }
+    else if (app.featurePage === 'classroom') text = `${row.stu_name || ''}  状态 ${Number(row.online_status) === 1 ? '在线' : '离线'}  学生ID ${row.stu_id ?? '-'}`;
     else if (app.featureDetail) text = `${row.add_time || ''}  ${row.subject_name || ''}  ${Number(row.score) > 0 ? '+' : ''}${row.score ?? ''}  ${row.content || ''}  ${row.teacher_name || ''}`;
     else text = `${row.name || ''}  总分 ${row.total_score ?? ''}  加 ${row.add_score ?? ''}  扣 ${row.deduct_score ?? ''}  评价 ${row.evaluation_count ?? ''}${row.member_count ? `  成员 ${row.member_count}` : ''}`;
     canvas.text(x, 9 + i, `${active ? '›' : ' '} ${text}`, active ? t.accent : t.fg, null, active);

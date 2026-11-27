@@ -99,17 +99,22 @@ class FeatureStore {
     this.classroomTasks = Array.isArray(data.task_list) ? data.task_list : [];
     this.classroomExams = Array.isArray(data.exam_list) ? data.exam_list : [];
     this.classroomPermissions = Array.isArray(data.permission) ? data.permission : [];
+    // HAR 证据：classroom/index 的 info.stu_list 已含全班学生与在线状态，
+    // 初始化后直接作为名册展示，按 r 再拉 /inlesson/online/stu/list/ 刷新。
+    if (Array.isArray(data.info.stu_list)) this.onlineStudents = data.info.stu_list;
     return data;
   }
 
-  async finishClassroomMaterial({ objectId, lessonId, fileType }) {
-    if (!objectId || !lessonId || !fileType) throw new ApiError('结束讲义发送缺少必需参数');
+  async finishClassroomMaterial({ objectId, lessonId, fileType = -1 }) {
+    if (!objectId || !lessonId) throw new ApiError('结束讲义发送缺少讲义或课堂 ID');
+    if (fileType === null || fileType === undefined) throw new ApiError('结束讲义发送缺少文件类型');
     return this.client.request('/tea/test/classroom/handouts/send_material/end/', { params: { object_id: objectId, lesson_id: lessonId, file_type: fileType } });
   }
 
-  async endClassroom(lessonId, userId) {
-    if (!lessonId || !userId) throw new ApiError('结束课堂缺少课堂或用户 ID');
-    return this.client.request('/tea/test/inlesson/down/', { params: { lesson_id: lessonId, user_id: userId } });
+  // HAR 证据：/inlesson/down/?lesson_id=...&user_id=0，客户端传 0 而非教师 ID。
+  async endClassroom(lessonId, userId = 0) {
+    if (!lessonId) throw new ApiError('结束课堂缺少课堂 ID');
+    return this.client.request('/tea/test/inlesson/down/', { params: { lesson_id: lessonId, user_id: userId ?? 0 } });
   }
 
   async makeClassroomAnalysis(lessonId) {

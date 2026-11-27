@@ -30,6 +30,9 @@ class App {
     this.input = null;
     this.classroomSelection = null;
     this.classroomContext = null;
+    // 课堂工作台视图：students 在线名册 / content 课堂内容（讲义、作业、考试、权限）
+    this.classroomView = 'students';
+    this.classroomContentTab = 'handouts';
     this.confirmAction = null;
     this.message = this.live ? '真实 API · 本周评分 · 按 r 刷新' : '测试数据';
     this.page = 'score';
@@ -134,6 +137,7 @@ class App {
       if (hit?.action === 'feature-row') {
         this.featureIndex = hit.data;
         if (this.featurePage === 'classes') { this.featureClassIndex = hit.data; this.featurePage = 'students'; return this.loadFeaturePage(); }
+        if (this.featurePage === 'classroom' && this.features.classroomWorkspace) return true;
         if (this.featurePage === 'classroom' && !this.features.classroomWorkspace) {
           this.featureClassIndex = hit.data;
           this.classroomSelection = this.featureRows[hit.data];
@@ -149,6 +153,8 @@ class App {
       }
       if (hit?.action === 'feature-toggle') { this.featureType = this.featureType === 'student' ? 'group' : 'student'; this.featureIndex = 0; return true; }
       if (hit?.action === 'classroom-refresh') return this.loadOnlineStudents();
+      if (hit?.action === 'classroom-view') return this.handleClassroomWorkspace(hit.data, {});
+      if (hit?.action === 'classroom-content-tab') return this.handleClassroomWorkspace('', { name: 'tab' });
       if (hit?.action === 'feature-back') { if (this.featureDetail) this.featureDetail = false; else this.page = 'score'; return true; }
       if (hit?.action === 'feature-key') return this.handle(hit.data, {});
       return true;
@@ -306,6 +312,7 @@ class App {
     return this.operation(async () => {
       if (action.type === 'classroom-start') {
         const row = this.classroomSelection;
+        if (!row) { this.message = '上课班级已失效，请重新选择'; return; }
         const lesson = await this.features.loadClassroomInfo(Number(row.class_id), Number(row.subject_id));
         // HAR 证据：未开课时 lesson/info 正常返回 lesson_id=0 / 空 tea_client_id，
         // classroom/index 以 lesson_id=0、当天日期发起，tea_client_id 由客户端自生成。
@@ -317,13 +324,22 @@ class App {
         const data = await this.features.loadClassroomWorkspace(context);
         this.featurePage = 'classroom';
         this.featureIndex = 0;
-        this.message = `课堂工作台已加载：${data.info.class_name || row.class_name || '当前班级'}`;
+        this.classroomView = 'students';
+        this.classroomContentTab = 'handouts';
+        const online = Number(data.info.online_num) || 0;
+        this.message = `课堂工作台已加载：${data.info.class_name || row.class_name || '当前班级'} · 课堂 ID ${data.info.lesson_id} · 在线 ${online}/${data.info.total_num ?? '-'}`;
       } else if (action.type === 'classroom-analysis') {
         await this.features.makeClassroomAnalysis(this.features.classroomInfo?.lesson_id);
         this.message = '课堂分析请求已提交';
       } else if (action.type === 'classroom-end') {
-        await this.features.endClassroom(this.features.classroomInfo?.lesson_id, this.features.classroomInfo?.tea_id);
+        await this.features.endClassroom(this.features.classroomInfo?.lesson_id, 0);
         this.features.classroomWorkspace = null;
+        this.features.onlineStudents = [];
+        this.features.classroomHandouts = [];
+        this.features.classroomTasks = [];
+        this.features.classroomExams = [];
+        this.features.classroomPermissions = [];
+        this.classroomView = 'students';
         this.message = '结束课堂请求已提交';
       } else if (action.type === 'material-end') {
         await this.features.finishClassroomMaterial(action.params);
@@ -374,9 +390,22 @@ class App {
     return [];
   }
 
+  // 课堂内容子页数据：讲义/作业/考试/权限均来自 classroom/index 响应。
+  get classroomContentRows() {
+    const f = this.features;
+    if (!f) return [];
+    if (this.classroomContentTab === 'handouts') return f.classroomHandouts || [];
+    if (this.classroomContentTab === 'tasks') return f.classroomTasks || [];
+    if (this.classroomContentTab === 'exams') return f.classroomExams || [];
+    return f.classroomPermissions || [];
+  }
+
   get featureRows() {
     if (this.featurePage === 'classes') return this.featureClasses;
     if (this.featurePage === 'students') return this.features?.students || [];
+    if (this.featurePage === 'classroom' && this.features?.classroomWorkspace) {
+      return this.classroomView === 'content' ? this.classroomContentRows : this.features.onlineStudents;
+    }
     if (this.featurePage === 'classroom') return this.features?.classroomClasses || [];
     if (this.featurePage === 'evaluation') {
       if (this.featureDetail) return this.features?.detail?.detail_list || [];
@@ -408,11 +437,13 @@ class App {
   }
 
   async loadOnlineStudents() {
-    const info = this.features.classroomInfo;
+    const info = this.features?.classroomInfo;
     if (!info?.lesson_id) { this.message = '请先从上课班级列表选择班级并读取课堂信息'; return true; }
     return this.operation(async () => {
       const rows = await this.features.loadOnlineStudents(info.lesson_id);
-      this.message = `在线学生列表已更新：${rows.length} 人`;
+      const online = rows.filter(item => Number(item.online_status) === 1).length;
+      this.classroomView = 'students';
+      this.message = `在线学生列表已更新：共 ${rows.length} 人，在线 ${online} 人`;
     });
   }
 
@@ -584,6 +615,8 @@ class App {
 
   async handleFeatures(str, key = {}) {
     if (this.busy) return true;
+    // 课堂工作台内部视图（学生/内容）独立处理，避免与班级列表键位冲突。
+    if (this.featurePage === 'classroom' && this.features?.classroomWorkspace) return this.handleClassroomWorkspace(str, key);
     const rows = this.featureRows;
     if (this.featureDetail) {
       if (key.name === 'tab') { this.featureDetail = false; this.featurePage = 'evaluation'; return true; }
@@ -604,13 +637,21 @@ class App {
       this.featureIndex = 0;
       this.featureDetail = false;
       if (this.featurePage === 'evaluation' && this.features) this.features.report = null;
-      if (this.featurePage === 'classroom' && this.features) { this.features.classroomInfo = null; this.features.onlineStudents = []; }
+      if (this.featurePage === 'classroom' && this.features) {
+        if (this.features.classroomWorkspace) { this.featureIndex = 0; this.classroomView = 'students'; this.message = '已返回当前课堂工作台'; return true; }
+        this.features.classroomInfo = null; this.features.onlineStudents = [];
+      }
       return this.loadFeaturePage();
     }
     else if (str === '1') { this.featurePage = 'classes'; return this.loadFeaturePage(); }
     else if (str === '2') { this.featurePage = 'students'; return this.loadFeaturePage(); }
     else if (str === '3') { this.featurePage = 'evaluation'; this.featureDetail = false; this.features.report = null; this.featureType = 'student'; this.featureIndex = 0; return this.loadFeaturePage(); }
-    else if (str === '4') { this.featurePage = 'classroom'; this.featureIndex = 0; this.features.classroomInfo = null; this.features.onlineStudents = []; return this.loadFeaturePage(); }
+    else if (str === '4') {
+      // 已有进行中的课堂时回到该工作台，避免以 lesson_id=0 再建新课堂。
+      if (this.features.classroomWorkspace) { this.featurePage = 'classroom'; this.featureIndex = 0; this.message = '已返回当前课堂工作台'; return true; }
+      this.featurePage = 'classroom'; this.featureIndex = 0; this.classroomView = 'students'; this.features.classroomInfo = null; this.features.onlineStudents = [];
+      return this.loadFeaturePage();
+    }
     else if (str === 'g' && this.featurePage === 'evaluation' && this.features.report) { this.featureType = this.featureType === 'student' ? 'group' : 'student'; this.featureIndex = 0; }
     else if (str === 's' && this.featurePage === 'evaluation') {
       this.evalSortIndex = (this.evalSortIndex + 1) % 4;
@@ -643,6 +684,52 @@ class App {
     }
     else if (str === 'r') return this.featureDetail ? this.refreshFeatureDetail() : this.featurePage === 'evaluation' && this.features.report ? this.queryEvaluation() : this.featurePage === 'classroom' && this.features.classroomInfo ? this.loadOnlineStudents() : this.loadFeaturePage();
     else if (str === 'b') { this.page = 'score'; this.message = '返回学生评分'; }
+    return true;
+  }
+
+  // 课堂工作台：s 学生名册 / c 课堂内容；内容子页 Tab 切换讲义/作业/考试/权限。
+  async handleClassroomWorkspace(str, key = {}) {
+    const rows = this.featureRows;
+    if (str === 's') { this.classroomView = 'students'; this.featureIndex = 0; this.message = '学生在线名册'; return true; }
+    if (str === 'c') { this.classroomView = 'content'; this.featureIndex = 0; this.message = '课堂内容 · Tab 切换讲义/作业/考试/权限'; return true; }
+    // 课堂进行中仍可切到其他业务页；按 4 返回本课堂工作台。
+    if (str === '1') { this.featurePage = 'classes'; return this.loadFeaturePage(); }
+    if (str === '2') { this.featurePage = 'students'; return this.loadFeaturePage(); }
+    if (str === '3') { this.featurePage = 'evaluation'; this.featureDetail = false; this.features.report = null; this.featureType = 'student'; this.featureIndex = 0; return this.loadFeaturePage(); }
+    if (key.name === 'up' || str === 'k') { this.featureIndex = Math.max(0, this.featureIndex - 1); return true; }
+    if (key.name === 'down' || str === 'j') { this.featureIndex = Math.min(Math.max(0, rows.length - 1), this.featureIndex + 1); return true; }
+    if (str === 'x') { this.confirmAction = { type: 'classroom-end' }; this.message = '确认结束当前课堂？按 y 确认 / n 取消'; return true; }
+    if (str === 'a') { this.confirmAction = { type: 'classroom-analysis' }; this.message = '确认生成当前课堂分析？按 y 确认 / n 取消'; return true; }
+    if (str === 'r') return this.loadOnlineStudents();
+    if (str === 'b') { this.page = 'score'; this.message = '返回学生评分'; return true; }
+    if (this.classroomView === 'content') {
+      // 内容视图下 Tab 切换内容子页；切回其他业务页用 1/2/3。
+      if (key.name === 'tab') {
+        const order = ['handouts', 'tasks', 'exams', 'permissions'];
+        const labels = { handouts: '课堂讲义', tasks: '课堂作业', exams: '课堂考试', permissions: '课堂权限' };
+        this.classroomContentTab = order[(order.indexOf(this.classroomContentTab) + 1) % order.length];
+        this.featureIndex = 0;
+        this.message = `课堂内容 · ${labels[this.classroomContentTab]}`;
+        return true;
+      }
+      if (str === 'e' && this.classroomContentTab === 'handouts') {
+        const row = rows[this.featureIndex];
+        if (!row) { this.message = '请先选择课堂讲义'; return true; }
+        this.confirmAction = { type: 'material-end', params: { objectId: row.object_id, lessonId: this.features.classroomInfo?.lesson_id, fileType: -1 } };
+        this.message = `确认结束「${row.name || '课堂讲义'}」的材料下发？按 y 确认 / n 取消`;
+        return true;
+      }
+      return true;
+    }
+    if (key.name === 'tab') {
+      const order = this.featureTabs;
+      const index = Math.max(0, order.indexOf('classroom'));
+      this.featurePage = order[(index + 1) % order.length];
+      if (this.featurePage === 'evaluation') this.features.report = null;
+      this.featureIndex = 0;
+      this.featureDetail = false;
+      return this.loadFeaturePage();
+    }
     return true;
   }
 
