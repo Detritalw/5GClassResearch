@@ -16,6 +16,9 @@ class FeatureStore {
     this.report = null;
     this.detail = null;
     this.evalContext = null;
+    this.classroomClasses = [];
+    this.classroomInfo = null;
+    this.onlineStudents = [];
   }
 
   async loadClasses() {
@@ -29,6 +32,27 @@ class FeatureStore {
     const data = await this.client.request('/tea/test/common/stu/list/', { params: { class_id: classId } });
     this.students = checkedArray(data, 'stu_list', '学生列表');
     return this.students;
+  }
+
+  async loadClassroomClasses() {
+    const data = await this.client.request('/tea/test/classroom/class/list/');
+    this.classroomClasses = checkedArray(data, 'class_list', '上课班级列表');
+    return this.classroomClasses;
+  }
+
+  async loadClassroomInfo(classId, subjectId) {
+    if (!classId || !subjectId) throw new ApiError('请选择有效班级和学科');
+    this.classroomInfo = await this.client.request('/tea/test/classroom/lesson/info/', { params: { class_id: classId, subject_id: subjectId } });
+    if (!this.classroomInfo || typeof this.classroomInfo !== 'object') throw new ApiError('课堂信息响应格式不符合预期');
+    this.onlineStudents = [];
+    return this.classroomInfo;
+  }
+
+  async loadOnlineStudents(lessonId) {
+    if (!lessonId) throw new ApiError('课堂信息中缺少课堂 ID');
+    const data = await this.client.request('/tea/test/inlesson/online/stu/list/', { params: { lesson_id: lessonId } });
+    this.onlineStudents = checkedArray(data, 'stu_list', '在线学生列表');
+    return this.onlineStudents;
   }
 
   async loadEvaluationOptions() {

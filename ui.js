@@ -117,23 +117,45 @@ function renderFeatures(app, width = 100, height = 30) {
   app.hits = [];
   const t = themes[app.theme], canvas = new Canvas(width, height, t);
   if (width < 64 || height < 20) { canvas.text(1, 0, '请将终端放大至至少 64 列 × 20 行；按 q 退出。', t.accent); return canvas.output(); }
-  const title = app.featureDetail ? '综合评价 / 评分明细' : ({ classes: '班级浏览', students: '学生名册', evaluation: '综合评价' }[app.featurePage] || '业务工作台');
+  const title = app.featureDetail ? '综合评价 / 评分明细' : ({ classes: '班级与学生', students: '班级与学生', evaluation: '综合评价', classroom: '上课' }[app.featurePage] || '业务工作台');
   canvas.text(2, 1, `5G 高效课堂 / ${title}`, t.accent, null, true);
-  canvas.text(2, 2, '只读业务页面 · 数据受当前教师账号权限控制', t.dim);
+  canvas.text(2, 2, app.live ? '生产数据来自教师账号授权 API · 业务查询为只读' : '测试数据模式 · 不连接生产业务 API', t.dim);
   const button = (x, y, label, action, data, width = textWidth(label)) => {
     canvas.text(x, y, label, t.accent);
     app.hits.push({ x, y, w: width, h: 1, action, data });
   };
-  button(2, 4, '[1 班级]', 'feature-tab', 'classes');
-  button(13, 4, '[2 学生]', 'feature-tab', 'students');
-  button(24, 4, '[3 综合评价]', 'feature-tab', 'evaluation');
-  button(40, 4, '[g 学生/小组]', 'feature-toggle');
-  button(57, 4, '[s 排序]', 'feature-key', 's');
-  button(67, 4, '[r 刷新]', 'feature-key', 'r');
+  const tabs = [
+    ['classes', '[1 班级/学生]'], ['evaluation', '[2 综合评价]'], ['classroom', '[3 上课]'],
+  ];
+  let tabX = 2;
+  for (const [id, label] of tabs) {
+    canvas.text(tabX, 4, label, id === app.featurePage || (id === 'classes' && app.featurePage === 'students') ? t.accent : t.dim, null, id === app.featurePage);
+    app.hits.push({ x: tabX, y: 4, w: textWidth(label), h: 1, action: 'feature-tab', data: id });
+    tabX += textWidth(label) + 2;
+  }
+  if (app.featurePage === 'classes' || app.featurePage === 'students') {
+    button(tabX, 4, '[b 返回评分]', 'feature-back');
+  } else if (app.featurePage === 'evaluation') {
+    button(tabX, 4, '[g 学生/小组]', 'feature-toggle');
+    button(tabX + 17, 4, '[s 排序]', 'feature-key', 's');
+  }
+  button(width - 20, 4, '[r 刷新]', 'feature-key', 'r');
   button(width - 12, 4, '[b 返回]', 'feature-back');
   app.featureTableRegion = { x: 2, y: 9, w: width - 4, h: height - 12 };
   let rows = app.featureRows || [];
-  if (app.featurePage === 'evaluation' && !app.features.report && !app.featureDetail) {
+  if (app.featurePage === 'classes') {
+    canvas.text(2, 6, '班级列表 · Enter 查看班级学生 · Tab 切换到学生名册', t.dim);
+  } else if (app.featurePage === 'students') {
+    canvas.text(2, 6, `${app.selectedFeatureClass?.grade_name || ''} ${app.selectedFeatureClass?.name || app.selectedFeatureClass?.class_name || ''} · 班级学生名册`, t.dim);
+  } else if (app.featurePage === 'classroom' && !app.features.classroomInfo) {
+    canvas.text(2, 6, '选择上课班级后按 Enter 读取课堂信息；不会发起上课或下发操作', t.dim);
+  } else if (app.featurePage === 'classroom') {
+    const info = app.features.classroomInfo || {};
+    canvas.text(2, 6, `${info.class_name || '课堂信息'} · ${info.lesson_id ? `课堂 ID ${info.lesson_id}` : '暂无课堂 ID'} · Tab 返回班级列表`, t.dim);
+    canvas.text(2, 7, `在线学生 ${app.features.onlineStudents.length} 人 · 按 r 刷新列表`, t.good);
+    button(width - 37, 7, '[r 刷新学生]', 'classroom-refresh');
+    rows = app.features.onlineStudents;
+  } else if (app.featurePage === 'evaluation' && !app.features.report && !app.featureDetail) {
     canvas.text(2, 6, '选择班级后按 Enter 读取综合评价；排序键 s 可切换', t.dim);
     rows = app.evaluationClasses;
   } else if (app.featurePage === 'evaluation' && app.features.report && !app.featureDetail) {
@@ -150,8 +172,9 @@ function renderFeatures(app, width = 100, height = 30) {
   rows.slice(start, start + visibleRows).forEach((row, i) => {
     const idx = start + i, active = idx === app.featureIndex;
     let text;
-    if (app.featurePage === 'classes' || (app.featurePage === 'evaluation' && !app.features.report)) text = `${row.grade_name || ''} ${row.name || row.class_name || ''}  班级ID ${row.id ?? row.class_id}`;
+    if (app.featurePage === 'classes' || (app.featurePage === 'evaluation' && !app.features.report) || (app.featurePage === 'classroom' && !app.features.classroomInfo)) text = `${row.grade_name || ''} ${row.name || row.class_name || ''}  ${app.featurePage === 'classroom' ? `学科 ${row.subject_name || row.subject_id || '-'}` : `班级ID ${row.id ?? row.class_id}`}`;
     else if (app.featurePage === 'students') text = `${row.stu_name || row.name || ''}  学生ID ${row.stu_id ?? row.id}  账号 ${row.username || ''}`;
+    else if (app.featurePage === 'classroom') text = `${row.stu_name || ''}  在线状态 ${row.online_status ?? '-'}`;
     else if (app.featureDetail) text = `${row.add_time || ''}  ${row.subject_name || ''}  ${Number(row.score) > 0 ? '+' : ''}${row.score ?? ''}  ${row.content || ''}  ${row.teacher_name || ''}`;
     else text = `${row.name || ''}  总分 ${row.total_score ?? ''}  加 ${row.add_score ?? ''}  扣 ${row.deduct_score ?? ''}  评价 ${row.evaluation_count ?? ''}${row.member_count ? `  成员 ${row.member_count}` : ''}`;
     canvas.text(2, 9 + i, `${active ? '›' : ' '} ${text}`, active ? t.accent : t.fg, null, active);
@@ -159,8 +182,8 @@ function renderFeatures(app, width = 100, height = 30) {
   });
   if (!rows.length) canvas.text(2, 9, app.busy ? '正在读取…' : '暂无数据。按 r 重试或切换页面。', t.dim);
   canvas.text(2, height - 3, app.message, t.good);
-  canvas.text(2, height - 2, '查阅接口参数与静态调用证据：docs/班级与学生管理接口.md', t.muted);
-  canvas.text(2, height - 1, `Coral ${app.theme} · 查询接口不会改变学生/评分数据`, t.muted);
+  canvas.text(2, height - 2, app.featurePage === 'classroom' ? '课堂接口来源：抓包静态研究 · 在线名单不含头像与个人账号信息' : '查询接口不会改变学生/评分数据；评分提交仍需单独确认', t.muted);
+  canvas.text(2, height - 1, `Coral ${app.theme} · ${app.live ? '只显示已接入真实 API 的查询功能' : '测试状态不可用于生产操作'}`, t.muted);
   return canvas.output();
 }
 
@@ -191,11 +214,9 @@ function render(app, width = 100, height = 30) {
     for (let y = 0; y < height - 1; y++) canvas.text(27, y, '│', t.border);
     canvas.text(3, 1, '✦ 5G 课堂', t.accent, null, true);
     button(3, 3, '学生评分', 'list');
-    button(3, 4, '班级浏览', 'features', 'classes');
-    button(3, 5, '学生名册', 'features', 'students');
-    button(3, 6, '综合评价', 'features', 'evaluation');
-    button(3, 7, 'API 工作台 [w]', 'key', 'w');
-    button(3, 8, '评分记录  [h]', 'history');
+    button(3, 4, '业务查询 tabs [f]', 'features', 'classes');
+    button(3, 5, 'API 工作台 [w]', 'key', 'w');
+    button(3, 6, '评分记录  [h]', 'history');
     canvas.text(3, 10, '班级 ›  [c 切换]', t.muted);
     const classRows = Math.max(1, Math.min(4, Math.floor((height - 19) / 2)));
     const classStart = Math.max(0, app.classIndex - classRows + 1);

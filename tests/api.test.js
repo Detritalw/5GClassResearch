@@ -66,8 +66,11 @@ test('catalog runner allows only confirmed safe GET endpoints', async () => {
 test('feature queries build documented requests and load report details', async () => {
   const { FeatureStore } = require('../features');
   const calls = [];
-  const client = { request: async (url, opts) => {
+  const client = { request: async (url, opts = {}) => {
     calls.push({ url, opts });
+    if (url.endsWith('/classroom/class/list/')) return { class_list: [{ class_id: 3, class_name: '三班', subject_id: 7, subject_name: '数学' }] };
+    if (url.endsWith('/classroom/lesson/info/')) return { lesson_id: 99, tea_client_id: 'web' };
+    if (url.endsWith('/inlesson/online/stu/list/')) return { stu_list: [{ stu_id: 8, stu_name: '小明', online_status: 1 }] };
     if (url.endsWith('/class/list/')) return { class_list: [{ id: 3, name: '三班' }] };
     if (url.endsWith('/stu/list/')) return { stu_list: [{ stu_id: 8, stu_name: '小明' }] };
     if (url.endsWith('/class/list/v2/')) return { class_list: [{ class_id: 3, class_name: '三班', grade_id: 7, grade_name: '七年级', stage_id: 2, subject_id: 0, subject_name: '' }] };
@@ -79,12 +82,27 @@ test('feature queries build documented requests and load report details', async 
   await store.loadClasses();
   await store.loadStudents(3);
   await store.loadEvaluationOptions();
+  await store.loadClassroomClasses();
+  const classroom = await store.loadClassroomInfo(3, 7);
+  await store.loadOnlineStudents(classroom.lesson_id);
   const report = await store.loadEvaluation({ classId: 3, sort: 'score_desc' });
   await store.loadEvaluationDetail('student', report.student_list[0]);
-  assert.equal(calls[3].url, '/tea/test/common/score/summary/');
-  assert.deepEqual(calls[3].opts.params, { class_id: 3, subject_id: 0, keyword: '', sort: 'score_desc' });
-  assert.deepEqual(calls[4].opts.params, { class_id: 3, subject_id: 0, start_date: '2026-11-01', end_date: '2026-11-27', type: 1, obj_id: 8 });
+  const summaryCall = calls.find(call => call.url.endsWith('/score/summary/'));
+  const detailCall = calls.find(call => call.url.endsWith('/score/detail/'));
+  assert.deepEqual(summaryCall.opts.params, { class_id: 3, subject_id: 0, keyword: '', sort: 'score_desc' });
+  assert.deepEqual(detailCall.opts.params, { class_id: 3, subject_id: 0, start_date: '2026-11-01', end_date: '2026-11-27', type: 1, obj_id: 8 });
   assert.equal(store.students[0].stu_name, '小明');
+  assert.equal(store.classroomClasses[0].class_id, 3);
+  assert.equal(store.classroomInfo.lesson_id, 99);
+  assert.equal(store.onlineStudents[0].online_status, 1);
+  assert.deepEqual(calls.slice(3, 6).map(call => call.url), [
+    '/tea/test/classroom/class/list/',
+    '/tea/test/classroom/lesson/info/',
+    '/tea/test/inlesson/online/stu/list/',
+  ]);
+  assert.deepEqual(calls[3].opts, {});
+  assert.deepEqual(calls[4].opts.params, { class_id: 3, subject_id: 7 });
+  assert.deepEqual(calls[5].opts.params, { lesson_id: 99 });
 });
 
 test('real API feature pages navigate, query, sort, open details and return safely', async () => {

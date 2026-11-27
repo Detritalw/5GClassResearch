@@ -10,18 +10,22 @@ test('sidebar modules are visible and clickable', async () => {
   store.client = { request: async path => path.includes('/class/list/') ? { class_list: [] } : path.includes('/stu/list/') ? { stu_list: [] } : { class_list: [] } };
   const app = new App(store);
   app.live = true;
+  app.features = new (require('../features').FeatureStore)(store.client);
   app.page = 'score';
   const sidebar = app.render(100, 30);
-  assert.match(sidebar, /班级浏览/);
-  assert.match(sidebar, /学生名册/);
-  assert.match(sidebar, /综合评价/);
-  for (const page of ['classes', 'students', 'evaluation']) {
-    app.render(100, 30);
-    const hit = app.hits.find(item => item.action === 'features' && item.data === page);
+  assert.match(sidebar, /业务查询 tabs/);
+  assert.doesNotMatch(sidebar, /学生名册/);
+  await app.handle('f');
+  for (const page of ['classes', 'evaluation', 'classroom']) {
+    await app.render(100, 30);
+    const hit = app.hits.find(item => item.action === 'feature-tab' && item.data === page);
+    assert.ok(hit, `missing ${page} tab hit target`);
+    app.features = new (require('../features').FeatureStore)(store.client);
     await app.mouse({ action: 'click', x: hit.x, y: hit.y });
     assert.equal(app.page, 'features');
     assert.equal(app.featurePage, page);
-    app.page = 'score';
+    app.page = 'features';
+    app.featurePage = 'classes';
   }
 });
 
@@ -41,6 +45,43 @@ test('API workspace navigates the catalog and blocks unsafe calls', async () => 
   assert.match(app.message, /只读|参数|请求模式/);
   app.handle('b');
   assert.equal(app.page, 'score');
+});
+
+test('business tabs navigate classroom selection and load online students read-only', async () => {
+  const calls = [];
+  const store = new DemoStore();
+  store.client = { request: async (path, options = {}) => {
+    calls.push({ path, options });
+    if (path.endsWith('/classroom/class/list/')) return { class_list: [{ class_id: 20, class_name: '一班', subject_id: 3, subject_name: '数学' }] };
+    if (path.endsWith('/classroom/lesson/info/')) return { lesson_id: 99, tea_client_id: 'web' };
+    if (path.endsWith('/inlesson/online/stu/list/')) return { stu_list: [{ stu_id: 7, stu_name: '测试学生', online_status: 1 }] };
+    throw new Error(path);
+  } };
+  const app = new App(store);
+  app.live = true;
+  app.features = new (require('../features').FeatureStore)(store.client);
+  app.page = 'features';
+  await app.loadFeaturePage();
+  await app.handle('', { name: 'tab' });
+  assert.equal(app.featurePage, 'evaluation');
+  await app.handle('', { name: 'tab' });
+  assert.equal(app.featurePage, 'classroom');
+  assert.match(app.render(), /上课/);
+  await app.handle('', { name: 'return' });
+  assert.equal(app.features.classroomInfo.lesson_id, 99);
+  assert.match(app.render(), /课堂 ID 99/);
+  await app.handle('r');
+  assert.equal(app.features.onlineStudents.length, 1);
+  assert.match(app.render(), /测试学生/);
+  assert.deepEqual(calls.map(call => call.path), [
+    '/tea/test/common/class/list/',
+    '/tea/study/new/class/list/v2/',
+    '/tea/test/classroom/class/list/',
+    '/tea/test/classroom/lesson/info/',
+    '/tea/test/inlesson/online/stu/list/',
+  ]);
+  assert.deepEqual(calls[3].options.params, { class_id: 20, subject_id: 3 });
+  assert.deepEqual(calls[4].options.params, { lesson_id: 99 });
 });
 
 test('single score requires confirmation and supports cancel', () => {
@@ -122,9 +163,8 @@ test('Blora sidebar breakpoint and light theme', () => {
   const app = new App(new DemoStore());
   const sidebar = app.render(100, 30);
   assert.match(sidebar, /✦ 5G 课堂/);
-  assert.match(sidebar, /班级浏览/);
-  assert.match(sidebar, /学生名册/);
-  assert.match(sidebar, /综合评价/);
+  assert.match(sidebar, /业务查询 tabs/);
+  assert.doesNotMatch(sidebar, /学生名册/);
   assert.doesNotMatch(app.render(80, 24), /✦ 5G 课堂/);
   keys(app, 't');
   assert.equal(app.theme, 'light');

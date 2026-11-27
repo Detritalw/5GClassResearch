@@ -35,6 +35,7 @@ class App {
     this.catalogResult = '';
     this.features = this.live ? new FeatureStore(store.client) : null;
     this.featurePage = 'classes';
+    this.featureTabs = ['classes', 'evaluation', 'classroom'];
     this.featureIndex = 0;
     this.featureClassIndex = 0;
     this.featureClassIndex = 0;
@@ -92,11 +93,14 @@ class App {
       if (hit?.action === 'feature-tab') {
         this.featurePage = hit.data; this.featureDetail = false;
         if (hit.data === 'evaluation') this.features.report = null;
+        if (hit.data === 'classroom') { this.features.classroomInfo = null; this.features.onlineStudents = []; }
+        if (hit.data === 'classes') this.featurePage = 'classes';
         return this.loadFeaturePage();
       }
       if (hit?.action === 'feature-row') {
         this.featureIndex = hit.data;
         if (this.featurePage === 'classes') { this.featureClassIndex = hit.data; this.featurePage = 'students'; return this.loadFeaturePage(); }
+        if (this.featurePage === 'classroom' && !this.features.classroomInfo) { this.featureClassIndex = hit.data; return this.handleFeatures('', { name: 'return' }); }
         if (this.featurePage === 'evaluation' && !this.features.report) {
           this.featureClassIndex = hit.data;
           return this.handleFeatures('', { name: 'return' });
@@ -104,6 +108,7 @@ class App {
         if (this.featurePage === 'evaluation' && this.features.report && !this.featureDetail) return this.openFeatureDetail();
       }
       if (hit?.action === 'feature-toggle') { this.featureType = this.featureType === 'student' ? 'group' : 'student'; this.featureIndex = 0; return true; }
+      if (hit?.action === 'classroom-refresh') return this.loadOnlineStudents();
       if (hit?.action === 'feature-back') { if (this.featureDetail) this.featureDetail = false; else this.page = 'score'; return true; }
       if (hit?.action === 'feature-key') return this.handle(hit.data, {});
       return true;
@@ -229,6 +234,7 @@ class App {
   get featureRows() {
     if (this.featurePage === 'classes') return this.featureClasses;
     if (this.featurePage === 'students') return this.features?.students || [];
+    if (this.featurePage === 'classroom') return this.features?.classroomClasses || [];
     if (this.featurePage === 'evaluation') {
       if (this.featureDetail) return this.features?.detail?.detail_list || [];
       if (!this.features?.report) return this.evaluationClasses;
@@ -251,7 +257,19 @@ class App {
         await this.features.loadEvaluationOptions();
         if (!this.selectedFeatureClass && this.features.evalOptions.length) this.featureClassIndex = 0;
         this.message = `综合评价班级选项 ${this.features.evalOptions.length} 项 · 选班后按 Enter 查询`;
+      } else if (this.featurePage === 'classroom') {
+        await this.features.loadClassroomClasses();
+        this.message = `上课班级 ${this.features.classroomClasses.length} 项 · 选择班级和学科后按 Enter 查看课堂信息`;
       }
+    });
+  }
+
+  async loadOnlineStudents() {
+    const info = this.features.classroomInfo;
+    if (!info?.lesson_id) { this.message = '请先从上课班级列表选择班级并读取课堂信息'; return true; }
+    return this.operation(async () => {
+      const rows = await this.features.loadOnlineStudents(info.lesson_id);
+      this.message = `在线学生列表已更新：${rows.length} 人`;
     });
   }
 
@@ -259,6 +277,7 @@ class App {
     if (this.busy) return true;
     const rows = this.featureRows;
     if (this.featureDetail) {
+      if (key.name === 'tab') { this.featureDetail = false; this.featurePage = 'evaluation'; return true; }
       if (key.name === 'up' || str === 'k') this.featureIndex = Math.max(0, this.featureIndex - 1);
       else if (key.name === 'down' || str === 'j') this.featureIndex = Math.min(Math.max(0, rows.length - 1), this.featureIndex + 1);
       else if (str === 'b' || key.name === 'escape') { this.featureDetail = false; this.featureIndex = this.featureClassIndex; }
@@ -267,15 +286,40 @@ class App {
     }
     if (key.name === 'up' || str === 'k') this.featureIndex = Math.max(0, this.featureIndex - 1);
     else if (key.name === 'down' || str === 'j') this.featureIndex = Math.min(Math.max(0, rows.length - 1), this.featureIndex + 1);
+    else if (key.name === 'tab') {
+      const order = this.featureTabs;
+      const current = this.featurePage === 'students' ? 'classes' : this.featurePage;
+      const index = Math.max(0, order.indexOf(current));
+      this.featurePage = order[(index + 1) % order.length];
+      if (this.featurePage === 'classes') this.features.report = null;
+      this.featureIndex = 0;
+      this.featureDetail = false;
+      if (this.featurePage === 'evaluation' && this.features) this.features.report = null;
+      if (this.featurePage === 'classroom' && this.features) { this.features.classroomInfo = null; this.features.onlineStudents = []; }
+      return this.loadFeaturePage();
+    }
     else if (str === '1') { this.featurePage = 'classes'; return this.loadFeaturePage(); }
     else if (str === '2') { this.featurePage = 'students'; return this.loadFeaturePage(); }
     else if (str === '3') { this.featurePage = 'evaluation'; this.featureDetail = false; this.features.report = null; this.featureType = 'student'; this.featureIndex = 0; return this.loadFeaturePage(); }
+    else if (str === '4') { this.featurePage = 'classroom'; this.featureIndex = 0; this.features.classroomInfo = null; this.features.onlineStudents = []; return this.loadFeaturePage(); }
     else if (str === 'g' && this.featurePage === 'evaluation' && this.features.report) { this.featureType = this.featureType === 'student' ? 'group' : 'student'; this.featureIndex = 0; }
     else if (str === 's' && this.featurePage === 'evaluation') {
       this.evalSortIndex = (this.evalSortIndex + 1) % 4;
       if (this.features.report) return this.queryEvaluation();
     }
     else if ((key.name === 'return' || key.name === 'enter') && this.featurePage === 'classes' && this.selectedFeatureClass) { this.featurePage = 'students'; return this.loadFeaturePage(); }
+    else if ((key.name === 'return' || key.name === 'enter') && this.featurePage === 'classroom' && !this.features.classroomInfo) {
+      const row = rows[this.featureIndex];
+      if (!row) this.message = '请先选择上课班级';
+      else {
+        this.featureClassIndex = this.featureIndex;
+        return this.operation(async () => {
+          const info = await this.features.loadClassroomInfo(Number(row.class_id), Number(row.subject_id));
+          this.featureIndex = 0;
+          this.message = `课堂信息已读取 · ${info.lesson_id ? '课堂 ID 已就绪' : '暂无课堂 ID'}`;
+        });
+      }
+    }
     else if ((key.name === 'return' || key.name === 'enter') && this.featurePage === 'evaluation' && this.features.report && rows[this.featureIndex]) return this.openFeatureDetail();
     else if ((key.name === 'return' || key.name === 'enter') && this.featurePage === 'evaluation' && !this.features.report) {
       const selectedOption = this.evaluationClasses[this.featureIndex];
@@ -283,7 +327,7 @@ class App {
       if (!option) this.message = '请先选班级';
       else { this.featureClassIndex = this.featureIndex; return this.queryEvaluation(); }
     }
-    else if (str === 'r') return this.featureDetail ? this.refreshFeatureDetail() : this.featurePage === 'evaluation' && this.features.report ? this.queryEvaluation() : this.loadFeaturePage();
+    else if (str === 'r') return this.featureDetail ? this.refreshFeatureDetail() : this.featurePage === 'evaluation' && this.features.report ? this.queryEvaluation() : this.featurePage === 'classroom' && this.features.classroomInfo ? this.loadOnlineStudents() : this.loadFeaturePage();
     else if (str === 'b') { this.page = 'score'; this.message = '返回学生评分'; }
     return true;
   }
