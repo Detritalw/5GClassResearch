@@ -34,6 +34,12 @@ class App {
     // 课堂工作台视图：students 在线名册 / content 课堂内容（讲义、作业、考试、权限）
     this.classroomView = 'students';
     this.classroomContentTab = 'handouts';
+    this.classroomTimer = null;
+    this.classroomPollBusy = false;
+    this.classroomDrawPage = 1;
+    this.classroomDraw = null;
+    this.classroomScoreSelection = new Set();
+    this.classroomActionBusy = false;
     this.confirmAction = null;
     this.message = this.live ? '真实 API · 本周评分 · 按 r 刷新' : '测试数据';
     this.page = 'score';
@@ -111,6 +117,7 @@ class App {
 
   // 切换账号后整体重装会话：新的 ApiClient 已通过 tea/info 校验，这里替换数据源并清空页面状态。
   installSession(store, info, uid) {
+    this.stopClassroomPolling();
     this.store = store;
     this.live = true;
     this.features = new FeatureStore(store.client);
@@ -501,6 +508,7 @@ class App {
       if (hit?.action === 'classroom-content-tab') return this.handleClassroomWorkspace('', { name: 'tab' });
       if (hit?.action === 'feature-back') { if (this.featureDetail) this.featureDetail = false; else this.page = 'score'; return true; }
       if (hit?.action === 'feature-key') return this.handle(hit.data, {});
+      if (hit?.action === 'classroom-key') return this.handleClassroomWorkspace(hit.data, {});
       return true;
     }
     if (this.busy) return true;
@@ -602,7 +610,7 @@ class App {
       else if (this.input.length < 4 && (/^[0-9]$/.test(str || '') || (str === '-' && !this.input))) this.input += str;
       return true;
     }
-    if (str === 'q' || str === 'Q') return false;
+    if (str === 'q' || str === 'Q') { this.stopClassroomPolling(); return false; }
     // 账号面板是全局覆盖层，优先于页面键位。
     if (this.accountPicker) return this.handleAccountPicker(str, key);
     // 讲义页 u 是撤回，账号切换在该页用 Shift+U，避免抢键。
@@ -610,7 +618,7 @@ class App {
       return this.openAccountPicker();
     }
     if (str === 'b' && this.page === 'features' && this.featureDetail) { this.featureDetail = false; this.featureIndex = this.featureClassIndex; this.message = '返回综合评价列表'; return true; }
-    if (str === 'b' && this.page !== 'score') { this.page = 'score'; this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
+    if (str === 'b' && this.page !== 'score') { this.page = 'score'; this.stopClassroomPolling(); this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
     if (str === 'w' && this.live) { this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true; }
     // 考试页 f 是切换视图（我的班级/试卷/任务），其它页面 f 进入班级浏览。
     if (str === 'f' && this.live && !(this.page === 'browse' && this.browsePage === 'exams')) { this.page = 'features'; this.featurePage = 'classes'; this.featureDetail = false; this.featureIndex = 0; this.message = '班级与学生浏览 · 只读'; return this.loadFeaturePage(); }
@@ -678,13 +686,76 @@ class App {
         this.featureIndex = 0;
         this.classroomView = 'students';
         this.classroomContentTab = 'handouts';
+        this.features.classroomClosed = false;
+        this.startClassroomPolling();
         const online = Number(data.info.online_num) || 0;
         this.message = `课堂工作台已加载：${data.info.class_name || row.class_name || '当前班级'} · 课堂 ID ${data.info.lesson_id} · 在线 ${online}/${data.info.total_num ?? '-'}`;
       } else if (action.type === 'classroom-analysis') {
-        await this.features.makeClassroomAnalysis(this.features.classroomInfo?.lesson_id);
-        this.message = '课堂分析请求已提交';
+        const result = await this.features.makeClassroomAnalysis(this.features.classroomInfo?.lesson_id);
+        this.classroomView = result && typeof result === 'object' ? 'analysis' : 'students';
+        this.featurePage = 'classroom';
+        this.lessonAnalysisDetail = result && typeof result === 'object' ? result : null;
+        this.featureIndex = 0;
+        this.message = result && typeof result === 'object' ? '课堂分析已生成' : '服务端未返回课堂分析数据';
+      } else if (action.type === 'classroom-grade' || action.type === 'classroom-tool-grade') {
+        const lessonId = this.features.classroomInfo?.lesson_id;
+        const ids = action.type === 'classroom-grade' ? action.ids : [action.studentId];
+        await this.features.submitClassroomScore({ lessonId, studentIds: ids, score: action.score, objectId: action.objectId || 0, objectType: action.objectType || 8 });
+        this.classroomScoreSelection.clear();
+        await this.loadOnlineStudents();
+        await this.features.loadClassroomRank(lessonId);
+        if (action.type === 'classroom-tool-grade') {
+          const active = this.features.classroomLive.active;
+          await this.features.endClassroomTool(active.objectId, active.endType);
+          active.ended = true;
+          this.stopClassroomToolPolling();
+          this.features.classroomLive.active = null;
+        }
+        this.message = `课中评分已提交：${ids.length} 人，每人 ${signed(action.score)} 分`;
+      } else if (action.type === 'classroom-tools') {
+        const permission = this.features.classroomPermissions.find(item => Number(item.id) === 10);
+        if (!permission || Number(permission.status) !== 1) throw new Error('学校尚未开通教学工具');
+        await this.features.loadClassroomTools();
+        this.classroomView = 'live';
+        this.message = `教学工具目录已读取：${this.features.classroomLive.tools.length} 项`;
+      } else if (action.type === 'classroom-assistant') {
+        const permission = this.features.classroomPermissions.find(item => Number(item.id) === 11);
+        if (!permission || Number(permission.status) !== 1) throw new Error('学校尚未开通吉仔助手');
+        await this.features.setClassroomAssistant(this.features.classroomInfo.lesson_id, !this.features.classroomLive.aiActive);
+        this.message = this.features.classroomLive.aiActive ? '吉仔助手已开启' : '吉仔助手已结束';
+      } else if (action.type === 'classroom-tool-end') {
+        const active = this.features.classroomLive.active;
+        if (active) {
+          if (!active.ended) await this.features.endClassroomTool(active.objectId, active.endType);
+          active.ended = true;
+          this.stopClassroomToolPolling();
+          this.features.classroomLive.active = null;
+          await this.features.loadClassroomRank(this.features.classroomInfo.lesson_id);
+          await this.features.loadOnlineStudents(this.features.classroomInfo.lesson_id);
+          this.message = '课堂互动工具已结束';
+        }
+      } else if (action.type === 'classroom-roll-create') {
+        if (this.classroomActionBusy || this.features.classroomLive.active) throw new Error('当前已有课堂互动操作');
+        this.classroomActionBusy = true;
+        try { await this.startRollCall(); } finally { this.classroomActionBusy = false; }
+      } else if (action.type === 'classroom-race-create') {
+        if (this.classroomActionBusy || this.features.classroomLive.active) throw new Error('当前已有课堂互动操作');
+        this.classroomActionBusy = true;
+        try { await this.startRace(); } finally { this.classroomActionBusy = false; }
+      } else if (action.type === 'classroom-quick-create') {
+        if (this.classroomActionBusy || this.features.classroomLive.active) throw new Error('当前已有课堂互动操作');
+        this.classroomActionBusy = true;
+        try { await this.startQuickResponse(); } finally { this.classroomActionBusy = false; }
+      } else if (action.type === 'classroom-rank') {
+        await this.features.loadClassroomRank(this.features.classroomInfo.lesson_id);
+        this.message = `课堂排名已更新：${this.features.classroomLive.ranking.length} 人`;
       } else if (action.type === 'classroom-end') {
+        this.stopClassroomPolling();
         await this.features.endClassroom(this.features.classroomInfo?.lesson_id, 0);
+        this.features.classroomClosed = true;
+        this.features.classroomLive.active = null;
+        this.features.classroomLive.aiActive = false;
+        this.features.classroomLive.analysis = null;
         this.features.classroomWorkspace = null;
         this.features.onlineStudents = [];
         this.features.classroomHandouts = [];
@@ -836,7 +907,10 @@ class App {
     if (this.featurePage === 'classes') return this.featureClasses;
     if (this.featurePage === 'students') return this.features?.students || [];
     if (this.featurePage === 'classroom' && this.features?.classroomWorkspace) {
-      return this.classroomView === 'content' ? this.classroomContentRows : this.features.onlineStudents;
+      if (this.classroomView === 'content') return this.classroomContentRows;
+      if (this.classroomView === 'live') return this.features.classroomLive?.ranking || [];
+      if (this.classroomView === 'analysis') return this.lessonAnalysisDetail?.participation_list || this.features.classroomLive?.analysis?.participation_list || [];
+      return this.features.onlineStudents;
     }
     if (this.featurePage === 'classroom') return this.features?.classroomClasses || [];
     if (this.featurePage === 'evaluation') {
@@ -868,13 +942,123 @@ class App {
     });
   }
 
+  stopClassroomPolling() {
+    if (this.classroomTimer) clearInterval(this.classroomTimer);
+    this.classroomTimer = null;
+    this.stopClassroomToolPolling();
+  }
+
+  stopClassroomToolPolling() {
+    const active = this.features?.classroomLive?.active;
+    if (active?.timer) clearInterval(active.timer);
+    if (active) { active.timer = null; active.pollStopped = true; }
+  }
+
+  startClassroomPolling() {
+    this.stopClassroomPolling();
+    const lessonId = this.features?.classroomInfo?.lesson_id;
+    if (!lessonId || this.features.classroomClosed) return;
+    this.classroomTimer = setInterval(() => {
+      if (this.page !== 'features' || this.featurePage !== 'classroom' || this.classroomPollBusy || this.features.classroomClosed) return;
+      this.classroomPollBusy = true;
+      this.features.loadOnlineStudents(lessonId).then(rows => {
+        if (Array.isArray(rows)) this.onChange();
+      }).catch(error => {
+        if (Number(error.code) === 50) {
+          this.features.classroomClosed = true;
+          this.stopClassroomPolling();
+          this.message = '课堂已结束，轮询已停止';
+        } else this.message = `名册轮询失败：${error.message}`;
+        this.onChange();
+      }).finally(() => { this.classroomPollBusy = false; });
+    }, 10000);
+    this.classroomTimer.unref?.();
+  }
+
+  async startClassroomTool(kind, objectId, endType) {
+    if (this.features.classroomLive.active && !['ranking'].includes(this.features.classroomLive.active.kind)) throw new Error('请先结束当前互动工具');
+    const active = { kind, objectId, endType, startedAt: Date.now(), results: null, studentId: 0, pollBusy: false, ended: false, pollStopped: false };
+    this.features.classroomLive.active = active;
+    this.classroomView = 'live';
+    await this.classroomLiveTick();
+    if (this.features.classroomLive.active !== active || active.ended) return;
+    const delay = kind === 'race' ? 1000 : kind === 'quick' ? 2000 : 3000;
+    if (!active.pollStopped) {
+      active.timer = setInterval(() => this.classroomLiveTick(), delay);
+      active.timer.unref?.();
+    }
+  }
+
+  async classroomLiveTick() {
+    const active = this.features?.classroomLive?.active;
+    if (!active || active.ended || active.pollBusy || active.pollStopped) return;
+    active.pollBusy = true;
+    if (Date.now() - active.startedAt > 120000) {
+      this.stopClassroomToolPolling();
+      this.message = '互动工具达到 120 秒上限，请按 e 结束';
+      this.onChange(); return;
+    }
+    try {
+      let data;
+      if (active.kind === 'race') {
+        data = await this.features.pollRace(active.objectId);
+        if (Number(data.stu_id) > 0) { active.studentId = Number(data.stu_id); active.studentName = data.stu_name || ''; this.stopClassroomToolPolling(); }
+      } else if (active.kind === 'quick') data = await this.features.pollQuickResponse(this.features.classroomInfo.lesson_id, active.objectId);
+      else if (active.kind === 'photo') data = await this.features.pollPhotoAnswer(this.features.classroomInfo.lesson_id, active.objectId);
+      active.results = data;
+      this.features.classroomLive.results = data;
+      if (active.kind === 'quick' && Number(data?.status) === 1) this.stopClassroomToolPolling();
+      if (active.kind === 'photo' && Number(data?.status) === 1) this.stopClassroomToolPolling();
+      this.message = active.kind === 'race' ? (active.studentId ? `抢答成功：${active.studentName} · 1/2 评分 · e 结束` : '等待学生抢答…') : `${active.kind === 'quick' ? '快速作答' : '拍照作答'}结果已更新`;
+    } catch (error) {
+      if (Number(error.code) === 50) { this.features.classroomClosed = true; this.stopClassroomPolling(); this.features.classroomLive.active = null; }
+      else this.message = `互动轮询失败：${error.message}`;
+    } finally {
+      active.pollBusy = false;
+    }
+    this.onChange();
+  }
+
+  async startRollCall() {
+    const lesson = this.features.classroomInfo;
+    if (!lesson?.lesson_id || this.features.classroomClosed) throw new Error('当前课堂已结束');
+    await this.features.loadOnlineStudents(lesson.lesson_id);
+    const candidates = this.features.onlineStudents.filter(s => Number(s.online_status) === 1 && !this.features.classroomLive.called?.has(Number(s.stu_id)));
+    const list = candidates.length ? candidates : this.features.onlineStudents.filter(s => Number(s.online_status) === 1);
+    const student = list[Math.floor(Math.random() * list.length)];
+    if (!student) throw new Error('当前没有在线学生可供点名');
+    const created = await this.features.createRollCall(lesson.lesson_id, student.stu_id);
+    const objectId = Number(created?.object_id);
+    if (!objectId) throw new Error('点名接口未返回 object_id');
+    if (!this.features.classroomLive.called) this.features.classroomLive.called = new Set();
+    this.features.classroomLive.called.add(Number(student.stu_id));
+    this.features.classroomLive.active = { kind: 'roll', objectId, studentId: Number(student.stu_id), studentName: student.stu_name, endType: 8, startedAt: Date.now() };
+    this.classroomView = 'live';
+    this.message = `点名：${student.stu_name} · 输入 1/2 评分，e 结束`;
+    await this.loadOnlineStudents();
+    this.classroomView = 'live';
+  }
+
+  async startRace() {
+    const created = await this.features.createRace(this.features.classroomInfo?.lesson_id);
+    if (!created?.object_id) throw new Error('抢答接口未返回 object_id');
+    await this.startClassroomTool('race', Number(created.object_id), 7);
+  }
+
+  async startQuickResponse() {
+    const created = await this.features.createQuickResponse(this.features.classroomInfo?.lesson_id, 1);
+    if (!created?.object_id) throw new Error('快速作答接口未返回 object_id');
+    await this.startClassroomTool('quick', Number(created.object_id), 6);
+  }
+
   async loadOnlineStudents() {
     const info = this.features?.classroomInfo;
     if (!info?.lesson_id) { this.message = '请先从上课班级列表选择班级并读取课堂信息'; return true; }
+    if (this.features.classroomClosed) { this.message = '课堂已结束，已停止在线名册请求'; return true; }
     return this.operation(async () => {
       const rows = await this.features.loadOnlineStudents(info.lesson_id);
       const online = rows.filter(item => Number(item.online_status) === 1).length;
-      this.classroomView = 'students';
+      if (this.classroomView !== 'live' && this.classroomView !== 'analysis' && this.classroomView !== 'content') this.classroomView = 'students';
       this.message = `在线学生列表已更新：共 ${rows.length} 人，在线 ${online} 人`;
     });
   }
@@ -2604,18 +2788,91 @@ class App {
   // 课堂工作台：s 学生名册 / c 课堂内容；内容子页 Tab 切换讲义/作业/考试/权限。
   async handleClassroomWorkspace(str, key = {}) {
     const rows = this.featureRows;
+    const active = this.features.classroomLive.active;
+    if (['1', '2'].includes(str)) {
+      if (this.classroomView === 'live' && active && ['race', 'roll'].includes(active.kind) && active.studentId) {
+        this.confirmAction = { type: 'classroom-tool-grade', score: Number(str), studentId: active.studentId, objectId: active.objectId, objectType: active.kind === 'race' ? 5 : 6 };
+        this.message = `确认给 ${active.studentName || '学生'} ${str} 分？按 y 确认 / n 取消`;
+        return true;
+      }
+      if (this.classroomView === 'live' && active?.kind === 'quick') {
+        const answers = this.features.classroomLive.results?.result_list || [];
+        const chosen = answers[this.featureIndex];
+        const studentId = Number(chosen?.stu_list?.[0]?.stu_id || chosen?.stu_list?.[0]?.id);
+        if (!studentId) { this.message = '当前选项没有可评分学生，请在答题明细中选择学生'; return true; }
+        this.confirmAction = { type: 'classroom-tool-grade', score: Number(str), studentId, objectId: active.objectId, objectType: 6 };
+        this.message = `确认给快速作答学生 ${str} 分？按 y 确认 / n 取消`;
+        return true;
+      }
+      if (this.classroomView === 'students' && this.classroomScoreSelection.size) {
+        const ids = [...this.classroomScoreSelection];
+        this.confirmAction = { type: 'classroom-grade', ids, score: Number(str) };
+        this.message = `确认给 ${ids.length} 名学生 ${str} 分？按 y 确认 / n 取消`;
+        return true;
+      }
+    }
     if (str === 's') { this.classroomView = 'students'; this.featureIndex = 0; this.message = '学生在线名册'; return true; }
     if (str === 'c') { this.classroomView = 'content'; this.featureIndex = 0; this.message = '课堂内容 · Tab 切换讲义/作业/考试/权限'; return true; }
-    // 课堂进行中仍可切到其他业务页；按 4 返回本课堂工作台。
-    if (str === '1') { this.featurePage = 'classes'; return this.loadFeaturePage(); }
-    if (str === '2') { this.featurePage = 'students'; return this.loadFeaturePage(); }
-    if (str === '3') { this.featurePage = 'evaluation'; this.featureDetail = false; this.features.report = null; this.featureType = 'student'; this.featureIndex = 0; return this.loadFeaturePage(); }
+    if (str === 'l') { this.classroomView = 'live'; this.featureIndex = 0; this.message = '课中互动 · p 点名 z 抢答 v 快速作答 m 排名'; return true; }
+    if (str === 'i' && this.classroomView === 'live') return this.operation(async () => { const permission = this.features.classroomPermissions.find(item => Number(item.id) === 10); if (!permission || Number(permission.status) !== 1) { this.message = '学校尚未开通教学工具'; return; } await this.features.loadClassroomTools(); this.classroomView = 'live'; this.message = `教学工具目录已读取：${this.features.classroomLive.tools.length} 项`; });
+    if (str === 'g' && this.classroomView === 'live') { this.confirmAction = { type: 'classroom-assistant' }; this.message = `确认${this.features.classroomLive.aiActive ? '结束' : '开启'}吉仔助手？按 y 确认 / n 取消`; return true; }
+    if (str === 'A') { this.classroomView = 'analysis'; this.message = this.features.classroomLive.analysis ? '最近一次课堂分析' : '暂无课堂分析，请按 a 生成'; return true; }
+    if (str === 'm') return this.operation(async () => { await this.features.loadClassroomRank(this.features.classroomInfo?.lesson_id); this.classroomView = 'live'; this.classroomViewMode = 'ranking'; this.message = `课堂排名已更新：${this.features.classroomLive.ranking.length} 人`; });
+    // 课堂进行中可切换其他业务页；互动评分与学生批量评分优先于页面快捷键。
+    if (str === '1' || str === '2') {
+      if (this.classroomView === 'live' && active && ['race', 'roll'].includes(active.kind) && active.studentId) {
+        this.confirmAction = { type: 'classroom-tool-grade', score: Number(str), studentId: active.studentId, objectId: active.objectId, objectType: active.kind === 'race' ? 5 : 6 };
+        this.message = `确认给 ${active.studentName || '学生'} ${str} 分？按 y 确认 / n 取消`;
+        return true;
+      }
+      if (this.classroomView === 'live' && active?.kind === 'quick') {
+        const answer = (this.features.classroomLive.results?.result_list || [])[this.featureIndex];
+        const studentId = Number(answer?.stu_list?.[0]?.stu_id || answer?.stu_list?.[0]?.id);
+        if (!studentId) { this.message = '当前选项没有可评分学生，请在答题明细中选择学生'; return true; }
+        this.confirmAction = { type: 'classroom-tool-grade', score: Number(str), studentId, objectId: active.objectId, objectType: 6 };
+        this.message = `确认给快速作答学生 ${str} 分？按 y 确认 / n 取消`;
+        return true;
+      }
+      if (this.classroomView === 'students' && this.classroomScoreSelection.size) {
+        const ids = [...this.classroomScoreSelection];
+        this.confirmAction = { type: 'classroom-grade', ids, score: Number(str) };
+        this.message = `确认给 ${ids.length} 名学生 ${str} 分？按 y 确认 / n 取消`;
+        return true;
+      }
+    }
+    if (str === '1') { this.stopClassroomPolling(); this.featurePage = 'classes'; return this.loadFeaturePage(); }
+    if (str === '2') { this.stopClassroomPolling(); this.featurePage = 'students'; return this.loadFeaturePage(); }
+    if (str === '3') { this.stopClassroomPolling(); this.featurePage = 'evaluation'; this.featureDetail = false; this.features.report = null; this.featureType = 'student'; this.featureIndex = 0; return this.loadFeaturePage(); }
     if (key.name === 'up' || str === 'k') { this.featureIndex = Math.max(0, this.featureIndex - 1); return true; }
     if (key.name === 'down' || str === 'j') { this.featureIndex = Math.min(Math.max(0, rows.length - 1), this.featureIndex + 1); return true; }
     if (str === 'x') { this.confirmAction = { type: 'classroom-end' }; this.message = '确认结束当前课堂？按 y 确认 / n 取消'; return true; }
-    if (str === 'a') { this.confirmAction = { type: 'classroom-analysis' }; this.message = '确认生成当前课堂分析？按 y 确认 / n 取消'; return true; }
+    if (this.classroomView === 'students' && str === ' ') {
+      const row = rows[this.featureIndex];
+      const id = Number(row?.stu_id ?? row?.id);
+      if (id) { if (this.classroomScoreSelection.has(id)) this.classroomScoreSelection.delete(id); else this.classroomScoreSelection.add(id); }
+      return true;
+    }
+    if (str === 'a' && this.classroomView !== 'live' && this.classroomView !== 'analysis') { this.confirmAction = { type: 'classroom-analysis' }; this.message = '确认生成当前课堂分析？按 y 确认 / n 取消'; return true; }
     if (str === 'r') return this.loadOnlineStudents();
-    if (str === 'b') { this.page = 'score'; this.message = '返回学生评分'; return true; }
+    if (str === 'p' && this.classroomView === 'live') { if (this.classroomActionBusy || this.features.classroomLive.active) { this.message = '当前已有课堂互动操作'; return true; } this.confirmAction = { type: 'classroom-roll-create' }; this.message = '确认对在线学生发起点名？按 y 确认 / n 取消'; return true; }
+    if (str === 'z' && this.classroomView === 'live') { if (this.classroomActionBusy || this.features.classroomLive.active) { this.message = '当前已有课堂互动操作'; return true; } this.confirmAction = { type: 'classroom-race-create' }; this.message = '确认发起抢答？按 y 确认 / n 取消'; return true; }
+    if (str === 'v' && this.classroomView === 'live') { if (this.classroomActionBusy || this.features.classroomLive.active) { this.message = '当前已有课堂互动操作'; return true; } this.confirmAction = { type: 'classroom-quick-create' }; this.message = '确认发起快速作答（A-F）？按 y 确认 / n 取消'; return true; }
+    if (str === 'e' && this.classroomView === 'live' && this.features.classroomLive.active) { this.confirmAction = { type: 'classroom-tool-end' }; this.message = '确认结束当前互动工具？按 y 确认 / n 取消'; return true; }
+    if (str === '1' || str === '2') {
+      if (this.classroomView === 'live' && ['race', 'roll'].includes(this.features.classroomLive.active?.kind) && this.features.classroomLive.active.studentId) {
+        const active = this.features.classroomLive.active;
+        this.confirmAction = { type: 'classroom-tool-grade', score: Number(str), studentId: active.studentId, objectId: active.objectId, objectType: active.kind === 'race' ? 5 : 6 };
+        this.message = `确认给 ${active.studentName || '学生'} ${str} 分？按 y 确认 / n 取消`;
+        return true;
+      }
+      if (this.classroomView === 'students' && this.classroomScoreSelection.size) {
+        const ids = [...this.classroomScoreSelection];
+        this.confirmAction = { type: 'classroom-grade', ids, score: Number(str) };
+        this.message = `确认给 ${ids.length} 名学生 ${str} 分？按 y 确认 / n 取消`;
+        return true;
+      }
+    }
+    if (str === 'b') { this.page = 'score'; this.stopClassroomPolling(); this.message = '返回学生评分'; return true; }
     if (this.classroomView === 'content') {
       // 内容视图下 Tab 切换内容子页；切回其他业务页用 1/2/3。
       if (key.name === 'tab') {

@@ -56,6 +56,9 @@ class FeatureStore {
     this.handoutResultClasses = [];
     this.handoutResult = null;
     this.teaId = 0;
+    this.classroomLive = { active: null, results: null, ranking: [], analysis: null, tools: [], assistant: null, aiActive: false, pollError: '' };
+    this.classroomClosed = false;
+    this.classroomDate = '';
   }
 
   async loadTeacherId() {
@@ -107,6 +110,8 @@ class FeatureStore {
     if (!data?.info || typeof data.info !== 'object') throw new ApiError('课堂工作台响应缺少 info');
     this.classroomWorkspace = data;
     this.classroomInfo = data.info;
+    this.classroomDate = data.info.date_time || date || new Date().toISOString().slice(0, 10);
+    this.classroomClosed = false;
     this.classroomHandouts = Array.isArray(data.handouts_list) ? data.handouts_list : [];
     this.classroomTasks = Array.isArray(data.task_list) ? data.task_list : [];
     this.classroomExams = Array.isArray(data.exam_list) ? data.exam_list : [];
@@ -114,6 +119,87 @@ class FeatureStore {
     // HAR 证据：classroom/index 的 info.stu_list 已含全班学生与在线状态，
     // 初始化后直接作为名册展示，按 r 再拉 /inlesson/online/stu/list/ 刷新。
     if (Array.isArray(data.info.stu_list)) this.onlineStudents = data.info.stu_list;
+    return data;
+  }
+
+  async loadClassroomRank(lessonId, classId = 0, subjectId = 0) {
+    if (!lessonId || this.classroomClosed) throw new ApiError('当前课堂已结束，无法读取排名');
+    const data = await this.client.request('/tea/test/common/rank/list/', { params: { lesson_id: lessonId, class_id: classId, subject_id: subjectId, rank_type: 3 } });
+    this.classroomLive.ranking = checkedArray(data, 'rank_list', '课堂排名');
+    return this.classroomLive.ranking;
+  }
+
+  async createRollCall(lessonId, studentId) {
+    if (!lessonId || !studentId || this.classroomClosed) throw new ApiError('点名缺少有效课堂或学生');
+    return this.client.request('/tea/test/inlesson/random/roll/call/create/', { params: { lesson_id: lessonId, stu_id: studentId } });
+  }
+
+  async createRace(lessonId) {
+    if (!lessonId || this.classroomClosed) throw new ApiError('当前课堂已结束，无法发起抢答');
+    return this.client.request('/tea/test/inlesson/all/race/create/', { params: { lesson_id: lessonId } });
+  }
+
+  async pollRace(objectId) {
+    if (!objectId || this.classroomClosed) throw new ApiError('抢答任务已结束');
+    return this.client.request('/tea/test/inlesson/all/race/', { params: { object_id: objectId } });
+  }
+
+  async createQuickResponse(lessonId, qType = 1) {
+    if (!lessonId || this.classroomClosed) throw new ApiError('当前课堂已结束，无法发起快速作答');
+    return this.client.request('/tea/test/inlesson/quick/response/create/', { body: { lesson_id: lessonId, q_type: Number(qType) || 1 } });
+  }
+
+  async pollQuickResponse(lessonId, objectId) {
+    if (!lessonId || !objectId || this.classroomClosed) throw new ApiError('快速作答任务已结束');
+    return this.client.request('/tea/test/inlesson/quick/response/', { params: { lesson_id: lessonId, object_id: objectId } });
+  }
+
+  async createPhotoAnswer(lessonId, imageOssUrl, qType = 6) {
+    if (!lessonId || !imageOssUrl || this.classroomClosed) throw new ApiError('拍照作答缺少有效课堂或图片');
+    return this.client.request('/tea/test/inlesson/screenshot/create/', { body: { lesson_id: lessonId, q_type: Number(qType) || 6, image_url: '', image_oss_url: imageOssUrl } });
+  }
+
+  async pollPhotoAnswer(lessonId, objectId) {
+    if (!lessonId || !objectId || this.classroomClosed) throw new ApiError('拍照作答任务已结束');
+    return this.client.request('/tea/test/inlesson/screenshot/', { params: { lesson_id: lessonId, object_id: objectId } });
+  }
+
+  async endClassroomTool(objectId, objectType) {
+    if (!objectId || ![5, 6, 7, 8].includes(Number(objectType))) throw new ApiError('课堂工具结束参数无效');
+    return this.client.request('/tea/test/inlesson/tool/end/', { params: { object_id: objectId, object_type: Number(objectType) } });
+  }
+
+  async submitClassroomScore({ lessonId, studentIds, score, objectId = 0, objectType = 8 }) {
+    if (!lessonId || !Array.isArray(studentIds) || !studentIds.length || !Number.isInteger(Number(score)) || !Number(score)) throw new ApiError('课中评分参数无效');
+    if (![5, 6, 8].includes(Number(objectType)) || this.classroomClosed) throw new ApiError('当前课堂不可评分');
+    return this.client.request('/tea/test/common/grade/submit/', { body: { lesson_id: Number(lessonId), object_id: Number(objectId) || 0, object_type: Number(objectType), group_id: 0, stu_ids: studentIds.map(Number), score: Number(score) } });
+  }
+
+  async loadClassroomTools() {
+    const data = await this.client.request('/tea/test/AI/get_kt_tool/');
+    const groups = checkedArray(data, 'tools', '教学工具');
+    this.classroomLive.tools = groups.flatMap(group => (group.tools || []).map(tool => ({ ...tool, subject_name: group.subject_name || '其他' })));
+    return this.classroomLive.tools;
+  }
+
+  async setClassroomAssistant(lessonId, active) {
+    if (!lessonId || this.classroomClosed) throw new ApiError('当前课堂不可操作吉仔助手');
+    const data = await this.client.request(`/tea/test/AI/${active ? 'ai_begin' : 'ai_end'}/`, { params: { lesson_id: lessonId } });
+    this.classroomLive.aiActive = Boolean(active);
+    return data;
+  }
+
+  async loadAssistantInfo(subjectName) {
+    if (!subjectName) return null;
+    const data = await this.client.request('/tea/ai/assistant_info/', { apiHost: 'ai', params: { assistant_name: subjectName, default_assistant_id: 17 } });
+    this.classroomLive.assistant = data?.info || null;
+    return this.classroomLive.assistant;
+  }
+
+  async makeClassroomAnalysis(lessonId) {
+    if (!lessonId || this.classroomClosed) throw new ApiError('生成课堂分析缺少有效课堂 ID');
+    const data = await this.client.request('/tea/test/inlesson/make_lesson_analysis/', { body: { lesson_id: lessonId } });
+    this.classroomLive.analysis = data && typeof data === 'object' ? data : null;
     return data;
   }
 
@@ -127,11 +213,6 @@ class FeatureStore {
   async endClassroom(lessonId, userId = 0) {
     if (!lessonId) throw new ApiError('结束课堂缺少课堂 ID');
     return this.client.request('/tea/test/inlesson/down/', { params: { lesson_id: lessonId, user_id: userId ?? 0 } });
-  }
-
-  async makeClassroomAnalysis(lessonId) {
-    if (!lessonId) throw new ApiError('生成课堂分析缺少课堂 ID');
-    return this.client.request('/tea/test/inlesson/make_lesson_analysis/', { body: { lesson_id: lessonId } });
   }
 
   // 网页版 handouts_index 先取 TEACHING_CURRENT_CATALOG，再用其 catalog_id/book_id
