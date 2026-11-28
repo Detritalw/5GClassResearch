@@ -805,6 +805,38 @@ class FeatureStore {
     return this.moralPraiseWarn;
   }
 
+  async loadMoralPraiseWarnClasses() {
+    const data = await this.client.request('/moral/praise_warn/cls_list/');
+    return checkedArray(data, 'cls_list', '表扬警示班级列表');
+  }
+
+  async loadMoralPraiseWarnStudents(clsId) {
+    if (!Number(clsId)) throw new ApiError('请选择班级');
+    const data = await this.client.request('/moral/praise_warn/stu_list/', { params: { cls_id: Number(clsId) } });
+    return checkedArray(data, 'stu_list', '班级学生列表');
+  }
+
+  async loadMoralPraiseWarnEdit(pwId = 0, date = '') {
+    const data = await this.client.request('/moral/praise_warn/edit/', { params: { pw_id: Number(pwId) || 0, date } });
+    const info = data && typeof data === 'object' ? data : {};
+    return {
+      pwId: Number(info.pw_id) || 0,
+      pwType: Number(info.pw_type) || 1,
+      classId: Number(info.cls_id) || 0,
+      studentId: Number(info.stu_id) || 0,
+      targetId: Number(info.relate_target_id) || 0,
+      date: info.date || date,
+      desc: info.desc || '',
+      classes: Array.isArray(info.cls_list) ? info.cls_list : [],
+      targets: Array.isArray(info.target_list) ? info.target_list : [],
+    };
+  }
+
+  async deleteMoralPraiseWarn(pwId) {
+    if (!Number(pwId)) throw new ApiError('请选择有效记录');
+    return this.client.request('/moral/praise_warn/delete/', { params: { pw_id: Number(pwId) } });
+  }
+
   async loadMoralSettings() {
     const data = await this.client.request('/moral/set/get/');
     if (!data?.set_info) throw new ApiError('德育设置响应格式不符合预期');
@@ -813,8 +845,74 @@ class FeatureStore {
   }
 
   async saveMoralPraiseWarn(entry) {
-    if (!entry || typeof entry !== 'object') throw new ApiError('表扬警示内容无效');
-    return this.client.request('/moral/praise_warn/save/', { body: entry });
+    const body = {
+      pw_id: Number(entry?.pwId) || 0,
+      pw_type: Number(entry?.pwType) || 0,
+      cls_id: Number(entry?.classId) || 0,
+      stu_id: Number(entry?.studentId) || 0,
+      relate_target_id: Number(entry?.targetId) || 0,
+      date: String(entry?.date || ''),
+      desc: String(entry?.desc || '').trim(),
+    };
+    if (![1, 2].includes(body.pw_type)) throw new ApiError('请选择表扬或警示类型');
+    if (!body.cls_id || !body.relate_target_id || !body.date) throw new ApiError('请选择班级、指标和日期');
+    if (!body.desc) throw new ApiError('请填写描述');
+    if ([...body.desc].length > 20) throw new ApiError('描述最多 20 个字符');
+    return this.client.request('/moral/praise_warn/save/', { body });
+  }
+
+  async loadMoralTemplateDetail(tmpId = 0) {
+    const data = await this.client.request('/moral/temp/edit/', { params: { tmp_id: Number(tmpId) || 0 } });
+    const info = data && typeof data === 'object' ? data : {};
+    return {
+      tmpId: Number(info.tmp_id) || 0,
+      curTmpId: Number(info.cur_tmp_id) || 0,
+      name: info.tmp_name || '',
+      desc: info.desc || '',
+      status: Number(info.status) || 0,
+      targets: Array.isArray(info.target_list) ? info.target_list : [],
+    };
+  }
+
+  async addMoralTemplateTarget({ tmpId, name, desc = '', parentId, score = 0, type = 'leaf' } = {}) {
+    const targetName = String(name || '').trim();
+    if (!Number(tmpId)) throw new ApiError('请先保存模板再添加指标');
+    if (!targetName || [...targetName].length > 40) throw new ApiError('指标名称需 1～40 个字符');
+    if (!Number(parentId)) throw new ApiError('请选择上级指标');
+    const body = type === 'group'
+      ? { tmp_id: Number(tmpId), target_name: targetName, target_desc: String(desc || ''), level: 2, is_node: 0, target_score: 0, parent_id: Number(parentId) }
+      : { tmp_id: Number(tmpId), target_name: targetName, target_desc: String(desc || ''), level: 3, is_node: 1, target_score: Number(score) || 0, parent_id: Number(parentId) };
+    const data = await this.client.request('/moral/temp/add_target/', { body });
+    return { targetId: Number(data?.target_id) || 0, status: Number(data?.status) || 0 };
+  }
+
+  async saveMoralTemplate(entry) {
+    const body = {
+      tmp_id: Number(entry?.tmpId) || 0,
+      cur_tmp_id: Number(entry?.curTmpId) || 0,
+      desc: String(entry?.desc || ''),
+      tmp_name: String(entry?.name || '').trim(),
+      status: Number(entry?.status) ? 1 : 0,
+      statusSwitch: Boolean(entry?.statusSwitch),
+      is_change: Number(entry?.isChange) || 0,
+      target_list: Array.isArray(entry?.targets) ? entry.targets : [],
+      del_target_list: Array.isArray(entry?.delTargets) ? entry.delTargets : [],
+    };
+    if (!body.tmp_name || [...body.tmp_name].length > 20) throw new ApiError('模板名称需 1～20 个字符');
+    return this.client.request('/moral/temp/save/', { body });
+  }
+
+  async loadMoralTeachers() {
+    const data = await this.client.request('/moral/set/tea_list/');
+    return checkedArray(data, 'tea_list', '德育教师列表');
+  }
+
+  async saveMoralSettings({ daySet, weekSet, moonSet, teaIds = [] } = {}) {
+    const day = String(daySet || '').trim();
+    const week = String(weekSet || '').trim();
+    const moon = String(moonSet || '').trim();
+    if (!day || !week || !moon) throw new ApiError('日/周/月命名串都不能为空');
+    return this.client.request('/moral/set/save/', { body: { day_set: day, week_set: week, moon_set: moon, tea_list: teaIds.map(Number).filter(id => id > 0) } });
   }
 
   async deleteMoralTemplate(tmpId) {

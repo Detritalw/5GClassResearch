@@ -68,7 +68,7 @@ test('browse tabs load teaching modules and require delete confirmation', async 
     if (path.includes('/exam/info/list/')) return { exam_list: [{ id: 9, name: '测试考试' }] };
     if (path.endsWith('/lesson_analysis/list/')) return { lesson_list: [{ lesson_analysis_id: 31, class_name: '一班' }] };
     if (path.endsWith('/moral/evaluate/list/')) return { evaluate_list: [{ eid: 6, e_name: '周考评', date: '2026-11-01' }] };
-    if (path.endsWith('/moral/temp/list/')) return { tmp_list: [{ tmp_id: 12, tmp_name: '纪律模板', status: 1 }] };
+    if (path.endsWith('/moral/temp/list/')) return { tmp_list: [{ tmp_id: 12, tmp_name: '纪律模板', status: 0, is_use: 1 }] };
     if (path.endsWith('/moral/praise_warn/list/')) return { pw_list: [{ pw_id: 3, cls_name: '一班', desc: '主动发言' }] };
     if (path.endsWith('/moral/temp/delete/')) return {};
     throw new Error(path);

@@ -116,6 +116,12 @@ class App {
     this.scoreEditor = null;
     this.rosterTool = null;
     this.rosterBackPage = null;
+    // 德育表扬/警示编辑表单：pw 新建/编辑，删除走确认。
+    this.moralEdit = null;
+    // 德育模板编辑：名称/说明/启用 + 指标树增删，保存统一提交。
+    this.moralTemplateEdit = null;
+    // 德育设置：日/周/月命名串与授权教师。
+    this.moralSettingsEdit = null;
     // 账号切换：本机保存的多个登录账号，U 打开；添加账号会进入登录界面。
     this.accountPicker = null;
     this.exitOutcome = null;
@@ -685,6 +691,57 @@ class App {
           await this.features.saveClassLabel({ labelId: action.labelId, classId: this.rosterTool.classId, subjectId: this.rosterTool.subjectId, remove: true });
           this.rosterTool.labels = await this.features.loadClassLabels(this.rosterTool.classId, this.rosterTool.subjectId);
           this.message = `标签「${action.name}」已删除`;
+        });
+      }
+      if ((str === 'y' || str === 'Y') && this.confirmAction.type === 'moral-template-save') {
+        const action = this.confirmAction; this.confirmAction = null;
+        return this.operation(async () => {
+          await this.features.saveMoralTemplate(action.entry);
+          this.moralTemplateEdit = null;
+          await this.features.loadMoralTemplates();
+          this.browseIndex = 0;
+          this.message = '德育模板已保存';
+        });
+      }
+      if ((str === 'y' || str === 'Y') && this.confirmAction.type === 'moral-target-add') {
+        const action = this.confirmAction; this.confirmAction = null;
+        return this.operation(async () => {
+          const result = await this.features.addMoralTemplateTarget(action.entry);
+          if (!result.targetId) throw new Error('服务端未返回指标 ID');
+          const detail = await this.features.loadMoralTemplateDetail(action.entry.tmpId);
+          if (this.moralTemplateEdit) {
+            this.moralTemplateEdit.targets = detail.targets;
+            this.moralTemplateEdit.addTarget = null;
+          }
+          this.message = `指标「${action.entry.name}」已新增，ID ${result.targetId}`;
+        });
+      }
+      if ((str === 'y' || str === 'Y') && this.confirmAction.type === 'moral-settings-save') {
+        const action = this.confirmAction; this.confirmAction = null;
+        return this.operation(async () => {
+          await this.features.saveMoralSettings(action.entry);
+          this.moralSettingsEdit = null;
+          await this.features.loadMoralSettings();
+          this.message = '德育设置已保存；如移除了自己的权限，请重新登录确认';
+        });
+      }
+      if ((str === 'y' || str === 'Y') && this.confirmAction.type === 'moral-praise-delete') {
+        const action = this.confirmAction; this.confirmAction = null;
+        return this.operation(async () => {
+          await this.features.deleteMoralPraiseWarn(action.pwId);
+          await this.features.loadMoralPraiseWarn();
+          this.browseIndex = 0;
+          this.message = '表扬警示记录已删除';
+        });
+      }
+      if ((str === 'y' || str === 'Y') && this.confirmAction.type === 'moral-praise-save') {
+        const action = this.confirmAction; this.confirmAction = null;
+        return this.operation(async () => {
+          await this.features.saveMoralPraiseWarn(action.entry);
+          this.moralEdit = null;
+          await this.features.loadMoralPraiseWarn();
+          this.browseIndex = 0;
+          this.message = '表扬警示已保存';
         });
       }
       if (str === 'y' || str === 'Y') {
@@ -1285,6 +1342,9 @@ class App {
   async handleBrowse(str, key = {}) {
     if (this.busy) return true;
     if (this.rosterTool) return this.handleRosterTool(str, key);
+    if (this.moralEdit) return this.handleMoralEdit(str, key);
+    if (this.moralTemplateEdit) return this.handleMoralTemplateEdit(str, key);
+    if (this.moralSettingsEdit) return this.handleMoralSettingsEdit(str, key);
     const rows = this.browseRows;
     // ===== 讲义编辑流 =====
     if (this.handoutResultView) return this.handleHandoutResult(str, key);
@@ -1319,8 +1379,8 @@ class App {
     const cardPage = this.browsePage === 'tasks' || this.browsePage === 'exams';
     if (key.name === 'up' || (str === 'k' && !cardPage)) this.browseIndex = Math.max(0, this.browseIndex - 1);
     else if (key.name === 'down' || str === 'j') this.browseIndex = Math.min(Math.max(0, rows.length - 1), this.browseIndex + 1);
-    else if (['1', '2', '3', '4', '5', '6', '7'].includes(str)) {
-      this.browsePage = ['', 'handouts', 'tasks', 'exams', 'lesson-analysis', 'moral', 'moral-templates', 'moral-praise'][Number(str)];
+    else if (['1', '2', '3', '4', '5', '6', '7', '8'].includes(str)) {
+      this.browsePage = ['', 'handouts', 'tasks', 'exams', 'lesson-analysis', 'moral', 'moral-templates', 'moral-praise', 'moral-settings'][Number(str)];
       return this.loadBrowsePage();
     }
     else if (str === 'r') return this.loadBrowsePage();
@@ -1372,12 +1432,31 @@ class App {
       this.handoutPage = 1;
       return this.loadBrowsePage();
     }
-    else if (str === 'm' && this.browsePage === 'moral-templates') {
+    else if (this.browsePage === 'moral-templates') {
       const row = rows[this.browseIndex];
-      if (!row) this.message = '请先选择模板';
-      else {
-        this.confirmAction = { type: 'moral-template-delete', tmpId: row.tmp_id };
-        this.message = `确认删除模板「${row.tmp_name}」？此操作不可撤销，按 y 确认 / n 取消`;
+      if (str === 'n') return this.openMoralTemplateEditor(null);
+      if (str === 'e') return row ? this.openMoralTemplateEditor(row) : (this.message = '请先选择模板', true);
+      if (str === 'm') {
+        if (!row) this.message = '请先选择模板';
+        else if (Number(row.status) === 1) this.message = '该模板已启用，禁用后才能删除';
+        else if (Number(row.is_use) === 1) {
+          this.confirmAction = { type: 'moral-template-delete', tmpId: row.tmp_id };
+          this.message = `模板「${row.tmp_name}」已使用，删除可能影响历史数据且不可撤销，按 y 确认 / n 取消`;
+        } else {
+          this.confirmAction = { type: 'moral-template-delete', tmpId: row.tmp_id };
+          this.message = `确认删除模板「${row.tmp_name}」？此操作不可撤销，按 y 确认 / n 取消`;
+        }
+      }
+    }
+    else if (this.browsePage === 'moral-settings' && (str === 'e' || key.name === 'return' || key.name === 'enter')) return this.openMoralSettingsEditor();
+    else if (this.browsePage === 'moral-praise') {
+      const row = rows[this.browseIndex];
+      if (str === 'n') return this.openMoralPraiseEditor(null);
+      if (str === 'e') return row ? this.openMoralPraiseEditor(row) : (this.message = '请先选择记录', true);
+      if (str === 'd') {
+        if (!row) { this.message = '请先选择记录'; return true; }
+        this.confirmAction = { type: 'moral-praise-delete', pwId: Number(row.pw_id) };
+        this.message = `确认删除「${row.desc || row.pw_id}」？可能影响大屏与关联考评，按 y 确认 / n 取消`;
       }
     }
     else if (this.browsePage === 'handouts') {
@@ -1457,6 +1536,246 @@ class App {
       return this.handleExamBrowse(str, key, rows);
     }
     else if (str === 'b') { this.page = 'score'; this.clearHandoutFlow(); this.message = '返回学生评分'; }
+    return true;
+  }
+
+  // ===== 德育表扬 / 警示（网页 moral/praise_warn）=====
+  // 列表用 type 过滤；保存用 pw_type，且 relate_target_id 只发级联路径的最后一个 ID。
+  async openMoralPraiseEditor(row = null) {
+    if (!this.live) { this.message = '测试模式不能编辑表扬警示'; return true; }
+    return this.operation(async () => {
+      const today = new Date().toISOString().slice(0, 10);
+      const info = await this.features.loadMoralPraiseWarnEdit(row?.pw_id || 0, row?.date || today);
+      const classes = info.classes.length ? info.classes : await this.features.loadMoralPraiseWarnClasses();
+      const classId = Number(info.classId) || Number(classes[0]?.cls_id ?? classes[0]?.id) || 0;
+      const students = classId ? await this.features.loadMoralPraiseWarnStudents(classId) : [];
+      const leaves = [];
+      const walk = nodes => (nodes || []).forEach(node => {
+        if (node?.is_node === 1 || !node?.children?.length) leaves.push(node);
+        walk(node?.children);
+      });
+      walk(info.targets);
+      this.moralEdit = {
+        pwId: info.pwId || Number(row?.pw_id) || 0,
+        isNew: !info.pwId,
+        pwType: [1, 2].includes(info.pwType) ? info.pwType : 1,
+        classId, classes, students,
+        studentId: info.studentId || 0,
+        targets: leaves,
+        targetIndex: Math.max(0, leaves.findIndex(node => Number(node.target_id) === Number(info.targetId))),
+        date: info.date || today,
+        desc: info.desc || '',
+        field: 'type',
+      };
+      if (!leaves.length) { this.moralEdit = null; this.message = '当前没有可用德育指标，请先在德育模板中配置'; return; }
+      this.message = `表扬警示 · ${this.moralEdit.isNew ? '新建' : `编辑 ID ${this.moralEdit.pwId}`} · Tab 切换 · Enter 保存`;
+    });
+  }
+
+  handleMoralEdit(str, key = {}) {
+    const edit = this.moralEdit;
+    if (key.name === 'escape') { this.moralEdit = null; this.message = '已取消表扬警示编辑'; return true; }
+    const fields = ['type', 'class', 'student', 'target', 'date', 'desc'];
+    if (key.name === 'tab' || (str === 'l' && edit.field === 'desc')) {
+      edit.field = fields[(fields.indexOf(edit.field) + 1) % fields.length];
+      return true;
+    }
+    if (key.name === 'backspace') {
+      if (edit.field === 'date') edit.date = edit.date.slice(0, -1);
+      else if (edit.field === 'desc') edit.desc = edit.desc.slice(0, -1);
+      return true;
+    }
+    if (edit.field === 'type' && (key.name === 'left' || key.name === 'right' || str === 'h' || str === ' ')) edit.pwType = edit.pwType === 1 ? 2 : 1;
+    else if (edit.field === 'class' && (key.name === 'left' || key.name === 'right' || str === 'h' || str === ' ')) {
+      const i = edit.classes.findIndex(row => Number(row.cls_id ?? row.id) === edit.classId);
+      const next = edit.classes[(i + (key.name === 'right' || str === ' ' ? 1 : edit.classes.length - 1)) % Math.max(1, edit.classes.length)];
+      edit.classId = Number(next?.cls_id ?? next?.id) || 0;
+      edit.studentId = 0;
+      return this.operation(async () => {
+        edit.students = await this.features.loadMoralPraiseWarnStudents(edit.classId);
+        this.message = `班级已切换为 ${next?.cls_name || edit.classId}，学生已重载`;
+      });
+    }
+    else if (edit.field === 'student' && (key.name === 'up' || key.name === 'down' || str === 'j' || str === 'k')) {
+      const ids = [0, ...edit.students.map(row => Number(row.stu_id ?? row.id))];
+      const at = Math.max(0, ids.indexOf(edit.studentId));
+      edit.studentId = ids[(at + (key.name === 'down' || str === 'j' ? 1 : ids.length - 1)) % ids.length] || 0;
+    }
+    else if (edit.field === 'target' && (key.name === 'up' || key.name === 'down' || key.name === 'left' || key.name === 'right' || str === 'j' || str === 'k')) edit.targetIndex = (edit.targetIndex + (key.name === 'down' || key.name === 'right' || str === 'j' ? 1 : edit.targets.length - 1)) % edit.targets.length;
+    else if (edit.field === 'date' && /^[0-9-]$/.test(str) && edit.date.length < 10) edit.date += str;
+    else if (edit.field === 'desc' && str && str.length === 1 && [...edit.desc].length < 20) edit.desc += str;
+    if (key.name === 'return' || key.name === 'enter') {
+      const target = edit.targets[edit.targetIndex];
+      const entry = {
+        pwId: edit.pwId, pwType: edit.pwType, classId: edit.classId, studentId: edit.studentId,
+        targetId: Number(target?.target_id) || 0, date: edit.date, desc: edit.desc,
+      };
+      this.confirmAction = { type: 'moral-praise-save', entry };
+      this.message = `确认保存${entry.pwType === 1 ? '表扬' : '警示'}「${target?.target_name || '未选指标'}」· ${entry.date} · 按 y 确认 / n 取消`;
+      return true;
+    }
+    return true;
+  }
+
+  // ===== 德育模板与设置（网页 moral/temp_edit、moral/set）=====
+  async openMoralTemplateEditor(row = null) {
+    if (!this.live) { this.message = '测试模式不能编辑德育模板'; return true; }
+    return this.operation(async () => {
+      const info = await this.features.loadMoralTemplateDetail(row?.tmp_id || 0);
+      this.moralTemplateEdit = {
+        tmpId: info.tmpId, curTmpId: info.curTmpId, name: info.name, desc: info.desc,
+        status: info.status === 1, statusSwitch: false, isChange: 0,
+        targets: info.targets, delTargets: [], index: 0, field: 'name', addTarget: null, error: '',
+      };
+      this.message = `德育模板 · ${info.tmpId ? `ID ${info.tmpId}` : '新建'} · Tab 切换字段 · a 加指标 · d 删指标 · Enter 保存`;
+    });
+  }
+
+  moralTemplateRows() {
+    const edit = this.moralTemplateEdit;
+    if (!edit) return [];
+    const rows = [];
+    const walk = (nodes, depth) => (nodes || []).forEach(node => {
+      rows.push({ node, depth });
+      walk(node.children, depth + 1);
+    });
+    walk(edit.targets, 0);
+    return rows;
+  }
+
+  handleMoralTemplateEdit(str, key = {}) {
+    const edit = this.moralTemplateEdit;
+    if (key.name === 'escape') {
+      if (edit.addTarget) { edit.addTarget = null; this.message = '已取消新增指标'; return true; }
+      this.moralTemplateEdit = null;
+      this.message = '已退出德育模板编辑';
+      return true;
+    }
+    if (edit.addTarget) return this.handleMoralTargetAdd(str, key);
+    const fields = ['name', 'desc', 'enable', 'targets'];
+    if (key.name === 'tab') { edit.field = fields[(fields.indexOf(edit.field) + 1) % fields.length]; return true; }
+    if (key.name === 'backspace') {
+      if (edit.field === 'name') edit.name = edit.name.slice(0, -1);
+      else if (edit.field === 'desc') edit.desc = edit.desc.slice(0, -1);
+      return true;
+    }
+    if (edit.field === 'name' && str && str.length === 1 && [...edit.name].length < 20) { edit.name += str; return true; }
+    if (edit.field === 'desc' && str && str.length === 1 && edit.desc.length < 60) { edit.desc += str; return true; }
+    if (edit.field === 'enable' && (str === ' ' || key.name === 'left' || key.name === 'right')) { edit.status = !edit.status; edit.statusSwitch = true; return true; }
+    if (edit.field === 'targets') {
+      const rows = this.moralTemplateRows();
+      if (key.name === 'up' || str === 'k') edit.index = Math.max(0, edit.index - 1);
+      else if (key.name === 'down' || str === 'j') edit.index = Math.min(Math.max(0, rows.length - 1), edit.index + 1);
+      else if (str === 'a') {
+        if (!edit.tmpId) { this.message = '新模板需要先保存一次，再添加指标'; return true; }
+        const current = rows[edit.index]?.node;
+        edit.addTarget = { name: '', desc: '', score: '0', type: 'leaf', parentId: Number(current?.target_id) || 0, field: 'name' };
+        this.message = '新增指标 · Tab 切换 类型/名称/分值 · 空格切换类型 · Enter 提交';
+        return true;
+      } else if (str === 'd') {
+        const row = rows[edit.index];
+        if (!row) return true;
+        const ids = [];
+        const collect = node => { ids.push(Number(node.target_id)); (node.children || []).forEach(collect); };
+        collect(row.node);
+        edit.delTargets.push(...ids.filter(id => id > 0 && !edit.delTargets.includes(id)));
+        const removeFrom = nodes => {
+          const at = nodes.findIndex(node => Number(node.target_id) === Number(row.node.target_id));
+          if (at >= 0) { nodes.splice(at, 1); return true; }
+          return nodes.some(node => Array.isArray(node.children) && removeFrom(node.children));
+        };
+        removeFrom(edit.targets);
+        edit.isChange = 1;
+        edit.index = Math.min(edit.index, Math.max(0, this.moralTemplateRows().length - 1));
+        this.message = `已标记删除指标「${row.node.target_name}」，保存模板后生效`;
+        return true;
+      }
+    }
+    if (key.name === 'return' || key.name === 'enter') {
+      this.confirmAction = {
+        type: 'moral-template-save',
+        entry: {
+          tmpId: edit.tmpId, curTmpId: edit.curTmpId, name: edit.name, desc: edit.desc,
+          status: edit.status, statusSwitch: edit.statusSwitch, isChange: edit.isChange,
+          targets: edit.targets, delTargets: edit.delTargets,
+        },
+      };
+      this.message = `确认保存模板「${edit.name}」${edit.status ? '并启用（可能禁用当前启用模板）' : ''}？按 y 确认 / n 取消`;
+      return true;
+    }
+    return true;
+  }
+
+  handleMoralTargetAdd(str, key = {}) {
+    const edit = this.moralTemplateEdit, form = edit.addTarget;
+    if (key.name === 'tab') {
+      form.field = ({ type: 'name', name: 'score', score: 'type' })[form.field] || 'type';
+      return true;
+    }
+    if (key.name === 'backspace') {
+      if (form.field === 'name') form.name = form.name.slice(0, -1);
+      else if (form.field === 'score') form.score = form.score.slice(0, -1);
+      return true;
+    }
+    if (form.field === 'type' && (str === ' ' || key.name === 'left' || key.name === 'right')) { form.type = form.type === 'leaf' ? 'group' : 'leaf'; return true; }
+    if (form.field === 'name' && str && str.length === 1 && [...form.name].length < 40) { form.name += str; return true; }
+    if (form.field === 'score' && /^[0-9.]$/.test(str) && form.score.length < 6) { form.score += str; return true; }
+    if (key.name === 'return' || key.name === 'enter') {
+      this.confirmAction = {
+        type: 'moral-target-add',
+        entry: { tmpId: edit.tmpId, name: form.name, desc: form.desc, parentId: form.parentId, score: Number(form.score) || 0, type: form.type },
+      };
+      this.message = `确认新增${form.type === 'group' ? '指标组' : '评分项'}「${form.name}」？按 y 确认 / n 取消`;
+      return true;
+    }
+    return true;
+  }
+
+  async openMoralSettingsEditor() {
+    if (!this.live) { this.message = '测试模式不能修改德育设置'; return true; }
+    return this.operation(async () => {
+      const data = await this.features.loadMoralSettings();
+      const info = data.set_info || {};
+      const teachers = await this.features.loadMoralTeachers().catch(() => data.tea_list || []);
+      const selected = new Set((data.tea_list || []).map(row => Number(row.tea_id ?? row.id)).filter(id => id > 0));
+      this.moralSettingsEdit = {
+        daySet: info.day_set || '', weekSet: info.week_set || '', moonSet: info.moon_set || '',
+        teachers, selected, index: 0, field: 'day',
+      };
+      this.message = '德育设置 · Tab 切换 · ↑↓ 选教师 · 空格授权/取消 · Enter 保存';
+    });
+  }
+
+  handleMoralSettingsEdit(str, key = {}) {
+    const edit = this.moralSettingsEdit;
+    if (key.name === 'escape') { this.moralSettingsEdit = null; this.message = '已退出德育设置'; return true; }
+    const fields = ['day', 'week', 'moon', 'teachers'];
+    if (key.name === 'tab') { edit.field = fields[(fields.indexOf(edit.field) + 1) % fields.length]; return true; }
+    if (key.name === 'backspace') {
+      if (edit.field === 'day') edit.daySet = edit.daySet.slice(0, -1);
+      else if (edit.field === 'week') edit.weekSet = edit.weekSet.slice(0, -1);
+      else if (edit.field === 'moon') edit.moonSet = edit.moonSet.slice(0, -1);
+      return true;
+    }
+    if (edit.field === 'day' && str && str.length === 1) { edit.daySet += str; return true; }
+    if (edit.field === 'week' && str && str.length === 1) { edit.weekSet += str; return true; }
+    if (edit.field === 'moon' && str && str.length === 1) { edit.moonSet += str; return true; }
+    if (edit.field === 'teachers') {
+      if (key.name === 'up' || str === 'k') edit.index = Math.max(0, edit.index - 1);
+      else if (key.name === 'down' || str === 'j') edit.index = Math.min(Math.max(0, edit.teachers.length - 1), edit.index + 1);
+      else if (str === ' ') {
+        const id = Number(edit.teachers[edit.index]?.tea_id ?? edit.teachers[edit.index]?.id);
+        if (id) edit.selected.has(id) ? edit.selected.delete(id) : edit.selected.add(id);
+      }
+    }
+    if (key.name === 'return' || key.name === 'enter') {
+      this.confirmAction = {
+        type: 'moral-settings-save',
+        entry: { daySet: edit.daySet, weekSet: edit.weekSet, moonSet: edit.moonSet, teaIds: [...edit.selected] },
+      };
+      this.message = `确认保存德育设置？将授权 ${edit.selected.size} 名教师，可能影响全校考评命名与权限，按 y 确认 / n 取消`;
+      return true;
+    }
     return true;
   }
 

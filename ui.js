@@ -421,6 +421,72 @@ function drawConfirmDialog(app, canvas, t, width) {
   app.hits.push({ x: dx, y: dy + 6, w: dialogWidth, h: 1, action: 'cancel-action', data: 'n' });
 }
 
+function renderMoralTemplateEdit(app, canvas, t, x, contentWidth, height) {
+  const edit = app.moralTemplateEdit;
+  const rows = app.moralTemplateRows();
+  const mark = field => edit.field === field ? '→' : ' ';
+  canvas.text(x, 6, `德育模板 · ${edit.tmpId ? `ID ${edit.tmpId}` : '新建'} · Tab 切换字段 · Enter 保存`, t.accent);
+  canvas.text(x, 8, `${mark('name')} 名称：${edit.name || '（输入，最多 20 字）'}`, edit.field === 'name' ? t.accent : t.fg);
+  canvas.text(x, 9, `${mark('desc')} 说明：${edit.desc || '（可选）'}`, edit.field === 'desc' ? t.accent : t.fg);
+  canvas.text(x, 10, `${mark('enable')} 启用：${edit.status ? '是' : '否'}（空格切换；启用可能禁用当前模板）`, edit.field === 'enable' ? t.accent : t.fg);
+  canvas.text(x, 11, `${mark('targets')} 指标树（${rows.length} 项）· a 新增子指标 · d 删除`, edit.field === 'targets' ? t.accent : t.fg);
+  rows.slice(0, Math.max(1, height - 19)).forEach((row, i) => {
+    const node = row.node;
+    const label = `${'  '.repeat(row.depth)}${node.is_node === 1 ? '·' : '▸'} ${node.target_name}${node.is_node === 1 ? ` · ${node.target_score ?? 0} 分` : ''}`;
+    canvas.text(x, 13 + i, clip(`${i === edit.index && edit.field === 'targets' ? '›' : ' '} ${label}`, contentWidth), i === edit.index && edit.field === 'targets' ? t.accent : t.dim);
+  });
+  if (!rows.length) canvas.text(x, 13, edit.tmpId ? '暂无指标，按 a 添加' : '新模板保存后才能添加指标', t.dim);
+  if (edit.addTarget) {
+    const form = edit.addTarget;
+    const at = `${form.field === 'type' ? '→' : ' '} 类型 ${form.type === 'group' ? '指标组' : '评分项'}（空格切换）  ${form.field === 'name' ? '→' : ' '} 名称 ${form.name || '（输入）'}  ${form.field === 'score' ? '→' : ' '} 分值 ${form.score}`;
+    canvas.text(x, height - 6, clip(`新增指标 · 上级 ID ${form.parentId} · ${at}`, contentWidth), t.accent);
+    canvas.text(x, height - 5, 'Tab 切换 · 空格切类型 · Enter 提交（需确认）· Esc 取消', t.dim);
+  } else {
+    canvas.text(x, height - 5, 'Tab 切换 · ↑↓ 选指标 · a 新增 · d 删除（保存后生效）· Enter 保存模板 · Esc 退出', t.dim);
+  }
+  canvas.text(x, height - 3, app.message, t.good);
+  drawConfirmDialog(app, canvas, t, canvas.width);
+  return canvas.output();
+}
+
+function renderMoralSettingsEdit(app, canvas, t, x, contentWidth, height) {
+  const edit = app.moralSettingsEdit;
+  const mark = field => edit.field === field ? '→' : ' ';
+  canvas.text(x, 6, '德育设置 · 日/周/月命名串与授权教师 · Tab 切换 · Enter 保存', t.accent);
+  canvas.text(x, 8, `${mark('day')} 日考评：${edit.daySet || '（输入）'}`, edit.field === 'day' ? t.accent : t.fg);
+  canvas.text(x, 9, `${mark('week')} 周汇总：${edit.weekSet || '（输入）'}`, edit.field === 'week' ? t.accent : t.fg);
+  canvas.text(x, 10, `${mark('moon')} 月汇总：${edit.moonSet || '（输入）'}`, edit.field === 'moon' ? t.accent : t.fg);
+  canvas.text(x, 11, `${mark('teachers')} 授权教师（已选 ${edit.selected.size} 人）· ↑↓ 选择 · 空格授权/取消`, edit.field === 'teachers' ? t.accent : t.fg);
+  edit.teachers.slice(0, Math.max(1, height - 18)).forEach((row, i) => {
+    const id = Number(row.tea_id ?? row.id);
+    canvas.text(x, 13 + i, clip(`${i === edit.index && edit.field === 'teachers' ? '›' : ' '} ${edit.selected.has(id) ? '[x]' : '[ ]'} ${row.tea_name || row.name || ''} · ID ${id}`, contentWidth), i === edit.index && edit.field === 'teachers' ? t.accent : t.dim);
+  });
+  canvas.text(x, height - 5, 'Tab 切换 · 空格授权/取消 · Enter 保存（需确认）· Esc 退出', t.dim);
+  canvas.text(x, height - 3, app.message, t.good);
+  drawConfirmDialog(app, canvas, t, canvas.width);
+  return canvas.output();
+}
+
+function renderMoralEdit(app, canvas, t, x, contentWidth, height) {
+  const edit = app.moralEdit;
+  const cls = edit.classes.find(row => Number(row.cls_id ?? row.id) === Number(edit.classId));
+  const student = edit.students.find(row => Number(row.stu_id ?? row.id) === Number(edit.studentId));
+  const target = edit.targets[edit.targetIndex];
+  const mark = field => edit.field === field ? '→' : ' ';
+  canvas.text(x, 6, `表扬警示 · ${edit.isNew ? '新建' : `编辑 ID ${edit.pwId}`} · Tab 切换字段 · Enter 保存`, t.accent);
+  canvas.text(x, 8, `${mark('type')} 类型：${edit.pwType === 1 ? '表扬' : '警示'}（←/→ 切换）`, edit.field === 'type' ? t.accent : t.fg);
+  canvas.text(x, 9, `${mark('class')} 班级：${cls?.cls_name || cls?.name || edit.classId || '未选择'}（←/→ 切换，学生随之重载）`, edit.field === 'class' ? t.accent : t.fg);
+  canvas.text(x, 10, `${mark('student')} 学生：${student ? `${student.stu_name} · ID ${edit.studentId}` : '全班 / 未指定'}（↑↓ 选择，0 表示全班）`, edit.field === 'student' ? t.accent : t.fg);
+  canvas.text(x, 11, `${mark('target')} 指标：${target?.target_name || '未选择'} · ID ${target?.target_id ?? '-'}（↑↓ 选择叶子指标）`, edit.field === 'target' ? t.accent : t.fg);
+  canvas.text(x, 12, `${mark('date')} 日期：${edit.date || '（输入 YYYY-MM-DD）'}（不可选未来日期）`, edit.field === 'date' ? t.accent : t.fg);
+  canvas.text(x, 13, `${mark('desc')} 描述：${edit.desc || '（输入，最多 20 字）'}`, edit.field === 'desc' ? t.accent : t.fg);
+  canvas.text(x, 15, `保存内容：${edit.pwType === 1 ? '表扬' : '警示'} · ${cls?.cls_name || edit.classId} · ${student?.stu_name || '全班'} · ${target?.target_name || '未选指标'} · ${edit.date}`, t.dim);
+  canvas.text(x, height - 5, 'Tab 切换 · ←/→ 切类型/班级 · ↑↓ 选学生/指标 · 直接输入日期与描述 · Esc 取消', t.dim);
+  canvas.text(x, height - 3, app.message, t.good);
+  drawConfirmDialog(app, canvas, t, canvas.width);
+  return canvas.output();
+}
+
 function renderRosterTool(app, canvas, t, x, contentWidth, height) {
   const state = app.rosterTool;
   const rows = app.rosterRows();
@@ -540,6 +606,7 @@ function renderBrowse(app, width = 100, height = 30) {
     ['lesson-analysis', '[4 课堂分析]'], ['moral', '[5 德育考评]'],
     ['moral-templates', '[6 模板]'], ['moral-praise', '[7 表扬警示]'],
   ];
+  if (width >= 80) tabs.push(['moral-settings', '[8 设置]']);
   const title = app.rosterTool ? '班级与学生' : ({ handouts: '讲义', tasks: '作业', exams: '考试', 'lesson-analysis': '课堂分析', moral: '德育考评', 'moral-templates': '德育模板', 'moral-praise': '表扬警示', 'moral-settings': '德育设置' }[app.browsePage] || '教学资源');
   canvas.text(x, 1, `5G 高效课堂 / ${title}`, t.accent, null, true);
   canvas.text(x, 2, app.live ? '生产数据来自教师账号授权 API · 删除与保存操作需逐项确认' : '测试数据模式 · 不连接生产业务 API', t.dim);
@@ -557,6 +624,9 @@ function renderBrowse(app, width = 100, height = 30) {
   // 账号面板打开时压在最上层，覆盖层暂时让位，关闭后回到原状态。
   if (!app.accountPicker) {
     if (app.rosterTool) return renderRosterTool(app, canvas, t, x, contentWidth, height);
+    if (app.moralEdit) return renderMoralEdit(app, canvas, t, x, contentWidth, height);
+    if (app.moralTemplateEdit) return renderMoralTemplateEdit(app, canvas, t, x, contentWidth, height);
+    if (app.moralSettingsEdit) return renderMoralSettingsEdit(app, canvas, t, x, contentWidth, height);
     // 讲义内容选择器覆盖列表区
     if (app.browsePage === 'handouts' && app.handoutPicker) return renderHandoutPicker(app, canvas, t, x, width, height);
     // 讲义结果 / 分享 / 复制移动 / 发送 / 章节 / 编辑 / 详情覆盖列表区
@@ -636,7 +706,9 @@ function renderBrowse(app, width = 100, height = 30) {
     const empty = app.busy ? '正在读取…' : '暂无数据。按 r 重试或切换页面。';
     canvas.text(x, 9, empty, t.dim);
   }
-  if (app.browsePage === 'moral-templates') canvas.text(x, height - 3, `m 删除选中模板（需确认） · ${app.message}`, t.good);
+  if (app.browsePage === 'moral-templates') canvas.text(x, height - 3, `n 新建 · e 编辑 · m 删除（需确认） · ${app.message}`, t.good);
+  else if (app.browsePage === 'moral-praise') canvas.text(x, height - 3, `n 新建 · e 编辑 · d 删除（需确认） · ${app.message}`, t.good);
+  else if (app.browsePage === 'moral-settings') canvas.text(x, height - 3, `e/Enter 编辑设置 · ${app.message}`, t.good);
   else canvas.text(x, height - 3, app.message, t.good);
   canvas.text(x, height - 2, '来源：静态抓包研究的讲义/作业/考试/课堂分析/德育接口', t.muted);
   canvas.text(x, height - 1, `Coral ${app.theme} · 教学资源浏览`, t.muted);
