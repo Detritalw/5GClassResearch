@@ -145,6 +145,32 @@ test('draw reads use the captured POST body contract and retain read-only data',
   assert.deepEqual(app.features.classroomLive.drawStudents, [{ stu_id: 7 }]);
 });
 
+test('handout preview token refresh preserves browser URL and clears expired credentials on failure', async () => {
+  const { app, calls } = liveApp(path => path.endsWith('/refresh_preview_token/') ? { access_token: 'new-access', access_token_expired_time: new Date(Date.now() + 1800000).toISOString(), refresh_token: 'new-refresh', refresh_token_expired_time: new Date(Date.now() + 86400000).toISOString() } : '');
+  const url = 'https://office-cn-beijing.imm.aliyuncs.com/office/p/file';
+  app.features.classroomPreviewToken = { access_token: 'old-access', access_token_expired_time: new Date(Date.now() + 4 * 60000).toISOString(), refresh_token: 'old-refresh', refresh_token_expired_time: new Date(Date.now() + 86400000).toISOString(), weboffice_url: url };
+  app.features.classroomPreviewToken.access_token_expired_time = new Date(Date.now() + 6 * 60000).toISOString();
+  const fresh = await app.features.ensureClassroomPreviewToken(Date.now());
+  assert.equal(fresh.access_token, 'old-access');
+  assert.equal(calls.length, 0);
+  app.features.classroomPreviewToken.access_token_expired_time = new Date(Date.now() + 4 * 60000).toISOString();
+  const renewed = await app.features.ensureClassroomPreviewToken();
+  assert.equal(calls.filter(call => call.path.endsWith('/refresh_preview_token/')).length, 1);
+  assert.equal(calls[0].body.access_token, 'old-access');
+  assert.equal(renewed.access_token, 'new-access');
+  assert.equal(renewed.weboffice_url, url);
+  const unchanged = await app.features.ensureClassroomPreviewToken();
+  assert.equal(unchanged.access_token, 'new-access');
+  assert.equal(calls.filter(call => call.path.endsWith('/refresh_preview_token/')).length, 1);
+});
+
+test('handout preview refresh failure clears the stale token', async () => {
+  const { app } = liveApp(() => { throw new Error('offline'); });
+  app.features.classroomPreviewToken = { access_token: 'old', access_token_expired_time: new Date(Date.now() + 60000).toISOString(), refresh_token: 'refresh', refresh_token_expired_time: new Date(Date.now() + 86400000).toISOString(), weboffice_url: 'https://example.invalid' };
+  await assert.rejects(app.features.ensureClassroomPreviewToken(), /续期失败/);
+  assert.equal(app.features.classroomPreviewToken, null);
+});
+
 test('AI host requests use captured path and exclude teacher session query fields', async () => {
   const { app, calls } = liveApp(path => path.endsWith('/assistant_info/') ? { info: { name: '吉仔助手', description: '课堂助手' } } : '');
   const info = await app.features.loadAssistantInfo('数学');
@@ -152,6 +178,52 @@ test('AI host requests use captured path and exclude teacher session query field
   assert.equal(call.url.origin, 'https://aiapi.5gzhike.com');
   assert.deepEqual(Object.fromEntries(call.url.searchParams), { assistant_name: '数学', default_assistant_id: '17' });
   assert.equal(info.name, '吉仔助手');
+});
+
+test('classroom analysis tabs and page navigation select separate data lists', async () => {
+  const report = { participation_list: [{ stu_name: '参与学生', value: 99 }], score_list: Array.from({ length: 12 }, (_, i) => ({ stu_name: `得分${i}`, score: i })), question_list: [{ stu_name: '答题学生', all_num: 8, wrong_num: 1, half_num: 2 }] };
+  const { app } = liveApp(() => report);
+  app.features.classroomLive.analysis = report;
+  app.lessonAnalysisDetail = report;
+  app.features.classroomWorkspace = { info: {} };
+  app.classroomInfo = { lesson_id: 99, class_id: 20 };
+  app.features.classroomInfo = { lesson_id: 99, class_id: 20 };
+  app.page = 'features'; app.featurePage = 'classroom'; app.classroomView = 'analysis';
+  const clean = () => app.render(140, 32).replace(/\x1b\[[0-9;]*m/g, '');
+  app.handleClassroomWorkspace = async (str, key) => {
+    const tabs = ['participation', 'score', 'accuracy'];
+    if (str === 'l' || str === 'h') app.classroomAnalysisTab = tabs[(tabs.indexOf(app.classroomAnalysisTab) + (str === 'l' ? 1 : 2)) % 3];
+    if (str === ']') app.classroomAnalysisPage = (app.classroomAnalysisPage || 0) + 1;
+    return true;
+  };
+  app.classroomAnalysisTab = 'participation';
+  await app.handle('A');
+  assert.equal(app.classroomView, 'analysis');
+  assert.match(clean(), /参与学生/);
+  await app.handle('l');
+  assert.equal(app.classroomView, 'analysis');
+  assert.equal(app.classroomAnalysisTab, 'score');
+  assert.match(clean(), /得分0/);
+  await app.handle(']');
+  assert.match(clean(), /第 2\/2 页/);
+  await app.handleClassroomWorkspace('l');
+  assert.match(clean(), /答题学生/);
+  assert.match(clean(), /半对 2/);
+});
+
+test('handout annotation grid renders within common terminal widths', async () => {
+  const { app } = liveApp(() => '');
+  app.features.classroomWorkspace = { info: {} };
+  app.features.classroomHandoutDetail = { name: '讲义', q_list: [] };
+  app.features.classroomHandoutDraw = { draw_data: { page_1: [[{ x: 10, y: 10, c: '#ff0000' }, { x: 100, y: 80, c: '#ff0000' }]] } };
+  app.features.classroomDrawPage = 1;
+  app.page = 'features'; app.featurePage = 'classroom'; app.classroomView = 'handout-detail';
+  for (const [width, height] of [[80, 24], [100, 30], [140, 40]]) {
+    const lines = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '').split('\r\n');
+    assert.equal(lines.length, height - 1);
+    assert.ok(lines.every(line => require('../ui').textWidth(line) <= width - 1));
+    assert.match(lines.join('\n'), /•|·/);
+  }
 });
 
 test('classroom analysis response is retained and rendered', async () => {

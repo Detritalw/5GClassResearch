@@ -282,7 +282,7 @@ function renderFeatures(app, width = 100, height = 30) {
         if (!permission(10)) canvas.text(x, 11, '学校尚未开通教学工具', t.muted);
         if (!permission(11)) canvas.text(x, 12, '学校尚未开通吉仔助手', t.muted);
         if (live.tools?.length) {
-          live.tools.slice(0, 10).forEach((tool, idx) => canvas.text(x, 13 + idx, `${idx === app.featureIndex ? '›' : ' '} ${tool.subject_name} · ${tool.name} · ${tool.file_url}`, idx === app.featureIndex ? t.accent : t.dim));
+          live.tools.slice(0, 10).forEach((tool, idx) => canvas.text(x, 13 + idx, clip(`${idx === app.featureIndex ? '›' : ' '} ${tool.subject_name} · ${tool.name} · ${tool.file_url} · Enter 打开`, contentWidth), idx === app.featureIndex ? t.accent : t.dim));
         } else if (live.assistant) {
           canvas.text(x, 13, `吉仔助手：${live.assistant.name || live.assistant.assistant_name || ''}`, t.good);
           canvas.text(x, 14, String(live.assistant.description || live.assistant.introduction || '').slice(0, 100), t.dim);
@@ -295,16 +295,42 @@ function renderFeatures(app, width = 100, height = 30) {
         }
       } else if (app.classroomView === 'handout-detail') {
         const detail = app.features.classroomHandoutDetail || {};
-        canvas.text(x, 8, `讲义：${detail.name || '-'} · ${detail.book_name || ''} · p 获取 WPS 预览令牌 · Esc 返回`, t.good);
+        canvas.text(x, 8, `讲义：${detail.name || '-'} · ${detail.book_name || ''} · p 获取 WPS · w 打开 · c 复制 · [/] 翻页`, t.good);
         const material = (detail.q_list || []).find(item => Number(item.resource_type) === 2);
-        if (material) canvas.text(x, 9, `PPT：${material.file_name || material.name || material.q_id || '-'} · ${material.file_url || ''}`, t.dim);
+        if (material) canvas.text(x, 9, clip(`PPT：${material.file_name || material.name || material.q_id || '-'} · Enter 打开原始预览 · ${material.file_url || ''}`, contentWidth), t.dim);
         const pages = app.features.classroomHandoutDraw?.draw_data || {};
-        const pageNames = Object.keys(pages).sort((a,b) => Number(a.slice(5))-Number(b.slice(5)));
-        canvas.text(x, 10, `教师批注页：${pageNames.length ? pageNames.join('、') : '无'}`, t.accent);
-        pageNames.slice(0, 6).forEach((page, idx) => canvas.text(x, 11 + idx, `${page} · ${pages[page]?.length || 0} 笔`, t.dim));
-        const drawCount = pageNames.reduce((sum, page) => sum + (Array.isArray(pages[page]) ? pages[page].length : 0), 0);
-        canvas.text(x, 18, `学生批注：${(app.features.classroomLive.drawStudents || []).length} 人 · 教师整页笔画 ${drawCount}`, t.dim);
-        if (app.features.classroomPreviewToken?.weboffice_url) canvas.text(x, 19, clip(`WPS URL：${app.features.classroomPreviewToken.weboffice_url}`, contentWidth), t.good);
+        const pageNames = Object.keys(pages).filter(name => /^page_\d+$/.test(name)).sort((a,b) => Number(a.slice(5))-Number(b.slice(5)));
+        const selectedPage = `page_${app.features.classroomDrawPage || Number(pageNames[0]?.slice(5) || 1)}`;
+        const strokes = Array.isArray(pages[selectedPage]) ? pages[selectedPage] : [];
+        canvas.text(x, 10, `批注页：${pageNames.length ? pageNames.join('、') : '无'} · 当前 ${selectedPage}`, t.accent);
+        canvas.text(x, 11, `学生批注：${(app.features.classroomLive.drawStudents || []).length} 人 · 当前页笔画 ${strokes.length}${strokes.length ? '' : ' · 本页无批注'}`, t.dim);
+        const gridWidth = Math.max(12, Math.min(contentWidth - 4, 52));
+        const gridHeight = Math.max(3, Math.min(height - 17, 12));
+        const gridX = x + Math.max(0, Math.floor((contentWidth - gridWidth) / 2));
+        const gridY = 13;
+        canvas.box(gridX, gridY, gridWidth, gridHeight, selectedPage);
+        const colorFor = value => /^(#?[0-9a-f]{6})$/i.test(String(value || '')) ? String(value).replace(/^#/, '') : t.accent;
+        const allPoints = strokes.flatMap(stroke => Array.isArray(stroke) ? stroke : []);
+        const maxX = Math.max(1, ...allPoints.map(point => Number(point.x) || 0));
+        const maxY = Math.max(1, ...allPoints.map(point => Number(point.y) || 0));
+        for (const stroke of strokes) {
+          if (!Array.isArray(stroke) || !stroke.length) continue;
+          const color = colorFor(stroke[0]?.c);
+          for (let i = 0; i < stroke.length; i++) {
+            const point = stroke[i];
+            const px = gridX + 1 + Math.round((Number(point.x) || 0) / maxX * (gridWidth - 3));
+            const py = gridY + 1 + Math.round((Number(point.y) || 0) / maxY * (gridHeight - 3));
+            canvas.text(px, py, '•', color);
+            if (i > 0) {
+              const previous = stroke[i - 1];
+              const x0 = gridX + 1 + Math.round((Number(previous.x) || 0) / maxX * (gridWidth - 3));
+              const y0 = gridY + 1 + Math.round((Number(previous.y) || 0) / maxY * (gridHeight - 3));
+              const steps = Math.max(Math.abs(px - x0), Math.abs(py - y0));
+              for (let step = 1; step < steps; step++) canvas.text(Math.round(x0 + (px - x0) * step / steps), Math.round(y0 + (py - y0) * step / steps), '·', color);
+            }
+          }
+        }
+        if (app.features.classroomPreviewToken?.weboffice_url) canvas.text(x, height - 5, clip(`WPS URL：${app.features.classroomPreviewToken.weboffice_url}`, contentWidth), t.good);
         rows = [];
       } else if (app.classroomView === 'analysis') {
         const a = app.lessonAnalysisDetail || app.features.classroomLive.analysis;
@@ -312,7 +338,15 @@ function renderFeatures(app, width = 100, height = 30) {
           canvas.text(x, 8, `${a.grade_name || ''}${a.class_name || ''} · ${a.subject_name || ''} · 教师 ${a.tea_name || ''}`, t.good);
           canvas.text(x, 9, `时长 ${a.lesson_long_obj?.H ?? 0}时${a.lesson_long_obj?.M ?? 0}分${a.lesson_long_obj?.S ?? 0}秒 · 人数 ${a.stu_num ?? '-'} · 在线 ${a.online_stu_num ?? '-'}`, t.dim);
           canvas.text(x, 10, `参与度 ${a.participation_score ?? '-'} · 答题率 ${a.question_rate ?? '-'} · 知识点掌握率 ${a.knowledge_rate ?? '-'}`, t.dim);
-          rows = a.participation_list || [];
+          const analysisTabs = [['participation', '参与度', 'participation_list'], ['score', '课堂得分', 'score_list'], ['accuracy', '答题正确率', 'question_list']];
+          const [tabId, tabName, field] = analysisTabs.find(([id]) => id === (app.classroomAnalysisTab || 'participation')) || analysisTabs[0];
+          const list = Array.isArray(a[field]) ? a[field] : [];
+          const pageSize = 10, pageCount = Math.max(1, Math.ceil(list.length / pageSize));
+          const page = Math.max(0, Math.min(pageCount - 1, app.classroomAnalysisPage || 0));
+          app.classroomAnalysisPage = page;
+          canvas.text(x, 11, `分析列表：${analysisTabs.map(([id, label]) => `${id === tabId ? '›' : ' '}${label}`).join('  ')} · 第 ${page + 1}/${pageCount} 页 · h/l 切换 [/] 翻页`, t.accent);
+          rows = list.slice(page * pageSize, (page + 1) * pageSize);
+          if (!rows.length) canvas.text(x, 12, `${tabName}暂无学生数据`, t.dim);
         } else { rows = []; canvas.text(x, 9, '暂无已生成的课堂分析；按 a 发起生成', t.dim); }
       } else {
         rows = app.features.onlineStudents;

@@ -38,7 +38,7 @@ function fixture() {
       case '/tea/test/classroom/get/handouts/info/': data = { object_id: 538596, name: '公开课讲义', book_name: '必修4', q_list: [{ resource_type: 2, q_id: 966917, file_url: 'https://file.5gzhike.com/zy/lesson.pptx' }] }; break;
       case '/tea/test/draw/get_stu_list/': data = []; break;
       case '/tea/test/draw/get/': data = { draw_data: { page_1: [] } }; break;
-      case '/public/get_preview_token/': data = { access_token: 'access', refresh_token: 'refresh', weboffice_url: 'https://office-cn-beijing.imm.aliyuncs.com/office/p/test' }; break;
+      case '/public/get_preview_token/': data = { access_token: 'access', access_token_expired_time: '2099-11-28T00:00:00Z', refresh_token: 'refresh', refresh_token_expired_time: '2099-11-29T00:00:00Z', weboffice_url: 'https://office-cn-beijing.imm.aliyuncs.com/office/p/test' }; break;
       default: throw new Error(`unknown request ${url.pathname}`);
     }
     return { ok: true, json: async () => ({ response: 'ok', data }) };
@@ -152,12 +152,21 @@ test('opening a classroom handout loads detail and draw snapshot before current 
     '/tea/test/classroom/handouts/send_material/end/',
   ]);
   assert.match(app.render(), /page_1/);
+  assert.match(app.render(), /本页无批注/);
   await app.handle('p');
   assert.equal(app.confirmAction?.type, 'classroom-wps-preview');
+  app.openExternal = url => { app.testOpenedUrl = url; };
   await app.handle('y');
   const preview = requests.find(call => call.url.pathname === '/public/get_preview_token/');
   assert.deepEqual(JSON.parse(preview.options.body), { file_path: 'zy/lesson.pptx', file_name: 'lesson.pptx' });
   assert.match(app.message, /WPS 预览链接已获取/);
+  assert.equal(app.testOpenedUrl, 'https://office-cn-beijing.imm.aliyuncs.com/office/p/test');
+  assert.match(app.features.classroomPreviewToken.weboffice_url, /office-cn-beijing/);
+  app.copyText = value => { app.testCopiedUrl = value; app.message = '预览链接已复制到剪贴板'; };
+  app.classroomView = 'handout-detail';
+  await app.handleClassroomWorkspace('c');
+  assert.equal(app.message, '预览链接已复制到剪贴板');
+  assert.match(app.testCopiedUrl, /office-cn-beijing/);
 });
 
 test('workspace analysis still requires confirmation', async () => {

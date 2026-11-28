@@ -58,6 +58,9 @@ class FeatureStore {
     this.handoutResult = null;
     this.teaId = 0;
     this.classroomLive = { active: null, results: null, ranking: [], analysis: null, tools: [], assistant: null, aiActive: false, pollError: '' };
+    this.classroomPreviewToken = null;
+    this.classroomDrawPage = 1;
+    this.classroomAnalysisTab = 'participation';
     this.classroomClosed = false;
     this.classroomDate = '';
     this.classroomContext = null;
@@ -230,15 +233,23 @@ class FeatureStore {
     let parsed;
     try { parsed = new URL(fileUrl); } catch { throw new ApiError('讲义文件链接无效'); }
     if (parsed.protocol !== 'https:' || parsed.hostname !== 'file.5gzhike.com') throw new ApiError('仅支持课堂讲义文件 CDN 地址');
-    const filePath = parsed.pathname.replace(/^\//, '');
+    const furl = parsed.searchParams.get('furl');
+    let filePath = furl || parsed.pathname.replace(/^\//, '');
+    if (filePath.startsWith('https://file.5gzhike.com/')) filePath = filePath.slice('https://file.5gzhike.com/'.length);
+    else if (filePath.startsWith('/')) filePath = filePath.slice(1);
     const fileName = filePath.split('/').pop();
-    if (!filePath || !fileName) throw new ApiError('讲义文件路径无效');
+    if (!filePath || !fileName || filePath.includes('..')) throw new ApiError('讲义文件路径无效');
     return this.getPreviewToken(filePath, fileName);
   }
 
   async makeClassroomAnalysis(lessonId) {
     if (!lessonId || this.classroomClosed) throw new ApiError('生成课堂分析缺少有效课堂 ID');
-    const data = await this.client.request('/tea/test/inlesson/make_lesson_analysis/', { body: { lesson_id: lessonId } });
+    let data;
+    try { data = await this.client.request('/tea/test/inlesson/make_lesson_analysis/', { body: { lesson_id: lessonId } }); }
+    catch (error) {
+      if (Number(error.code) === 50) throw new ApiError('课堂已结束，无法生成分析', 50);
+      throw error;
+    }
     this.classroomLive.analysis = data && typeof data === 'object' ? data : null;
     return data;
   }
@@ -260,6 +271,27 @@ class FeatureStore {
 
   async refreshPreviewToken(accessToken, refreshToken) {
     return this.client.request('/public/refresh_preview_token/', { publicApi: true, body: { access_token: accessToken, refresh_token: refreshToken } });
+  }
+
+  async ensureClassroomPreviewToken(now = Date.now()) {
+    const token = this.classroomPreviewToken;
+    if (!token?.access_token || !token?.refresh_token) throw new ApiError('WPS 预览令牌不可用，请重新获取');
+    const expiresAt = Date.parse(token.access_token_expired_time);
+    if (!Number.isFinite(expiresAt)) throw new ApiError('WPS 预览令牌缺少有效期，请重新获取');
+    if (expiresAt - now > 5 * 60 * 1000) return token;
+    if (Date.parse(token.refresh_token_expired_time) <= now) {
+      this.classroomPreviewToken = null;
+      throw new ApiError('WPS 刷新令牌已过期，请重新获取预览链接');
+    }
+    try {
+      const refreshed = await this.refreshPreviewToken(token.access_token, token.refresh_token);
+      if (!refreshed?.access_token) throw new ApiError('WPS 续期响应缺少 access_token');
+      this.classroomPreviewToken = { ...token, ...refreshed, weboffice_url: token.weboffice_url };
+      return this.classroomPreviewToken;
+    } catch (error) {
+      this.classroomPreviewToken = null;
+      throw new ApiError(`WPS 续期失败，请重新获取预览链接：${error.message}`);
+    }
   }
 
   async getOssToken() {
