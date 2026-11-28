@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { ApiClient, RealStore } = require('../api');
 const { App } = require('../tui');
 const { FeatureStore } = require('../features');
+const { textWidth } = require('../ui');
 
 // 讲义写功能回归：断言请求路径与字段契约（resource_list 只保留五字段、
 // send_type 对应 group_list/stu_list、删除 object_type=3）。
@@ -28,6 +29,12 @@ function fixture() {
       case '/tea/test/teaching/book/catalog/': data = { catalog_list: [{ id: 7, name: '第一章', is_node: 1 }, { id: 8, name: '第二章', is_node: 1 }] }; break;
       case '/tea/stage/': data = { stage_id: 2 }; break;
       case '/tea/test/teaching/class/group/stu/list/': data = { class_list: [{ id: 20, name: '一班', grade_name: '七年级', group_list: [{ id: 4, name: '一组', type: 1 }, { id: 5, name: '二组', type: 1 }], stu_list: [{ id: 100, name: '测试学生' }, { id: 101, name: '另一学生' }] }] }; break;
+      case '/tea/test/teaching/book/': data = [{ id: 3, book_name: '七年级数学', subject_id: 3, grade_id: 7 }, { id: 4, book_name: '七年级语文', subject_id: 2, grade_id: 7 }]; break;
+      case '/tea/test/common/school/tea/list/': data = { grade_list: [{ grade_id: 7, grade_name: '七年级', tea_list: [{ tea_id: 11, tea_name: '张老师' }, { tea_id: 12, tea_name: '李老师' }] }] }; break;
+      case '/tea/test/common/share/resource/': data = { exist_user_list: [] }; break;
+      case '/tea/test/v2/get_handout_cls/': data = { cls_info: [{ id: 20, name: '一班', grade_name: '七年级' }] }; break;
+      case '/tea/test/v2/handout/result/stu/': data = { summary: { average_score: 88 }, stu_list: [{ stu_id: 100, stu_name: '测试学生', score: 90, q_all_num: 5, wrong_num: 1 }, { stu_id: 101, stu_name: '另一学生', score: 0, q_all_num: 0, wrong_num: 0 }] }; break;
+      case '/tea/test/common/copy/handouts/info/': data = {}; break;
       case '/rs/get_resource/': data = { count: 1, object_list: [{ resource_id: 900, resource_type: 2, name: '素材一', file_type: 4 }] }; break;
       case '/tea/test/teaching/make/handouts/info/': data = { id: 88 }; break;
       case '/tea/test/common/delete/resource/': data = {}; break;
@@ -370,11 +377,12 @@ test('handout cards expose per-card action hits and paging', async () => {
   await app.loadBrowsePage();
   app.render(120, 34);
   const actions = app.hits.filter(h => h.action === 'handout-action').map(h => h.data.action);
-  assert.deepEqual(actions, ['detail', 'send', 'edit', 'delete']);
+  assert.deepEqual(actions, ['result', 'share', 'edit', 'send', 'copy', 'move', 'delete']);
   // 卡片渲染包含名称、状态、班级、上课时间与操作按钮
   const frame = app.render(120, 34);
   assert.match(frame, /第一课讲义/);
-  assert.match(frame, /\[详情\]/);
+  assert.match(frame, /\[结果\]/);
+  assert.match(frame, /\[分享\]/);
   assert.match(frame, /\[发送\]/);
   assert.match(frame, /班级：/);
   // 点击发送按钮打开收件对话框
@@ -409,4 +417,312 @@ test('browse confirm dialog is clickable in handout edit view', async () => {
   assert.ok(confirm, 'confirm hit should exist in edit view');
   await app.mouse({ x: confirm.x, y: confirm.y, action: 'click' });
   assert.ok(f.requests.some(r => r.url.pathname === '/tea/test/teaching/make/handouts/info/'), 'save sent via dialog click');
+});
+
+test('copy and move use the catalog dialog with book and chapter steps', async () => {
+  const f = setup();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await app.refresh(true);
+  app.page = 'browse';
+  await app.loadBrowsePage();
+  await app.handle('o');
+  assert.ok(app.handoutCatalogDialog, 'copy dialog opens');
+  assert.equal(app.handoutCatalogDialog.type, 2);
+  assert.equal(app.handoutCatalogDialog.step, 'book');
+  assert.equal(app.handoutCatalogDialog.bookId, 3, 'defaults to current book');
+  // 默认只列同科同年级（虚拟教材只有 book 3），a 切到全部教材后才能选到 book 4
+  assert.deepEqual(app.handoutCatalogDialog.books.map(b => b.id), [3]);
+  assert.equal(app.handoutCatalogDialog.filtered, true);
+  app.handleHandoutCatalog('a', {});
+  assert.deepEqual(app.handoutCatalogDialog.books.map(b => b.id), [3, 4]);
+  assert.equal(app.handoutCatalogDialog.filtered, false);
+  // 选第二本教材并进入章节
+  app.handleHandoutCatalog('', { name: 'down' });
+  await app.handleHandoutCatalog('', { name: 'return' });
+  assert.equal(app.handoutCatalogDialog.step, 'chapter');
+  assert.equal(app.handoutCatalogDialog.bookId, 4);
+  // 章节步骤按 b 回到教材列表，不关闭对话框
+  app.handleHandoutCatalog('b', {});
+  assert.equal(app.handoutCatalogDialog.step, 'book');
+  await app.handleHandoutCatalog('', { name: 'return' });
+  assert.equal(app.handoutCatalogDialog.step, 'chapter');
+  // 选第一章并确认 -> confirmAction
+  app.handleHandoutCatalog('', { name: 'return' });
+  assert.equal(app.confirmAction?.type, 'handout-copy');
+  assert.deepEqual(app.confirmAction.params, { teaHandoutsId: 55, catalogId: 7, type: 2 });
+  await app.handle('y');
+  const call = f.requests.find(r => r.url.pathname === '/tea/test/common/copy/handouts/info/');
+  assert.ok(call, 'copy request missing');
+  assert.equal(call.url.searchParams.get('tea_handouts_id'), '55');
+  assert.equal(call.url.searchParams.get('catalog_id'), '7');
+  assert.equal(call.url.searchParams.get('type'), '2');
+  assert.equal(call.options.method, 'GET');
+
+  // 移动：m 打开，type=1，提交后 URL 带 type=1
+  await app.handle('m');
+  assert.equal(app.handoutCatalogDialog.type, 1);
+  await app.handleHandoutCatalog('', { name: 'return' });
+  assert.equal(app.handoutCatalogDialog.step, 'chapter');
+  await app.handleHandoutCatalog('', { name: 'return' });
+  assert.equal(app.confirmAction?.type, 'handout-move');
+  await app.handle('y');
+  const move = f.requests.filter(r => r.url.pathname === '/tea/test/common/copy/handouts/info/').pop();
+  assert.equal(move.url.searchParams.get('type'), '1');
+});
+
+test('share dialog loads teachers, validates selection and reports duplicates', async () => {
+  const f = setup();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await app.refresh(true);
+  app.page = 'browse';
+  await app.loadBrowsePage();
+  await app.handle('p');
+  assert.ok(app.handoutSharePicker, 'share picker opens');
+  assert.deepEqual(app.handoutSharePicker.rows.map(r => `${r.kind}:${r.id}`), ['grade:7', 'teacher:11', 'teacher:12']);
+  // 未选老师时提交被拦截
+  app.handleHandoutShare('', { name: 'return' });
+  assert.equal(app.confirmAction, null);
+  assert.match(app.message, /至少选择一位老师/);
+  // 选中两位老师（年级行先下移一位）
+  app.handleHandoutShare('', { name: 'down' });
+  app.handleHandoutShare(' ', {});
+  app.handleHandoutShare('', { name: 'down' });
+  app.handleHandoutShare(' ', {});
+  assert.equal(app.handoutSharePicker.checked.size, 2);
+  app.handleHandoutShare('', { name: 'return' });
+  assert.equal(app.confirmAction?.type, 'handout-share');
+  assert.deepEqual(app.confirmAction.params.teacherIds.sort(), [11, 12]);
+  await app.handle('y');
+  const call = f.requests.find(r => r.url.pathname === '/tea/test/common/share/resource/');
+  assert.ok(call, 'share request missing');
+  assert.deepEqual(JSON.parse(call.options.body), { object_id: 55, object_type: 3, user_list: [11, 12] });
+  assert.match(app.message, /已分享给 2 位老师/);
+
+  // 资源库已有同名资源时提示分享失败
+  f.client.request = (() => {
+    const original = f.client.request.bind(f.client);
+    return async (path, options) => path === '/tea/test/common/share/resource/' ? { exist_user_list: ['张老师'] } : original(path, options);
+  })();
+  app.features.client = f.client;
+  await app.handle('p');
+  app.handleHandoutShare('a', {});
+  app.handleHandoutShare('', { name: 'return' });
+  await app.handle('y');
+  assert.match(app.message, /分享失败.*张老师/);
+});
+
+test('handout result view lists sent classes and per-student scores', async () => {
+  const f = setup();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await app.refresh(true);
+  app.page = 'browse';
+  await app.loadBrowsePage();
+  await app.handle('x');
+  assert.ok(app.handoutResultView, 'result view opens');
+  assert.equal(f.requests.filter(r => r.url.pathname === '/tea/test/v2/get_handout_cls/').pop().url.searchParams.get('tea_handout_id'), '55');
+  assert.deepEqual(app.handoutResultView.classes.map(c => c.id), [20]);
+  const frame = app.render(120, 34);
+  assert.match(frame, /讲义结果/);
+  assert.match(frame, /测试学生/);
+  assert.match(frame, /90/);
+  assert.match(app.message, /2 名学生/);
+  app.handleHandoutResult('', { name: 'down' });
+  assert.equal(app.handoutResultView.index, 1);
+  await app.handle('r');
+  assert.ok(f.requests.filter(r => r.url.pathname === '/tea/test/v2/handout/result/stu/').length >= 2);
+  app.handleHandoutResult('', { name: 'escape' });
+  assert.equal(app.handoutResultView, null);
+});
+
+test('account switch revalidates session, persists activation and reloads data', async () => {
+  const f = setup();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await app.refresh(true);
+  const activated = [];
+  let saved = null;
+  app.accountsApi = {
+    loadAccounts: async () => ({ active: '71', accounts: [
+      { uid: '71', sessionid: 's1', uuid: 'u1', name: '当前老师', schoolName: '示范学校' },
+      { uid: '72', sessionid: 's2', uuid: 'u2', name: '另一位老师', schoolName: '' },
+    ] }),
+    saveAccount: async account => { saved = account; return account; },
+    activateAccount: async uid => { activated.push(uid); return {}; },
+    removeAccount: async () => true,
+  };
+  const requested = [];
+  app.clientFactory = account => ({
+    uid: account.uid, sessionid: account.sessionid, uuid: account.uuid, schoolId: 0,
+    request: async (path) => {
+      requested.push({ uid: account.uid, path });
+      if (path.endsWith('/tea/info/')) return { id: 10, tea_name: `教师${account.uid}`, name: '示范学校' };
+      if (path.endsWith('/class/list/')) return { class_list: [{ id: 30, grade_name: '八年级', name: '二班', subject_list: [{ id: 4, name: '英语' }] }] };
+      if (path.endsWith('/rank/list/')) return { rank_list: [] };
+      throw new Error(path);
+    },
+  });
+  await app.handle('U');
+  assert.ok(app.accountPicker, 'account picker opens with U');
+  assert.equal(app.accountPicker.items.length, 2);
+  app.render(120, 32);
+  assert.match(app.render(120, 32), /切换账号/);
+  const row = app.hits.find(h => h.action === 'account-row' && h.data === 1);
+  assert.ok(row, 'account row hit missing');
+  await app.mouse({ action: 'click', x: row.x, y: row.y });
+  assert.equal(app.currentAccountUid, '72');
+  assert.equal(app.accountPicker, null);
+  assert.deepEqual(activated, ['72']);
+  assert.equal(saved.uid, '72');
+  assert.equal(saved.name, '教师72');
+  assert.ok(requested.some(r => r.uid === '72' && r.path.endsWith('/tea/info/')));
+  assert.deepEqual([...app.store.classes.keys()], ['八年级二班 (#30)']);
+  assert.equal(app.store.subjects[0], '英语');
+});
+
+test('account picker refuses removing the current account', async () => {
+  const f = setup();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await app.refresh(true);
+  app.accountsApi = {
+    loadAccounts: async () => ({ active: '71', accounts: [{ uid: '71', sessionid: 's1', uuid: 'u1', name: '当前老师' }] }),
+    saveAccount: async a => a, activateAccount: async () => ({}), removeAccount: async () => true,
+  };
+  await app.handle('U');
+  app.handleAccountPicker('d', {});
+  assert.equal(app.confirmAction, null, 'current account removal is refused before confirmation');
+  assert.match(app.message, /不能移除当前登录账号/);
+  // Esc 关闭后回到原页面
+  app.handleAccountPicker('', { name: 'escape' });
+  assert.equal(app.accountPicker, null);
+});
+
+test('account picker adds via login handoff and removes other accounts with confirmation', async () => {
+  const f = setup();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await app.refresh(true);
+  const removed = [];
+  app.accountsApi = {
+    loadAccounts: async () => ({ active: '71', accounts: [
+      { uid: '71', sessionid: 's1', uuid: 'u1', name: '当前老师' },
+      { uid: '72', sessionid: 's2', uuid: 'u2', name: '另一位老师' },
+    ] }),
+    saveAccount: async a => a, activateAccount: async () => ({}),
+    removeAccount: async uid => { removed.push(uid); return true; },
+  };
+  await app.handle('U');
+  // a：交回登录界面，由主循环重新登录；handle 返回 false 让 runApp 退出当前界面。
+  assert.equal(await app.handleAccountPicker('a', {}), false);
+  assert.deepEqual(app.exitOutcome, { type: 'login' });
+  assert.equal(app.accountPicker, null);
+
+  // d：非当前账号需确认，y 后才真正移除并刷新面板。
+  await app.handle('U');
+  app.handleAccountPicker('', { name: 'down' });
+  app.handleAccountPicker('d', {});
+  assert.equal(app.confirmAction?.type, 'account-remove');
+  assert.equal(app.confirmAction.uid, '72');
+  await app.handle('y');
+  assert.deepEqual(removed, ['72']);
+  assert.ok(app.accountPicker, 'panel stays open after removal');
+  assert.match(app.message, /已从本机移除账号/);
+});
+
+test('new handout overlays and account panel stay inside terminal bounds', async () => {
+  const f = setup();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await app.refresh(true);
+  app.accountsApi = {
+    loadAccounts: async () => ({ active: '71', accounts: [
+      { uid: '71', sessionid: 's1', uuid: 'u1', name: '当前老师', schoolName: '示范学校' },
+      { uid: '72', sessionid: 's2', uuid: 'u2', name: '另一位老师' },
+    ] }),
+    saveAccount: async a => a, activateAccount: async () => ({}), removeAccount: async () => true,
+  };
+  app.page = 'browse';
+  await app.loadBrowsePage();
+  const row = app.browseRows[0];
+
+  const assertFrame = (label, width, height) => {
+    const lines = app.render(width, height).split('\r\n');
+    assert.equal(lines.length, height - 1, `${label} ${width}x${height} line count`);
+    for (const line of lines) {
+      const plain = line.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
+      assert.equal(textWidth(plain) <= width, true, `${label} ${width}x${height} overflow: ${plain}`);
+      assert.doesNotMatch(plain, /undefined|NaN|\[object/, `${label} ${width}x${height} artifact`);
+    }
+  };
+
+  for (const [w, h] of [[64, 24], [80, 30], [100, 34], [160, 44]]) {
+    await app.openHandoutResult(row);
+    assertFrame('result', w, h);
+    app.handleHandoutResult('', { name: 'escape' });
+
+    await app.openHandoutSharePicker(row);
+    assertFrame('share', w, h);
+    app.handleHandoutShare('', { name: 'escape' });
+
+    await app.openHandoutCopyDialog(row, 2);
+    assertFrame('copy', w, h);
+    app.handleHandoutCatalog('', { name: 'escape' });
+
+    await app.handle('U');
+    assertFrame('account', w, h);
+    app.handleAccountPicker('', { name: 'escape' });
+  }
+});
+
+test('handout result treats 无答题记录 as an empty state with class switching intact', async () => {
+  const f = setup();
+  await f.store.initialize();
+  const original = f.client.fetch;
+  f.client.fetch = async (url, options) => {
+    if (url.pathname === '/tea/test/v2/handout/result/stu/') {
+      return { ok: true, json: async () => ({ response: 'fail', message: '无答题记录', error: 1 }) };
+    }
+    return original(url, options);
+  };
+  const app = new App(f.store);
+  await app.refresh(true);
+  app.page = 'browse';
+  await app.loadBrowsePage();
+  await app.handle('x');
+  assert.ok(app.handoutResultView, 'view stays open on empty result');
+  assert.match(app.message, /无答题记录/);
+  assert.deepEqual(app.handoutResultView.result.stu_list, []);
+  assert.match(app.render(120, 34), /该班级暂无作答记录/);
+  // 结果视图仍然可关闭，不会因为“错误”退出主界面。
+  app.handleHandoutResult('', { name: 'escape' });
+  assert.equal(app.handoutResultView, null);
+});
+
+test('switching to an expired account keeps the current session and explains why', async () => {
+  const f = setup();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await app.refresh(true);
+  app.accountsApi = {
+    loadAccounts: async () => ({ active: '71', accounts: [
+      { uid: '71', sessionid: 's1', uuid: 'u1', name: '当前老师' },
+      { uid: '72', sessionid: 'expired', uuid: 'u2', name: '过期老师' },
+    ] }),
+    saveAccount: async a => { throw new Error('expired account must not be saved'); },
+    activateAccount: async () => { throw new Error('expired account must not be activated'); },
+    removeAccount: async () => true,
+  };
+  app.clientFactory = () => ({
+    uid: '72', sessionid: 'expired', uuid: 'u2', schoolId: 0, expired: false,
+    request: async () => { const error = new Error('服务端拒绝请求'); throw error; },
+  });
+  await app.handle('U');
+  app.handleAccountPicker('', { name: 'down' });
+  await app.handleAccountPicker('', { name: 'return' });
+  assert.equal(app.currentAccountUid, '71', 'current account unchanged');
+  assert.ok(app.accountPicker, 'picker remains open for retry');
+  assert.equal(app.store.user, '测试教师');
 });

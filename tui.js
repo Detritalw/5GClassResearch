@@ -6,7 +6,8 @@ const readline = require('node:readline');
 const { render, clip } = require('./ui');
 const { ApiClient, RealStore } = require('./api');
 const { authenticate } = require('./login');
-const { loadSession, saveSession, clearSession } = require('./session-store');
+const sessionStore = require('./session-store');
+const { loadSession, saveSession, clearSession, loadAccounts, saveAccount, activateAccount, removeAccount } = sessionStore;
 const apiCatalog = require('./api-catalog.json').entries;
 const { FeatureStore } = require('./features');
 const { mouseInput, ENABLE_MOUSE, DISABLE_MOUSE } = require('./mouse');
@@ -64,6 +65,129 @@ class App {
     this.handoutPicker = null;
     // 发送讲义对话框：type 1 按班级 / 2 按小组 / 3 按学生，对应网页 send_dialog。
     this.handoutSendPicker = null;
+    // 复制/移动讲义：网页 catalog-dialog，先选教材再选章节，type 2 复制 / 1 移动。
+    this.handoutCatalogDialog = null;
+    // 分享给老师：网页 share_to_teacher，按年级列出教师并多选。
+    this.handoutSharePicker = null;
+    // 查看结果：网页 handouts_result，按班级列出学生分数与提交情况。
+    this.handoutResultView = null;
+    // 账号切换：本机保存的多个登录账号，U 打开；添加账号会进入登录界面。
+    this.accountPicker = null;
+    this.exitOutcome = null;
+    this.clientFactory = account => new ApiClient({
+      uid: account.uid, sessionid: account.sessionid, uuid: account.uuid,
+    });
+    this.accountsApi = { loadAccounts, saveAccount, activateAccount, removeAccount };
+    this.currentAccountUid = store.client?.uid ? String(store.client.uid) : '';
+  }
+
+  // 切换账号后整体重装会话：新的 ApiClient 已通过 tea/info 校验，这里替换数据源并清空页面状态。
+  installSession(store, info, uid) {
+    this.store = store;
+    this.live = true;
+    this.features = new FeatureStore(store.client);
+    this.currentAccountUid = String(uid || store.client?.uid || '');
+    this.page = 'score';
+    this.history = false;
+    this.historyOffset = 0;
+    this.pending = null;
+    this.input = null;
+    this.confirmAction = null;
+    this.classIndex = 0;
+    this.subjectIndex = 0;
+    this.cursor = 0;
+    this.selected.clear();
+    this.featurePage = 'classes';
+    this.featureIndex = 0;
+    this.featureClassIndex = 0;
+    this.featureDetail = false;
+    this.evalSortIndex = 0;
+    this.browsePage = 'handouts';
+    this.browseIndex = 0;
+    this.handoutCatalogId = null;
+    this.handoutCatalogName = '';
+    this.handoutStatus = 2;
+    this.handoutPage = 1;
+    this.clearHandoutFlow();
+    this.message = `已切换到 ${info?.tea_name || store.user || this.currentAccountUid}`;
+  }
+
+  async openAccountPicker() {
+    return this.operation(async () => {
+      const state = await this.accountsApi.loadAccounts();
+      if (!state.accounts.length) { this.message = '本机暂无已保存账号，按 U 后先登录一次'; return; }
+      const index = Math.max(0, state.accounts.findIndex(item => item.uid === state.active));
+      this.accountPicker = { items: state.accounts, active: state.active, index };
+      this.message = '按 Enter 立即切换，无需重新输入密码';
+    });
+  }
+
+  handleAccountPicker(str, key = {}) {
+    const picker = this.accountPicker;
+    if (!picker) return true;
+    if (key.name === 'escape' || str === 'b') { this.accountPicker = null; this.message = '已关闭账号面板'; return true; }
+    if (key.name === 'up' || str === 'k') { picker.index = Math.max(0, picker.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { picker.index = Math.min(picker.items.length - 1, picker.index + 1); return true; }
+    if (str === 'a') {
+      // 添加账号需要交互登录：先交回终端，主循环登录成功后会带着新会话重新进入。
+      this.accountPicker = null;
+      this.exitOutcome = { type: 'login' };
+      return false;
+    }
+    if (str === 'd') {
+      const item = picker.items[picker.index];
+      if (!item) return true;
+      if (item.uid === this.currentAccountUid) { this.message = '不能移除当前登录账号，请先切换到其他账号'; return true; }
+      this.confirmAction = { type: 'account-remove', uid: item.uid, name: item.name || item.uid };
+      this.message = `确认从本机移除账号「${item.name || item.uid}」？仅删除本机保存的令牌，按 y 确认 / n 取消`;
+      return true;
+    }
+    if (key.name === 'return' || key.name === 'enter') {
+      const item = picker.items[picker.index];
+      if (item) return this.switchAccount(item.uid);
+    }
+    return true;
+  }
+
+  async switchAccount(uid) {
+    const picker = this.accountPicker;
+    const account = picker?.items.find(item => item.uid === String(uid));
+    if (!account) { this.message = '账号已不在本机列表中'; return true; }
+    if (String(uid) === this.currentAccountUid) { this.accountPicker = null; this.message = '已是当前账号'; return true; }
+    let switched = false;
+    await this.operation(async () => {
+      const client = this.clientFactory(account);
+      let info;
+      try { info = await client.request('/tea/test/teaching/tea/info/'); }
+      catch (error) {
+        // 该账号令牌失效时只影响它自己，不动当前会话；提示用户重新登录该账号。
+        if (client.expired) throw new Error(`账号「${account.name || account.uid}」登录已失效，请按 a 重新登录后再切换`);
+        throw error;
+      }
+      if (!info?.id) throw new Error('教师信息缺少学校 ID');
+      client.schoolId = info.id;
+      client.sessionInvalidHandler = () => clearSession().catch(() => {});
+      const store = new RealStore(client);
+      await store.initialize();
+      await this.accountsApi.saveAccount({ ...account, name: info.tea_name || account.name, schoolName: info.name || account.schoolName });
+      await this.accountsApi.activateAccount(account.uid);
+      this.installSession(store, info, account.uid);
+      this.accountPicker = null;
+      switched = true;
+    });
+    if (!switched) return true;
+    await this.refresh(true);
+    this.message = `已切换到 ${this.store.user || account.uid}`;
+    return true;
+  }
+
+  async reloadAccountPicker() {
+    const state = await this.accountsApi.loadAccounts();
+    this.accountPicker = {
+      items: state.accounts,
+      active: state.active,
+      index: Math.min(this.accountPicker?.index ?? 0, Math.max(0, state.accounts.length - 1)),
+    };
   }
 
   get className() { return [...this.store.classes.keys()][this.classIndex]; }
@@ -100,6 +224,24 @@ class App {
   }
 
   mouse(event) {
+    // 账号面板在任何页面之上：先匹配其命中区，再走页面路由。
+    if (this.accountPicker) {
+      if (event.action !== 'click') return true;
+      const hit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
+      if (this.confirmAction) {
+        if (hit?.action === 'confirm-action') return this.handle('y');
+        if (hit?.action === 'cancel-action') return this.handle('n');
+        return true;
+      }
+      if (hit?.action === 'account-row') {
+        const item = this.accountPicker.items[hit.data];
+        if (!item) return true;
+        this.accountPicker.index = hit.data;
+        return this.switchAccount(item.uid);
+      }
+      if (hit?.action === 'account-key') return this.handleAccountPicker(hit.data, {});
+      return true;
+    }
     if (this.page === 'browse') {
       if (this.busy) return true;
       if (this.confirmAction) {
@@ -113,8 +255,51 @@ class App {
       const hit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
       if (hit?.action === 'browse-tab') { this.browsePage = hit.data; return this.loadBrowsePage(); }
       // 讲义覆盖层（表单/详情/选择器）打开时，标题行按钮不生效，避免误刷新冲掉输入。
-      if (this.handoutEdit || this.handoutDetail || this.handoutChapterPicker || this.handoutSendPicker) {
+      if (this.handoutEdit || this.handoutDetail || this.handoutChapterPicker || this.handoutSendPicker
+        || this.handoutCatalogDialog || this.handoutSharePicker || this.handoutResultView) {
         if (['browse-key', 'browse-back'].includes(hit?.action)) return true;
+      }
+      if (hit?.action === 'handout-result-row') {
+        if (!this.handoutResultView) return true;
+        this.handoutResultView.index = hit.data;
+        return true;
+      }
+      if (hit?.action === 'handout-result-class') {
+        const view = this.handoutResultView;
+        if (!view || hit.data === view.classIndex) return true;
+        return this.operation(async () => {
+          view.classIndex = hit.data;
+          view.index = 0;
+          const cls = view.classes[view.classIndex];
+          const empty = await this.fetchHandoutResult(view, cls);
+          this.message = `${view.handoutName} · ${cls.name} · ${empty ? '无答题记录' : `${(view.result.stu_list || []).length} 名学生`}`;
+        });
+      }
+      if (hit?.action === 'handout-share-row') {
+        if (!this.handoutSharePicker) return true;
+        this.handoutSharePicker.index = hit.data;
+        return this.handleHandoutShare(' ', {});
+      }
+      if (hit?.action === 'handout-share-submit') {
+        if (!this.handoutSharePicker) return true;
+        return this.handleHandoutShare('', { name: 'return' });
+      }
+      if (hit?.action === 'handout-catalog-row') {
+        const dialog = this.handoutCatalogDialog;
+        if (!dialog) return true;
+        if (dialog.step === 'book') dialog.bookIndex = hit.data;
+        else dialog.chapterIndex = hit.data;
+        return true;
+      }
+      if (hit?.action === 'handout-catalog-pick') {
+        const dialog = this.handoutCatalogDialog;
+        if (!dialog) return true;
+        if (hit.data.step === 'book') {
+          dialog.bookIndex = hit.data.index;
+          return this.handleHandoutCatalog('', { name: 'return' });
+        }
+        dialog.chapterIndex = hit.data.index;
+        return this.handleHandoutCatalog('', { name: 'return' });
       }
       if (hit?.action === 'handout-chapter') {
         if (!this.handoutChapterPicker) return true;
@@ -144,14 +329,20 @@ class App {
       if (hit?.action === 'handout-action') {
         const { index, action } = hit.data || {};
         this.browseIndex = index;
+        const row = this.browseRows[index];
         if (action === 'detail') return this.handleBrowse('', { name: 'return' });
-        if (action === 'send') return this.openHandoutSendPicker(this.browseRows[index]);
+        if (action === 'result') return this.openHandoutResult(row);
+        if (action === 'share') return this.openHandoutSharePicker(row);
+        if (action === 'copy') return this.openHandoutCopyDialog(row, 2);
+        if (action === 'move') return this.openHandoutCopyDialog(row, 1);
+        if (action === 'send') return this.openHandoutSendPicker(row);
         if (action === 'edit') return this.handleBrowse('e', {});
         if (action === 'recall') return this.handleBrowse('u', {});
         if (action === 'delete') return this.handleBrowse('d', {});
         return true;
       }
       if (hit?.action === 'handout-page') return this.changeHandoutPage(hit.data);
+      if (hit?.action === 'account-open') return this.openAccountPicker();
       if (hit?.action === 'main-tab') return this.openMainTab(hit.data);
       if (hit?.action === 'browse-row') this.browseIndex = hit.data;
       if (hit?.action === 'browse-back') { this.page = 'score'; this.message = '返回学生评分'; }
@@ -176,6 +367,7 @@ class App {
         return true;
       }
       const hit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
+      if (hit?.action === 'account-open') return this.openAccountPicker();
       if (hit?.action === 'main-tab') return this.openMainTab(hit.data);
       if (hit?.action === 'feature-tab') {
         this.featurePage = hit.data; this.featureDetail = false;
@@ -241,6 +433,7 @@ class App {
       this.cursor = data;
       if (action === 'check') return this.handle(' ');
     }
+    if (action === 'account-open') return this.openAccountPicker();
     if (action === 'main-tab') return this.openMainTab(data);
     if (action === 'list') { this.page = 'score'; this.history = false; }
     if (action === 'features') { this.page = 'features'; this.featurePage = data || 'classes'; this.featureDetail = false; return this.loadFeaturePage(); }
@@ -308,6 +501,12 @@ class App {
       return true;
     }
     if (str === 'q' || str === 'Q') return false;
+    // 账号面板是全局覆盖层，优先于页面键位。
+    if (this.accountPicker) return this.handleAccountPicker(str, key);
+    // 讲义页 u 是撤回，账号切换在该页用 Shift+U，避免抢键。
+    if ((str === 'U' || (str === 'u' && this.page !== 'browse')) && this.live) {
+      return this.openAccountPicker();
+    }
     if (str === 'b' && this.page === 'features' && this.featureDetail) { this.featureDetail = false; this.featureIndex = this.featureClassIndex; this.message = '返回综合评价列表'; return true; }
     if (str === 'b' && this.page !== 'score') { this.page = 'score'; this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
     if (str === 'w' && this.live) { this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true; }
@@ -416,6 +615,19 @@ class App {
       } else if (action.type === 'handout-send') {
         await this.features.sendHandout(action.params);
         this.message = `讲义已发送至 ${action.params.classList.length} 个班级`;
+      } else if (action.type === 'handout-copy' || action.type === 'handout-move') {
+        await this.features.copyHandout(action.params);
+        await this.reloadHandouts();
+        this.message = `讲义已${action.type === 'handout-copy' ? '复制' : '移动'}到目标章节，列表已刷新`;
+      } else if (action.type === 'handout-share') {
+        const result = await this.features.shareHandout(action.params);
+        const existing = Array.isArray(result.exist_user_list) ? result.exist_user_list : [];
+        if (existing.length) this.message = `分享失败：${existing.join('、')} 的资源库已有该讲义`;
+        else this.message = `已分享给 ${action.params.teacherIds.length} 位老师`;
+      } else if (action.type === 'account-remove') {
+        const removed = await this.accountsApi.removeAccount(action.uid);
+        this.message = removed ? `已从本机移除账号 ${action.name}` : '账号已不存在';
+        if (this.accountPicker) await this.reloadAccountPicker();
       }
     });
   }
@@ -549,6 +761,9 @@ class App {
     if (this.busy) return true;
     const rows = this.browseRows;
     // ===== 讲义编辑流 =====
+    if (this.handoutResultView) return this.handleHandoutResult(str, key);
+    if (this.handoutSharePicker) return this.handleHandoutShare(str, key);
+    if (this.handoutCatalogDialog) return this.handleHandoutCatalog(str, key);
     if (this.handoutSendPicker) return this.handleHandoutSendPicker(str, key);
     if (this.handoutEdit) return this.handleHandoutEdit(str, key);
     if (this.handoutChapterPicker) return this.handleHandoutChapterPicker(str, key);
@@ -659,6 +874,19 @@ class App {
         if (!row) this.message = '请先选择讲义';
         else if (!this.live) this.message = '测试模式不能发送讲义';
         else return this.openHandoutSendPicker(row);
+      } else if (str === 'x') {
+        if (!row) this.message = '请先选择讲义';
+        else return this.openHandoutResult(row);
+      } else if (str === 'p') {
+        if (!row) this.message = '请先选择讲义';
+        else if (!this.live) this.message = '测试模式不能分享讲义';
+        else return this.openHandoutSharePicker(row);
+      } else if (str === 'o') {
+        if (!row) this.message = '请先选择讲义';
+        else return this.openHandoutCopyDialog(row, 2);
+      } else if (str === 'm') {
+        if (!row) this.message = '请先选择讲义';
+        else return this.openHandoutCopyDialog(row, 1);
       }
     }
     else if (str === 'b') { this.page = 'score'; this.clearHandoutFlow(); this.message = '返回学生评分'; }
@@ -726,6 +954,9 @@ class App {
     this.handoutDetail = null;
     this.handoutChapterPicker = null;
     this.handoutSendPicker = null;
+    this.handoutCatalogDialog = null;
+    this.handoutSharePicker = null;
+    this.handoutResultView = null;
   }
 
   // 讲义发送对话框：网页 send_dialog 的三档收件（1 班级 / 2 小组 / 3 学生）。
@@ -837,6 +1068,202 @@ class App {
     this.handoutSendPicker = null;
     this.confirmAction = { type: 'handout-send', params };
     this.message = `确认将「${picker.handoutName}」发送给 ${target}？按 y 确认 / n 取消`;
+    return true;
+  }
+
+  // ===== 复制/移动讲义（网页 catalog-dialog）=====
+  // 两步：先选教材（默认当前教材），再选该教材章节树中的章节节点，最后确认执行。
+  async openHandoutCopyDialog(row, type) {
+    if (!this.live) { this.message = '测试模式不能复制或移动讲义'; return true; }
+    if (!row) { this.message = '请先选择讲义'; return true; }
+    return this.operation(async () => {
+      const f = this.features;
+      const catalog = f.currentCatalog || await f.loadCurrentCatalog();
+      const books = await f.loadBooks();
+      const allBooks = books.map(book => ({
+        id: Number(book.id), name: book.book_name || book.name || `教材 ${book.id}`,
+        subjectId: Number(book.subject_id) || 0, gradeId: Number(book.grade_id) || 0,
+      }));
+      const currentBookId = Number(catalog.book_id || catalog.id) || allBooks[0]?.id || 0;
+      // 网页 change_book 先按学科/年级/版本/册次过滤；这里默认同科同年级，按 a 可切到全部教材。
+      const subjectId = Number(catalog.subject_id) || 0, gradeId = Number(catalog.grade_id) || 0;
+      const subjectBooks = allBooks.filter(book => book.subjectId === subjectId && book.gradeId === gradeId);
+      const bookList = subjectBooks.length ? subjectBooks : allBooks;
+      const chapters = await f.loadBookCatalog(currentBookId);
+      this.handoutCatalogDialog = {
+        type, teaHandoutsId: row.tea_handouts_id ?? row.id, handoutName: row.name || '',
+        step: 'book', books: bookList, allBooks, subjectBooks, filtered: subjectBooks.length > 0,
+        bookIndex: Math.max(0, bookList.findIndex(b => b.id === currentBookId)),
+        bookId: currentBookId, chapters: chapters.filter(c => Number(c.is_node) === 1).map(c => ({ id: Number(c.id), name: c.name || `章节 ${c.id}` })),
+        chapterIndex: 0, selectedCatalogId: 0, selectedCatalogName: '',
+      };
+      this.message = `选择目标教材 · ${bookList.length} 本（同科同年级 / a 显示全部）· ↑↓ 移动 · Enter 进入章节`;
+    });
+  }
+
+  // 同科同年级教材与全部教材之间切换，保留原选中教材的位置。
+  toggleHandoutCopyBookFilter(dialog) {
+    if (!dialog.subjectBooks?.length) { this.message = '当前教材没有同科同年级教材可筛选'; return true; }
+    const showAll = dialog.books === dialog.subjectBooks;
+    dialog.books = showAll ? dialog.allBooks : dialog.subjectBooks;
+    dialog.filtered = !showAll;
+    const restored = dialog.books.findIndex(book => book.id === dialog.bookId);
+    dialog.bookIndex = Math.max(0, restored);
+    this.message = showAll
+      ? `已显示全部教材 ${dialog.books.length} 本 · a 回到同科同年级`
+      : `已筛选同科同年级教材 ${dialog.books.length} 本 · a 显示全部`;
+    return true;
+  }
+
+  async loadHandoutCopyChapters(bookId) {
+    const chapters = await this.features.loadBookCatalog(bookId);
+    const dialog = this.handoutCatalogDialog;
+    dialog.bookId = bookId;
+    dialog.chapters = chapters.filter(c => Number(c.is_node) === 1).map(c => ({ id: Number(c.id), name: c.name || `章节 ${c.id}` }));
+    dialog.chapterIndex = 0;
+  }
+
+  handleHandoutCatalog(str, key = {}) {
+    const dialog = this.handoutCatalogDialog;
+    if (!dialog) return true;
+    if (key.name === 'escape' || (str === 'b' && dialog.step === 'book')) {
+      this.handoutCatalogDialog = null; this.message = '已取消复制/移动'; return true;
+    }
+    if (dialog.step === 'book') {
+      if (str === 'a') return this.toggleHandoutCopyBookFilter(dialog);
+      if (key.name === 'up' || str === 'k') { dialog.bookIndex = Math.max(0, dialog.bookIndex - 1); return true; }
+      if (key.name === 'down' || str === 'j') { dialog.bookIndex = Math.min(dialog.books.length - 1, dialog.bookIndex + 1); return true; }
+      if (key.name === 'return' || key.name === 'enter') {
+        const book = dialog.books[dialog.bookIndex];
+        if (!book) return true;
+        return this.operation(async () => {
+          await this.loadHandoutCopyChapters(book.id);
+          dialog.step = 'chapter';
+          this.message = `章节 ${dialog.chapters.length} 个 · 选择目标章节后按 Enter 确认`;
+        });
+      }
+      return true;
+    }
+    if (key.name === 'up' || str === 'k') { dialog.chapterIndex = Math.max(0, dialog.chapterIndex - 1); return true; }
+    if (key.name === 'down' || str === 'j') { dialog.chapterIndex = Math.min(dialog.chapters.length - 1, dialog.chapterIndex + 1); return true; }
+    if (str === 'b') { dialog.step = 'book'; this.message = `选择目标教材 · ${dialog.books.length} 本 · a 全部/筛选`; return true; }
+    if (key.name === 'return' || key.name === 'enter') {
+      const chapter = dialog.chapters[dialog.chapterIndex];
+      if (!chapter) { this.message = '该教材暂无章节节点'; return true; }
+      dialog.selectedCatalogId = chapter.id;
+      dialog.selectedCatalogName = chapter.name;
+      this.handoutCatalogDialog = null;
+      this.confirmAction = { type: dialog.type === 2 ? 'handout-copy' : 'handout-move', params: { teaHandoutsId: dialog.teaHandoutsId, catalogId: chapter.id, type: dialog.type } };
+      this.message = `确认将「${dialog.handoutName}」${dialog.type === 2 ? '复制' : '移动'}到「${chapter.name}」？按 y 确认 / n 取消`;
+      return true;
+    }
+    return true;
+  }
+
+  // ===== 分享给老师（网页 share_to_teacher）=====
+  async openHandoutSharePicker(row) {
+    if (!this.live) { this.message = '测试模式不能分享讲义'; return true; }
+    if (!row) { this.message = '请先选择讲义'; return true; }
+    return this.operation(async () => {
+      const grades = await this.features.loadShareTeachers();
+      const rows = [];
+      for (const grade of grades) {
+        rows.push({ kind: 'grade', id: grade.id, name: grade.name || `年级 ${grade.id}` });
+        for (const teacher of grade.teachers) rows.push({ kind: 'teacher', id: teacher.id, name: teacher.name || `老师 ${teacher.id}`, gradeName: grade.name, indent: 1 });
+      }
+      this.handoutSharePicker = {
+        resourceId: row.rs_id ?? row.tea_handouts_id ?? row.id, handoutName: row.name || '',
+        rows, index: 0, checked: new Set(),
+      };
+      this.message = `分享「${row.name}」给老师 · 空格勾选 · Enter 确认 · a 全选 · Esc 取消`;
+    });
+  }
+
+  handleHandoutShare(str, key = {}) {
+    const picker = this.handoutSharePicker;
+    if (!picker) return true;
+    if (key.name === 'escape' || str === 'b') { this.handoutSharePicker = null; this.message = '已取消分享'; return true; }
+    if (key.name === 'up' || str === 'k') { picker.index = Math.max(0, picker.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { picker.index = Math.min(Math.max(0, picker.rows.length - 1), picker.index + 1); return true; }
+    if (str === 'a') {
+      const teachers = picker.rows.filter(row => row.kind === 'teacher');
+      const all = teachers.every(row => picker.checked.has(row.id));
+      picker.checked = all ? new Set() : new Set(teachers.map(row => row.id));
+      this.message = all ? '已取消全选' : `已选 ${picker.checked.size} 位老师`;
+      return true;
+    }
+    if (str === ' ') {
+      const row = picker.rows[picker.index];
+      if (!row || row.kind !== 'teacher') { this.message = '请选中老师后再勾选'; return true; }
+      picker.checked.has(row.id) ? picker.checked.delete(row.id) : picker.checked.add(row.id);
+      return true;
+    }
+    if (key.name === 'return' || key.name === 'enter') {
+      if (!picker.checked.size) { this.message = '至少选择一位老师'; return true; }
+      const names = picker.rows.filter(row => row.kind === 'teacher' && picker.checked.has(row.id)).map(row => row.name);
+      this.handoutSharePicker = null;
+      this.confirmAction = { type: 'handout-share', params: { resourceId: picker.resourceId, teacherIds: [...picker.checked] } };
+      this.message = `确认将「${picker.handoutName}」分享给 ${names.slice(0, 3).join('、')}${names.length > 3 ? ` 等 ${names.length} 位` : ''}？按 y 确认 / n 取消`;
+      return true;
+    }
+    return true;
+  }
+
+  // ===== 查看结果（网页 handouts_result）=====
+  // 服务端对未作答讲义把“无答题记录”当错误返回；转为空结果，保留班级切换可用。
+  async fetchHandoutResult(view, cls) {
+    try {
+      view.result = await this.features.loadHandoutResults({ teaHandoutsId: view.teaHandoutsId, classId: cls.id });
+      return false;
+    } catch (error) {
+      if (!/无答题记录/.test(error.message)) throw error;
+      view.result = { stu_list: [], summary: {} };
+      return true;
+    }
+  }
+
+  async openHandoutResult(row) {
+    if (!this.live) { this.message = '测试模式不能查看讲义结果'; return true; }
+    if (!row) { this.message = '请先选择讲义'; return true; }
+    return this.operation(async () => {
+      const id = row.tea_handouts_id ?? row.id;
+      const classes = await this.features.loadHandoutResultClasses(id);
+      this.handoutResultView = {
+        teaHandoutsId: id, handoutName: row.name || '', classes: classes.map(cls => ({
+          // 接口 name 可能已含年级，避免显示成“高二高二17班”。
+          id: Number(cls.id),
+          name: cls.grade_name && !String(cls.name || '').startsWith(cls.grade_name) ? `${cls.grade_name}${cls.name || ''}` : (cls.name || `班级 ${cls.id}`),
+        })), classIndex: 0, result: null, index: 0,
+      };
+      const first = this.handoutResultView.classes[0];
+      if (!first) { this.message = '该讲义还未发送到班级'; return true; }
+      const empty = await this.fetchHandoutResult(this.handoutResultView, first);
+      const students = this.handoutResultView.result.stu_list || [];
+      this.message = `「${row.name}」· ${first.name} · ${empty ? '无答题记录' : `${students.length} 名学生`} · Tab 切换班级 · Esc 返回`;
+    });
+  }
+
+  async handleHandoutResult(str, key = {}) {
+    const view = this.handoutResultView;
+    if (!view) return true;
+    const students = view.result?.stu_list || [];
+    if (key.name === 'escape' || str === 'b') { this.handoutResultView = null; this.message = '已关闭讲义结果'; return true; }
+    if (key.name === 'tab' && view.classes.length > 1) {
+      view.classIndex = (view.classIndex + 1) % view.classes.length;
+      view.index = 0;
+      return this.operation(async () => {
+        const cls = view.classes[view.classIndex];
+        const empty = await this.fetchHandoutResult(view, cls);
+        this.message = `${view.handoutName} · ${cls.name} · ${empty ? '无答题记录' : `${(view.result.stu_list || []).length} 名学生`}`;
+      });
+    }
+    if (key.name === 'down' || str === 'j') { view.index = Math.min(Math.max(0, students.length - 1), view.index + 1); return true; }
+    if (key.name === 'up' || str === 'k') { view.index = Math.max(0, view.index - 1); return true; }
+    if (str === 'r') return this.operation(async () => {
+      const cls = view.classes[view.classIndex];
+      const empty = await this.fetchHandoutResult(view, cls);
+      this.message = `讲义结果已刷新 · ${cls.name}${empty ? ' · 无答题记录' : ''}`;
+    });
     return true;
   }
 
@@ -1124,86 +1551,142 @@ class App {
   }
 }
 
+// 会话启动：优先用环境变量或本机保存的会话；失败时进入交互登录。
+// 返回 { store, info, account }，account 为用于展示与持久化的账号信息。
+async function bootstrapSession({ forceLogin = false } = {}) {
+  // forceLogin 用于“添加账号”：跳过环境变量与本机会话，强制回到登录界面。
+  let session = !forceLogin && process.env.FIVEG_SESSIONID && process.env.FIVEG_UID
+    ? { uid: process.env.FIVEG_UID, sessionid: process.env.FIVEG_SESSIONID, uuid: process.env.FIVEG_UUID }
+    : (forceLogin ? null : await loadSession());
+  let client = new ApiClient({ ...session, sessionInvalidHandler: () => clearSession().catch(() => {}) });
+  let info = null;
+  if (session) {
+    try {
+      info = await client.request('/tea/test/teaching/tea/info/');
+      if (!info?.id) throw new Error('教师信息缺少学校 ID');
+      client.schoolId = info.id;
+    } catch (error) {
+      if (!client.expired) throw error;
+      await clearSession();
+      client = new ApiClient({ uuid: process.env.FIVEG_UUID, sessionInvalidHandler: () => clearSession().catch(() => {}) });
+      session = null;
+    }
+  }
+  if (!session) {
+    client = await authenticate(client);
+    info = await client.request('/tea/test/teaching/tea/info/');
+    if (!info?.id) throw new Error('教师信息缺少学校 ID');
+    client.schoolId = info.id;
+  }
+  client.sessionInvalidHandler = () => clearSession().catch(() => {});
+  const account = { uid: String(client.uid), sessionid: client.sessionid, uuid: client.uuid, name: info?.tea_name || '', schoolName: info?.name || '' };
+  await saveAccount(account);
+  const store = new RealStore(client);
+  await store.initialize();
+  return { store, info, account };
+}
+
+// 用已保存的账号重建会话：添加账号被取消时恢复原账号，不退出程序。
+async function restoreSession(account) {
+  const client = new ApiClient({ uid: account.uid, sessionid: account.sessionid, uuid: account.uuid });
+  const info = await client.request('/tea/test/teaching/tea/info/');
+  if (!info?.id) throw new Error('教师信息缺少学校 ID');
+  client.schoolId = info.id;
+  client.sessionInvalidHandler = () => clearSession().catch(() => {});
+  const store = new RealStore(client);
+  await store.initialize();
+  return { store, info, account };
+}
+
 async function main() {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     console.error('请在交互终端运行：node tui.js');
     process.exitCode = 1;
     return;
   }
-  let store;
+  let boot;
   try {
-    let session = process.env.FIVEG_SESSIONID && process.env.FIVEG_UID
-      ? { uid: process.env.FIVEG_UID, sessionid: process.env.FIVEG_SESSIONID, uuid: process.env.FIVEG_UUID }
-      : await loadSession();
-    let client = new ApiClient({ ...session, sessionInvalidHandler: () => clearSession().catch(() => {}) });
-    if (session) {
-      try {
-        const info = await client.request('/tea/test/teaching/tea/info/');
-        if (!info?.id) throw new Error('教师信息缺少学校 ID');
-        client.schoolId = info.id;
-      } catch (error) {
-        if (!client.expired) throw error;
-        await clearSession();
-        client = new ApiClient({ uuid: process.env.FIVEG_UUID, sessionInvalidHandler: () => clearSession().catch(() => {}) });
-        session = null;
-      }
-    }
-    if (!session) client = await authenticate(client);
-    client.sessionInvalidHandler = () => clearSession().catch(() => {});
-    await saveSession(client);
-    store = new RealStore(client);
-    await store.initialize();
+    boot = await bootstrapSession();
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
     return;
   }
-  const app = new App(store);
-  const wasRaw = process.stdin.isRaw;
-  let stopped = false;
-  const draw = () => !stopped && process.stdout.write(`\x1b[H${app.render(process.stdout.columns, process.stdout.rows)}\x1b[J`);
-  const stop = () => {
-    if (stopped) return;
-    stopped = true;
-    input.keyboard.removeListener('keypress', onKey);
-    input.close();
-    process.stdout.removeListener('resize', draw);
-    process.stdin.setRawMode(Boolean(wasRaw));
-    process.stdin.pause();
-    process.stdout.write(`${DISABLE_MOUSE}\x1b[0m\x1b[?25h\x1b[?1049l`);
-  };
-  const onKey = async (str, key) => {
+  // 账号切换的“添加账号”需要重新走登录界面；登录成功后带着新 store 重建 App。
+  for (;;) {
+    const app = new App(boot.store);
+    app.currentAccountUid = String(boot.account.uid);
+    const outcome = await runApp(app);
+    if (outcome?.type !== 'login') break;
     try {
-      if (!await app.handle(str, key)) stop(); else draw();
+      boot = await bootstrapSession({ forceLogin: true });
     } catch (error) {
-      stop();
-      console.error(error);
-      process.exitCode = 1;
+      if (error.message !== '已取消登录') {
+        console.error(error.message);
+        process.exitCode = 1;
+        return;
+      }
+      try { boot = await restoreSession(boot.account); }
+      catch (restoreError) {
+        console.error(restoreError.message);
+        process.exitCode = 1;
+        return;
+      }
     }
-  };
-  const input = mouseInput(process.stdin, async event => {
-    if (stopped) return;
-    try {
-      if (!await app.mouse(event)) stop(); else draw();
-    } catch (error) {
-      stop();
-      console.error(error.message);
-      process.exitCode = 1;
-    }
+  }
+}
+
+// 运行主界面直到退出；返回 { type: 'login' } 表示需要回到登录页添加/切换账号。
+function runApp(app) {
+  return new Promise(resolve => {
+    const wasRaw = process.stdin.isRaw;
+    let stopped = false;
+    const finish = (outcome = null) => {
+      if (stopped) return;
+      stopped = true;
+      input.keyboard.removeListener('keypress', onKey);
+      input.close();
+      process.stdout.removeListener('resize', draw);
+      process.stdin.setRawMode(Boolean(wasRaw));
+      process.stdin.pause();
+      process.stdout.write(`${DISABLE_MOUSE}\x1b[0m\x1b[?25h\x1b[?1049l`);
+      resolve(outcome);
+    };
+    const stop = () => finish(app.exitOutcome);
+    const draw = () => !stopped && process.stdout.write(`\x1b[H${app.render(process.stdout.columns, process.stdout.rows)}\x1b[J`);
+    const onKey = async (str, key) => {
+      try {
+        if (!await app.handle(str, key)) stop(); else draw();
+      } catch (error) {
+        stop();
+        console.error(error);
+        process.exitCode = 1;
+      }
+    };
+    const input = mouseInput(process.stdin, async event => {
+      if (stopped) return;
+      try {
+        if (!await app.mouse(event)) stop(); else draw();
+      } catch (error) {
+        stop();
+        console.error(error.message);
+        process.exitCode = 1;
+      }
+    });
+    readline.emitKeypressEvents(input.keyboard);
+    process.stdin.setRawMode(true);
+    process.stdin.resume();
+    process.stdout.write(`\x1b[?1049h\x1b[?25l\x1b[2J${ENABLE_MOUSE}`);
+    input.keyboard.on('keypress', onKey);
+    process.stdout.on('resize', draw);
+    process.once('SIGTERM', () => { process.exitCode = 143; finish(); });
+    process.once('SIGINT', () => finish());
+    process.once('exit', () => finish());
+    app.onChange = draw;
+    draw();
+    app.refresh(true).then(draw);
   });
-  readline.emitKeypressEvents(input.keyboard);
-  process.stdin.setRawMode(true);
-  process.stdin.resume();
-  process.stdout.write(`\x1b[?1049h\x1b[?25l\x1b[2J${ENABLE_MOUSE}`);
-  input.keyboard.on('keypress', onKey);
-  process.stdout.on('resize', draw);
-  process.once('SIGTERM', () => { stop(); process.exitCode = 143; });
-  process.once('SIGINT', stop);
-  process.once('exit', stop);
-  app.onChange = draw;
-  draw();
-  await app.refresh(true);
 }
 
 if (require.main === module) main();
-module.exports = { App, clip };
+module.exports = { App, clip, bootstrapSession };

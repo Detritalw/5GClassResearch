@@ -49,6 +49,10 @@ class FeatureStore {
     this.handoutResourceMeta = null;
     this.handoutSendTargets = [];
     this.handoutDetail = null;
+    this.books = [];
+    this.shareTeachers = [];
+    this.handoutResultClasses = [];
+    this.handoutResult = null;
     this.teaId = 0;
   }
 
@@ -326,11 +330,72 @@ class FeatureStore {
   }
 
 
+  // 复制/移动讲义：网页 COMMON_COPY_HANOUTS_INFO(tea_handouts_id, catalog_id, type)，
+  // type 2=复制到、1=移动到；目标章节由 catalog-dialog 的教材 + 章节树选择。
+  async copyHandout({ teaHandoutsId, catalogId, type }) {
+    if (!teaHandoutsId) throw new ApiError('请选择要复制或移动的讲义');
+    if (!catalogId) throw new ApiError('请选择目标章节');
+    if (![1, 2].includes(Number(type))) throw new ApiError('类型需为 1 移动 / 2 复制');
+    return this.client.request('/tea/test/common/copy/handouts/info/', {
+      params: { tea_handouts_id: teaHandoutsId, catalog_id: Number(catalogId), type: Number(type) },
+    });
+  }
+
+  // 网页 change_book 用 TEACHING_BOOK(stage_id) 取全阶段教材；复制/移动可先换书再选章节。
+  async loadBooks() {
+    const stageId = await this.loadStage();
+    const data = await this.client.request('/tea/test/teaching/book/', { params: { stage_id: stageId } });
+    if (!Array.isArray(data)) throw new ApiError('教材列表响应格式不符合预期');
+    this.books = data;
+    return data;
+  }
+
+  // 分享给老师：COMMON_SCHOOL_TEA_LIST 返回 grade_list[].tea_list[]；
+  // COMMON_SHARE_RESOURCE 提交 {object_id, object_type:3, user_list}，exist_user_list 表示对方资源库已有同名资源。
+  async loadShareTeachers() {
+    const data = await this.client.request('/tea/test/common/school/tea/list/');
+    const grades = checkedArray(data, 'grade_list', '教师列表');
+    this.shareTeachers = grades.map(grade => ({
+      id: Number(grade.grade_id),
+      name: grade.grade_name || '',
+      teachers: (grade.tea_list || []).map(tea => ({ id: Number(tea.tea_id), name: tea.tea_name || '' })),
+    }));
+    return this.shareTeachers;
+  }
+
+  async shareHandout({ resourceId, teacherIds = [] }) {
+    if (!resourceId) throw new ApiError('请选择要分享的讲义');
+    if (!Array.isArray(teacherIds) || !teacherIds.length) throw new ApiError('请至少选择一位老师');
+    const data = await this.client.request('/tea/test/common/share/resource/', {
+      body: { object_id: resourceId, object_type: 3, user_list: teacherIds.map(Number).filter(id => id > 0) },
+    });
+    return data || {};
+  }
+
   async loadOnlineStudents(lessonId) {
     if (!lessonId) throw new ApiError('课堂信息中缺少课堂 ID');
     const data = await this.client.request('/tea/test/inlesson/online/stu/list/', { params: { lesson_id: lessonId } });
     this.onlineStudents = checkedArray(data, 'stu_list', '在线学生列表');
     return this.onlineStudents;
+  }
+
+  // 查看结果：网页 handouts_result 先 GET_HANDOUT_CLS 取已发送班级，
+  // 再按班级 GET_RESULT_STU(tea_handout_id, class_id, lesson_id) 取学生分数与提交情况。
+  async loadHandoutResultClasses(teaHandoutsId) {
+    if (!teaHandoutsId) throw new ApiError('请选择要查看结果的讲义');
+    const data = await this.client.request('/tea/test/v2/get_handout_cls/', { params: { tea_handout_id: teaHandoutsId } });
+    this.handoutResultClasses = checkedArray(data, 'cls_info', '讲义班级');
+    return this.handoutResultClasses;
+  }
+
+  async loadHandoutResults({ teaHandoutsId, classId, lessonId = 0 }) {
+    if (!teaHandoutsId || !classId) throw new ApiError('查看结果缺少讲义或班级');
+    const data = await this.client.request('/tea/test/v2/handout/result/stu/', {
+      params: { tea_handout_id: teaHandoutsId, class_id: classId, lesson_id: lessonId },
+    });
+    if (!data || !Array.isArray(data.stu_list)) throw new ApiError('讲义结果响应格式不符合预期');
+    this.handoutResult = data;
+    return data;
   }
 
   async loadEvaluationOptions() {
