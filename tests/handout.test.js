@@ -27,6 +27,7 @@ function fixture() {
       case '/tea/test/teaching/user/current/catalog/': data = { catalog_id: 7, catalog_name: '第一章', book_id: 3, subject_id: 3, grade_id: 7, press_id: 1 }; break;
       case '/tea/test/teaching/book/catalog/': data = { catalog_list: [{ id: 7, name: '第一章', is_node: 1 }, { id: 8, name: '第二章', is_node: 1 }] }; break;
       case '/tea/stage/': data = { stage_id: 2 }; break;
+      case '/tea/test/teaching/class/group/stu/list/': data = { class_list: [{ id: 20, name: '一班', grade_name: '七年级', group_list: [{ id: 4, name: '一组', type: 1 }, { id: 5, name: '二组', type: 1 }], stu_list: [{ id: 100, name: '测试学生' }, { id: 101, name: '另一学生' }] }] }; break;
       case '/rs/get_resource/': data = { count: 1, object_list: [{ resource_id: 900, resource_type: 2, name: '素材一', file_type: 4 }] }; break;
       case '/tea/test/teaching/make/handouts/info/': data = { id: 88 }; break;
       case '/tea/test/common/delete/resource/': data = {}; break;
@@ -205,14 +206,20 @@ test('handout delete recall and send run through confirmation', async () => {
   await app.handle('y');
   assert.ok(f.requests.some(r => r.url.pathname === '/tea/test/common/send/teaching/handouts/back/'), 'recall should be sent');
 
-  app.handle('s');
+  await app.handle('s');
+  assert.ok(app.handoutSendPicker, 'send picker should open on s');
+  assert.equal(app.confirmAction, null, 'send picker waits for target selection');
+  // 空格勾选当前班级，再 Enter 提交 -> 确认框
+  app.handleHandoutSendPicker(' ', {});
+  assert.ok(app.handoutSendPicker.checkedClasses.has(20));
+  app.handleHandoutSendPicker('', { name: 'return' });
   assert.equal(app.confirmAction?.type, 'handout-send');
   await app.handle('y');
   const send = f.requests.find(r => r.url.pathname === '/tea/test/common/send/teaching/handouts/info/');
   assert.ok(send, 'send should be sent');
   const body = JSON.parse(send.options.body);
   assert.equal(body.send_type, 1);
-  assert.deepEqual(body.class_list, [{ id: 20, name: '一班', group_list: [], stu_list: [] }]);
+  assert.deepEqual(body.class_list, [{ id: 20, name: '七年级一班', group_list: [], stu_list: [] }]);
 });
 
 test('handout list follows the web current-catalog chain and chapter/status filters', async () => {
@@ -301,6 +308,79 @@ test('resource picker toggles items by type and id and blocks empty save', async
   assert.equal(body.book_id, 3);
   assert.equal(body.school_id, 10);
   assert.equal(body.q_type_id, 0);
+});
+
+test('send picker supports class, group and student targets', async () => {
+  const f = setup();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await app.refresh(true);
+  app.page = 'browse';
+  await app.loadBrowsePage();
+  await app.handle('s');
+  assert.ok(app.handoutSendPicker);
+  assert.equal(app.handoutSendPicker.type, 1);
+  // 按小组：Tab 切到 type 2，勾选班级后展开小组，勾选一组后提交
+  app.handleHandoutSendPicker('', { name: 'tab' });
+  assert.equal(app.handoutSendPicker.type, 2);
+  app.handleHandoutSendPicker(' ', {}); // 勾选班级 20
+  const rows = app.handoutSendRows(app.handoutSendPicker);
+  assert.equal(rows.length, 3, 'class plus 2 groups');
+  app.handleHandoutSendPicker('', { name: 'down' }); // 一组
+  app.handleHandoutSendPicker(' ', {});
+  app.handleHandoutSendPicker('', { name: 'return' });
+  assert.equal(app.confirmAction?.type, 'handout-send');
+  assert.equal(app.confirmAction.params.sendType, 2);
+  await app.handle('y');
+  const groupBody = JSON.parse(f.requests.filter(r => r.url.pathname === '/tea/test/common/send/teaching/handouts/info/').pop().options.body);
+  assert.equal(groupBody.send_type, 2);
+  assert.deepEqual(groupBody.class_list[0].group_list, [{ id: 4, name: '一组', type: 1 }]);
+  assert.deepEqual(groupBody.class_list[0].stu_list, []);
+
+  // 按学生：重新打开，Tab 两次到 type 3，勾选班级后选第一名学生
+  await app.handle('s');
+  app.handleHandoutSendPicker('', { name: 'tab' });
+  app.handleHandoutSendPicker('', { name: 'tab' });
+  assert.equal(app.handoutSendPicker.type, 3);
+  app.handleHandoutSendPicker(' ', {}); // 勾选班级
+  app.handleHandoutSendPicker('', { name: 'down' }); // 第一名学生
+  app.handleHandoutSendPicker(' ', {});
+  app.handleHandoutSendPicker('', { name: 'return' });
+  assert.equal(app.confirmAction.params.sendType, 3);
+  await app.handle('y');
+  const stuBody = JSON.parse(f.requests.filter(r => r.url.pathname === '/tea/test/common/send/teaching/handouts/info/').pop().options.body);
+  assert.equal(stuBody.send_type, 3);
+  assert.deepEqual(stuBody.class_list[0].stu_list, [{ id: 100, name: '测试学生' }]);
+  assert.deepEqual(stuBody.class_list[0].group_list, []);
+
+  // 未勾选任何目标时提交被拦截
+  await app.handle('s');
+  const before = app.confirmAction;
+  app.handleHandoutSendPicker('', { name: 'return' });
+  assert.equal(app.confirmAction, before, 'empty target must not open confirm');
+  assert.match(app.message, /至少勾选/);
+});
+
+test('handout cards expose per-card action hits and paging', async () => {
+  const f = setup();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await app.refresh(true);
+  app.page = 'browse';
+  await app.loadBrowsePage();
+  app.render(120, 34);
+  const actions = app.hits.filter(h => h.action === 'handout-action').map(h => h.data.action);
+  assert.deepEqual(actions, ['detail', 'send', 'edit', 'delete']);
+  // 卡片渲染包含名称、状态、班级、上课时间与操作按钮
+  const frame = app.render(120, 34);
+  assert.match(frame, /第一课讲义/);
+  assert.match(frame, /\[详情\]/);
+  assert.match(frame, /\[发送\]/);
+  assert.match(frame, /班级：/);
+  // 点击发送按钮打开收件对话框
+  const sendHit = app.hits.find(h => h.action === 'handout-action' && h.data.action === 'send');
+  await app.mouse({ action: 'click', x: sendHit.x, y: sendHit.y });
+  assert.ok(app.handoutSendPicker, 'clicking send opens recipient picker');
 });
 
 test('browse confirm dialog is clickable in handout edit view', async () => {

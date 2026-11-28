@@ -334,6 +334,8 @@ function renderBrowse(app, width = 100, height = 30) {
   canvas.text(width - 12, 3, '[b 返回]', t.accent);
   // 讲义内容选择器覆盖列表区
   if (app.browsePage === 'handouts' && app.handoutPicker) return renderHandoutPicker(app, canvas, t, x, width, height);
+  // 讲义发送对话框覆盖列表区
+  if (app.browsePage === 'handouts' && app.handoutSendPicker) return renderHandoutSendPicker(app, canvas, t, x, width, height);
   // 讲义章节选择器覆盖列表区
   if (app.browsePage === 'handouts' && app.handoutChapterPicker) return renderHandoutChapterPicker(app, canvas, t, x, width, height);
   // 讲义编辑表单覆盖列表区
@@ -343,8 +345,14 @@ function renderBrowse(app, width = 100, height = 30) {
   // 讲义页操作提示行
   if (app.browsePage === 'handouts') {
     const statusLabel = { 2: '全部', 1: '已发送', 0: '未发送' }[app.handoutStatus] ?? '全部';
-    const chapter = app.handoutCatalogName || '当前教材章节';
-    canvas.text(x, 6, `${chapter} · 状态 ${statusLabel}　c 选章节 · v 切状态 · n 新建 · e 编辑 · Enter 详情 · d 删除 · u 撤回 · s 发送`, t.dim);
+    const chapter = clip(app.handoutCatalogName || '当前教材章节', 24);
+    canvas.text(x, 6, `${chapter} · ${statusLabel}　c 章节 · v 状态 · n 新建 · s 发送`, t.dim, null, false, width - x - 2);
+    renderHandoutCards(app, canvas, t, x, width, height);
+    canvas.text(x, height - 3, app.message, t.good);
+    canvas.text(x, height - 2, '卡片按钮可直接点击：详情 / 发送 / 修改 / 撤回 / 删除 · [ ] 翻页', t.muted, null, false, width - x - 2);
+    canvas.text(x, height - 1, `Coral ${app.theme} · 讲义卡片`, t.muted);
+    drawConfirmDialog(app, canvas, t, width);
+    return canvas.output();
   } else {
     canvas.text(x, 6, 'r 刷新 · ↑↓ 选择 · 1-7 切换页面', t.dim);
   }
@@ -354,12 +362,7 @@ function renderBrowse(app, width = 100, height = 30) {
   rows.slice(start, start + visibleRows).forEach((row, i) => {
     const idx = start + i, active = idx === app.browseIndex;
     let text;
-    if (app.browsePage === 'handouts') {
-      const send = Number(row.send_status) === 1 ? '已发送' : Number(row.send_status) === 0 ? '未发送' : `状态 ${row.send_status ?? '-'}`;
-      const classes = (row.cls_list || []).map(c => c.name).filter(Boolean).join('、');
-      text = `${row.name || ''}  ${row.start_time || ''}  ${send}${classes ? `  ${classes}` : ''}  讲义ID ${row.tea_handouts_id ?? row.id ?? '-'}`;
-    }
-    else if (app.browsePage === 'tasks') text = `${row.name || ''}  状态 ${row.publish_status ?? row.send_status ?? '-'}`;
+    if (app.browsePage === 'tasks') text = `${row.name || ''}  状态 ${row.publish_status ?? row.send_status ?? '-'}`;
     else if (app.browsePage === 'exams') text = `${row.name || ''}  考试ID ${row.id ?? row.tea_exam_id ?? '-'}`;
     else if (app.browsePage === 'lesson-analysis') text = `${row.class_name || row.cls_name || ''}  ${row.lesson_date || row.lesson_start_date || ''}  分析ID ${row.lesson_analysis_id ?? '-'}`;
     else if (app.browsePage === 'moral') text = `${row.e_name || ''}  ${row.date || ''}  考评ID ${row.eid ?? '-'}`;
@@ -370,15 +373,142 @@ function renderBrowse(app, width = 100, height = 30) {
     app.hits.push({ x, y: 9 + i, w: contentWidth, h: 1, action: 'browse-row', data: idx });
   });
   if (!rows.length) {
-    const empty = app.busy ? '正在读取…'
-      : app.browsePage === 'handouts' ? '当前章节与状态下暂无讲义。按 c 换章节 · v 切状态 · r 重试 · n 新建。'
-      : '暂无数据。按 r 重试或切换页面。';
+    const empty = app.busy ? '正在读取…' : '暂无数据。按 r 重试或切换页面。';
     canvas.text(x, 9, empty, t.dim);
   }
   if (app.browsePage === 'moral-templates') canvas.text(x, height - 3, `m 删除选中模板（需确认） · ${app.message}`, t.good);
   else canvas.text(x, height - 3, app.message, t.good);
   canvas.text(x, height - 2, '来源：静态抓包研究的讲义/作业/考试/课堂分析/德育接口', t.muted);
   canvas.text(x, height - 1, `Coral ${app.theme} · 教学资源浏览`, t.muted);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+// 讲义卡片：网页版 rs_list 每项一张卡片，含名称、发送/分享状态、班级、上课与编辑日期、操作按钮。
+function renderHandoutCards(app, canvas, t, x, width, height) {
+  const rows = app.browseRows || [];
+  const top = 8, bottom = height - 4;
+  const contentWidth = canvas.width - x - 2;
+  if (!rows.length) {
+    canvas.text(x, top, app.busy ? '正在读取…' : '当前章节与状态下暂无讲义。按 c 换章节 · v 切状态 · r 重试 · n 新建。', t.dim);
+    return;
+  }
+  const cardH = 9, gap = 2;
+  const cols = contentWidth >= 96 ? 3 : contentWidth >= 66 ? 2 : 1;
+  const cardW = Math.floor((contentWidth - (cols - 1) * gap) / cols);
+  // 分页行固定在 height-4，卡片区只占其上方，避免与底部提示重叠。
+  const cardAreaBottom = height - 5;
+  const cardRows = Math.max(1, Math.floor((cardAreaBottom - top) / cardH));
+  const totalRows = Math.ceil(rows.length / cols);
+  const activeRow = Math.floor(app.browseIndex / cols);
+  let firstRow = Math.max(0, activeRow - cardRows + 1);
+  firstRow = Math.min(firstRow, Math.max(0, totalRows - cardRows));
+  const firstIndex = firstRow * cols;
+  const lastIndex = Math.min(rows.length, firstIndex + cardRows * cols);
+  for (let idx = firstIndex; idx < lastIndex; idx++) {
+    const slot = idx - firstIndex;
+    const cx = x + (slot % cols) * (cardW + gap);
+    const cy = top + Math.floor(slot / cols) * cardH;
+    renderHandoutCard(app, canvas, t, cx, cy, cardW, cardH, rows[idx], idx, idx === app.browseIndex);
+  }
+  // 服务端分页：网页版每页 12 条，翻页保留章节与状态。
+  const page = app.handoutPage || 1;
+  const total = app.features?.handoutMeta?.count ?? rows.length;
+  const pages = Math.max(1, Math.ceil(total / (app.handoutPerPage || 12)));
+  const pageY = height - 4;
+  const prev = '[ ‹ 上一页 ]', next = '[ 下一页 › ]';
+  canvas.text(x, pageY, prev, page > 1 ? t.accent : t.muted);
+  canvas.text(x + 13, pageY, next, page < pages ? t.accent : t.muted);
+  canvas.text(x + 26, pageY, `第 ${page}/${pages} 页 · 共 ${total} 条 · 本页 ${rows.length} 条`, t.muted);
+  if (page > 1) app.hits.push({ x, y: pageY, w: textWidth(prev), h: 1, action: 'handout-page', data: -1 });
+  if (page < pages) app.hits.push({ x: x + 13, y: pageY, w: textWidth(next), h: 1, action: 'handout-page', data: 1 });
+}
+
+function renderHandoutCard(app, canvas, t, cx, cy, w, h, row, idx, active) {
+  const border = active ? t.accent : t.border;
+  canvas.fill(cx, cy, w, h, active ? t.select : t.bg);
+  canvas.text(cx, cy, `╭${'─'.repeat(Math.max(0, w - 2))}╮`, border);
+  for (let r = 1; r < h - 1; r++) {
+    canvas.text(cx, cy + r, '│', border);
+    canvas.text(cx + w - 1, cy + r, '│', border);
+  }
+  canvas.text(cx, cy + h - 1, `╰${'─'.repeat(Math.max(0, w - 2))}╯`, border);
+  const inner = w - 4;
+  const line = (r, text, fg, bold) => canvas.text(cx + 2, cy + r, clip(text, inner), fg, null, bold, inner);
+  const sent = Number(row.send_status) === 1;
+  const send = sent ? '已发送' : Number(row.send_status) === 0 ? '未发送' : '状态未知';
+  const share = { 1: '个人使用', 2: '本校共享' }[Number(row.share_type)] || '';
+  const classes = (row.cls_list || []).map(c => c.name).filter(Boolean).join('、');
+  line(1, row.name || `讲义 ${row.tea_handouts_id ?? row.id ?? ''}`, active ? t.accent : t.fg, true);
+  line(2, `${send}${share ? ` · ${share}` : ''}${Number(row.push_status) === 2 ? ' · 已推送' : ''}`, sent ? t.good : t.dim);
+  line(3, `班级：${classes || '-'}`, t.dim);
+  line(4, `上课：${row.start_time || '-'}`, t.dim);
+  line(5, `编辑：${row.update_time || '-'}`, t.muted);
+  // 操作按钮：详情 / 发送 / 修改 / 撤回（仅已发送）/ 删除；窄卡片自动换行。
+  const buttons = [['详情', 'detail'], ['发送', 'send'], ['修改', 'edit']];
+  if (sent) buttons.push(['撤回', 'recall']);
+  buttons.push(['删除', 'delete']);
+  let bx = cx + 2, by = cy + 6;
+  const maxY = cy + h - 2;
+  for (const [label, action] of buttons) {
+    const shown = `[${label}]`, bw = textWidth(shown);
+    if (bx + bw > cx + w - 2) {
+      bx = cx + 2;
+      by += 1;
+      if (by > maxY) break;
+    }
+    canvas.text(bx, by, shown, action === 'delete' ? t.amber : t.accent);
+    app.hits.push({ x: bx, y: by, w: bw, h: 1, action: 'handout-action', data: { index: idx, action } });
+    bx += bw + 1;
+  }
+  app.hits.push({ x: cx, y: cy + 1, w: w, h: 5, action: 'browse-row', data: idx });
+}
+
+// 发送讲义对话框：对应网页 send_dialog，Tab 切换 按班级/按小组/按学生，空格勾选。
+function renderHandoutSendPicker(app, canvas, t, x, width, height) {
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const picker = app.handoutSendPicker;
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
+  put(1, '5G 高效课堂 / 发送讲义', t.accent, true);
+  put(2, clip(`「${picker.handoutName}」· Tab 切换方式 · 空格勾选 · a 全选 · Enter 确认 · Esc 取消`, width - x - 2), t.dim);
+  const types = [[1, '按班级'], [2, '按小组'], [3, '按学生']];
+  let tx = x;
+  for (const [id, label] of types) {
+    const shown = `${picker.type === id ? '›' : ' '}${label}`;
+    canvas.text(tx, 4, shown, picker.type === id ? t.accent : t.dim, null, picker.type === id);
+    app.hits.push({ x: tx, y: 4, w: textWidth(shown), h: 1, action: 'handout-send-type', data: id });
+    tx += textWidth(shown) + 3;
+  }
+  const rows = app.handoutSendRows(picker);
+  const visible = Math.max(1, height - 11);
+  const start = Math.max(0, Math.min(picker.index - Math.floor(visible / 2), Math.max(0, rows.length - visible)));
+  rows.slice(start, start + visible).forEach((row, i) => {
+    const idx = start + i, active = idx === picker.index;
+    const indent = row.indent ? '    ' : '  ';
+    const mark = row.kind === 'class' && picker.type !== 1 ? '▾ ' : '';
+    const text = `${indent}${row.kind === 'class' ? (active ? '›' : ' ') : ' '} [${row.checked ? 'x' : ' '}] ${mark}${row.name}`;
+    put(6 + i, clip(text, width - x - 3), active ? t.accent : row.checked ? t.good : t.fg, active);
+    app.hits.push({ x, y: 6 + i, w: width - x - 2, h: 1, action: 'handout-send-row', data: idx });
+  });
+  if (!rows.length) put(6, '暂无班级或小组/学生数据，按 Esc 返回', t.dim);
+  // 已选摘要与提交按钮
+  const clsCount = picker.checkedClasses.size;
+  const groupCount = picker.checkedGroups.size;
+  const stuCount = picker.checkedStudents.size;
+  const summary = picker.type === 1
+    ? `已选 ${clsCount} 个班级`
+    : picker.type === 2
+      ? `已选 ${clsCount} 个班级 · ${groupCount} 个小组`
+      : `已选 ${clsCount} 个班级 · ${stuCount} 名学生`;
+  canvas.text(x, height - 4, clip(summary, width - x - 2), t.good);
+  canvas.text(x, height - 3, clip(app.message, width - x - 2), t.muted);
+  const submit = '[ Enter 确认发送 ]';
+  canvas.text(x, height - 2, submit, t.accent);
+  app.hits.push({ x, y: height - 2, w: textWidth(submit), h: 1, action: 'handout-send-submit' });
+  canvas.text(x, height - 1, `Coral ${app.theme} · 发送讲义`, t.muted);
   drawConfirmDialog(app, canvas, t, width);
   return canvas.output();
 }

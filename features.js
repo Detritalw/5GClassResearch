@@ -47,6 +47,7 @@ class FeatureStore {
     this.handoutMeta = null;
     this.handoutResources = [];
     this.handoutResourceMeta = null;
+    this.handoutSendTargets = [];
     this.handoutDetail = null;
     this.teaId = 0;
   }
@@ -292,6 +293,22 @@ class FeatureStore {
   async recallHandout(teaHandoutsId) {
     if (!teaHandoutsId) throw new ApiError('请选择要撤回的讲义');
     return this.client.request('/tea/test/common/send/teaching/handouts/back/', { body: { tea_handouts_id: teaHandoutsId } });
+  }
+
+  // 发送弹窗收件人：网页 send_dialog 用 TEACHING_CLASS_GROUP_STU(subject_id)，
+  // 响应 class_list[].group_list / stu_list 供按班级、按小组、按学生三种方式勾选。
+  async loadHandoutSendTargets(subjectId) {
+    const id = Number(subjectId) || Number(this.currentCatalog?.subject_id) || 0;
+    if (!id) throw new ApiError('缺少学科 ID，无法读取发送对象');
+    const data = await this.client.request('/tea/test/teaching/class/group/stu/list/', { params: { subject_id: id } });
+    this.handoutSendTargets = checkedArray(data, 'class_list', '发送对象').map(cls => ({
+      id: Number(cls.id),
+      name: cls.name || '',
+      gradeName: cls.grade_name || '',
+      groups: (cls.group_list || []).map(g => ({ id: Number(g.id), name: g.name || '', type: Number(g.type) || 0 })),
+      students: (cls.stu_list || []).map(s => ({ id: Number(s.id), name: s.name || '' })),
+    }));
+    return this.handoutSendTargets;
   }
 
   // send_type：1 全部班级、2 按组、3 按学生；class_list 项 {id,name,group_list,stu_list}，仅选中目标进入对应数组。
