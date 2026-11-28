@@ -215,7 +215,7 @@ function renderFeatures(app, width = 100, height = 30) {
     } else canvas.text(x, 9, '暂无已生成的课堂分析；按 a 发起生成', t.dim);
   }
   if (app.featurePage === 'classes') {
-    canvas.text(x, 6, '班级列表 · Enter 查看班级学生 · Tab 切换到学生名册', t.dim);
+    canvas.text(x, 6, '班级列表 · Enter 查看班级学生 · G 班级/小组/标签管理', t.dim);
   } else if (app.featurePage === 'students') {
     canvas.text(x, 6, `${app.selectedFeatureClass?.grade_name || ''} ${app.selectedFeatureClass?.name || app.selectedFeatureClass?.class_name || ''} · 班级学生名册`, t.dim);
   } else if (app.featurePage === 'classroom' && !app.features.classroomWorkspace) {
@@ -421,6 +421,53 @@ function drawConfirmDialog(app, canvas, t, width) {
   app.hits.push({ x: dx, y: dy + 6, w: dialogWidth, h: 1, action: 'cancel-action', data: 'n' });
 }
 
+function renderRosterTool(app, canvas, t, x, contentWidth, height) {
+  const state = app.rosterTool;
+  const rows = app.rosterRows();
+  if (state.mode === 'group-edit') {
+    const group = state.group;
+    canvas.text(x, 6, `小组编辑 · ${group.groupId ? `ID ${group.groupId}` : '新建'} · 名称 ${group.name || '（输入）'} · ${group.field === 'name' ? '← 名称' : '→ 成员'}`, t.accent);
+    canvas.text(x, 7, '成员：空格切换 未选 → 组员 → 组长；Enter 保存', t.dim);
+    state.students.slice(0, Math.max(1, height - 13)).forEach((student, i) => {
+      const id = Number(student.stu_id ?? student.id);
+      const member = group.students.find(item => item.id === id);
+      const mark = !member ? '[ ]' : member.role === 2 ? '[长]' : '[员]';
+      canvas.text(x, 9 + i, clip(`${i === group.cursor ? '›' : ' '} ${mark} ${student.stu_name || student.name || ''}`, contentWidth), i === group.cursor ? t.accent : t.dim);
+    });
+    canvas.text(x, height - 3, app.message, t.good);
+    drawConfirmDialog(app, canvas, t, canvas.width);
+    return canvas.output();
+  }
+  if (state.form === 'label-edit') {
+    const label = state.label;
+    canvas.text(x, 6, `标签编辑 · ${label.labelId ? `ID ${label.labelId}` : '新建'} · 名称 ${label.name || '（输入）'} · 已选 ${label.studentIds.size} 人 · ${state.field === 'name' ? '← 名称' : '→ 学生'}`, t.accent);
+    state.students.slice(0, Math.max(1, height - 12)).forEach((student, i) => {
+      const id = Number(student.stu_id ?? student.id);
+      canvas.text(x, 8 + i, clip(`${i === state.index ? '›' : ' '} ${label.studentIds.has(id) ? '[x]' : '[ ]'} ${student.stu_name || ''}`, contentWidth), i === state.index ? t.accent : t.dim);
+    });
+    canvas.text(x, height - 3, app.message, t.good);
+    drawConfirmDialog(app, canvas, t, canvas.width);
+    return canvas.output();
+  }
+  canvas.text(x, 6, state.form === 'create-class' ? `创建虚拟班 · 年级 ${state.gradeId} · 名称 ${state.name || '（输入）'} · Tab 切换字段` : `班级与学生 · ${state.mode} · 班级 ${state.classId || '-'}`, t.accent);
+  if (state.form === 'create-class') {
+    canvas.text(x, 8, '学科（空格切换）：', t.dim);
+    state.subjects.slice(0, Math.max(1, height - 15)).forEach((subject, i) => canvas.text(x, 9 + i, `${state.subjectIds.has(Number(subject.id)) ? '[x]' : '[ ]'} ${subject.name}`, i === state.index ? t.accent : t.dim));
+  } else {
+    rows.slice(0, Math.max(1, height - 14)).forEach((row, i) => {
+      const selected = state.selected?.has(Number(row.stu_id ?? row.id));
+      const text = state.mode === 'classes' ? `${row.name} · ${row.grade_name || ''} · ${row.stu_num ?? '-'} 人 · ID ${row.id}` : state.mode === 'students' ? `${selected ? '[x]' : '[ ]'} ${row.stu_name} · ID ${row.stu_id}` : state.mode === 'groups' ? `${row.name} · ${row.stu_list?.length || 0} 人 · ID ${row.id}` : `${row.name} · ${row.stu_list?.length || 0} 人 · ID ${row.id}`;
+      canvas.text(x, 8 + i, clip(text, contentWidth), i === state.index ? t.accent : t.dim);
+      app.hits.push({ x, y: 8 + i, w: contentWidth, h: 1, action: 'roster-row', data: i });
+    });
+    if (!rows.length) canvas.text(x, 8, '暂无数据', t.dim);
+    canvas.text(x, height - 5, state.mode === 'classes' ? 'c 创建虚拟班 · Enter/s 查看名册 · G 打开 · Esc 返回' : state.mode === 'students' ? '空格选择学生 · g 小组 · l 标签 · b 返回' : state.mode === 'groups' ? 'e 编辑 · d 删除（确认）· n 新建 · b 返回' : 'n 新建 · e 编辑 · d 删除（确认）· v 换学科 · b 返回', t.dim);
+  }
+  canvas.text(x, height - 3, app.message, t.good);
+  drawConfirmDialog(app, canvas, t, canvas.width);
+  return canvas.output();
+}
+
 function renderBrowse(app, width = 100, height = 30) {
   app.hits = [];
   app.classRegion = null;
@@ -437,7 +484,7 @@ function renderBrowse(app, width = 100, height = 30) {
     ['lesson-analysis', '[4 课堂分析]'], ['moral', '[5 德育考评]'],
     ['moral-templates', '[6 模板]'], ['moral-praise', '[7 表扬警示]'],
   ];
-  const title = { handouts: '讲义', tasks: '作业', exams: '考试', 'lesson-analysis': '课堂分析', moral: '德育考评', 'moral-templates': '德育模板', 'moral-praise': '表扬警示', 'moral-settings': '德育设置' }[app.browsePage] || '教学资源';
+  const title = app.rosterTool ? '班级与学生' : ({ handouts: '讲义', tasks: '作业', exams: '考试', 'lesson-analysis': '课堂分析', moral: '德育考评', 'moral-templates': '德育模板', 'moral-praise': '表扬警示', 'moral-settings': '德育设置' }[app.browsePage] || '教学资源');
   canvas.text(x, 1, `5G 高效课堂 / ${title}`, t.accent, null, true);
   canvas.text(x, 2, app.live ? '生产数据来自教师账号授权 API · 删除与保存操作需逐项确认' : '测试数据模式 · 不连接生产业务 API', t.dim);
   let tabX = x;
@@ -453,6 +500,7 @@ function renderBrowse(app, width = 100, height = 30) {
   canvas.text(width - 12, 3, '[b 返回]', t.accent);
   // 账号面板打开时压在最上层，覆盖层暂时让位，关闭后回到原状态。
   if (!app.accountPicker) {
+    if (app.rosterTool) return renderRosterTool(app, canvas, t, x, contentWidth, height);
     // 讲义内容选择器覆盖列表区
     if (app.browsePage === 'handouts' && app.handoutPicker) return renderHandoutPicker(app, canvas, t, x, width, height);
     // 讲义结果 / 分享 / 复制移动 / 发送 / 章节 / 编辑 / 详情覆盖列表区

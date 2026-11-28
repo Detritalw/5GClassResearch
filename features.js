@@ -87,6 +87,64 @@ class FeatureStore {
     return this.students;
   }
 
+  async loadSchoolGrades() {
+    const data = await this.client.request('/tea/test/common/school/grade/list/');
+    return checkedArray(data, 'grade_list', '年级列表');
+  }
+
+  async loadSchoolSubjects() {
+    const data = await this.client.request('/tea/test/common/school/subject/list/');
+    const stages = checkedArray(data, 'subject_list', '学科列表');
+    return stages.flatMap(stage => Array.isArray(stage.subject_list) ? stage.subject_list : []);
+  }
+
+  async createVirtualClass({ gradeId, name, subjectIds = [] } = {}) {
+    const className = String(name || '').trim();
+    const subjects = subjectIds.map(Number).filter(id => id > 0);
+    if (!Number(gradeId) || !className || [...className].length > 10 || !subjects.length) throw new ApiError('请填写有效年级、班级名称（最多 10 字）和至少一个学科');
+    return this.client.request('/tea/test/common/class/create/', { body: { grade_id: Number(gradeId), name: className, subject_ids: subjects } });
+  }
+
+  async loadClassSubjects(classId) {
+    if (!Number(classId)) throw new ApiError('请选择班级');
+    const data = await this.client.request('/tea/test/common/get_class_subject/', { params: { class_id: Number(classId) } });
+    if (!Array.isArray(data)) throw new ApiError('班级学科响应格式不符合预期');
+    return data.map(item => ({ id: Number(item.subject_id), name: item.subject_name || '' })).filter(item => item.id > 0);
+  }
+
+  async loadGroups(classId) {
+    if (!classId) throw new ApiError('请选择班级');
+    const data = await this.client.request('/tea/test/common/group/list/', { body: { class_id: Number(classId) } });
+    return checkedArray(data, 'group_list', '小组列表');
+  }
+
+  async saveGroup({ classId, groupId = 0, name, students = [] } = {}) {
+    const groupName = String(name || '').trim();
+    const members = students.map(item => ({ id: Number(item.id), role: Number(item.role) }));
+    if (!Number(classId) || !groupName || [...groupName].length > 10 || !members.some(member => member.role === 2) || !members.some(member => member.role === 1) || members.some(member => !member.id || ![1, 2].includes(member.role))) throw new ApiError('小组需要有效班级、名称、组长和至少一名组员');
+    return this.client.request('/tea/test/common/group/create/', { body: { class_id: Number(classId), group_id: Number(groupId) || 0, name: groupName, stu_list: members } });
+  }
+
+  async deleteGroup(groupId) {
+    if (!Number(groupId)) throw new ApiError('请选择有效小组');
+    return this.client.request('/tea/test/common/class/remove/', { body: { group_id: Number(groupId) } });
+  }
+
+  async loadClassLabels(classId, subjectId) {
+    if (!Number(classId) || !Number.isFinite(Number(subjectId))) throw new ApiError('请选择班级和学科');
+    const data = await this.client.request('/tea/test/common/label/get_label_list/', { params: { cls_id: Number(classId), subject_id: Number(subjectId) } });
+    return checkedArray(data, 'label_list', '标签列表');
+  }
+
+  async saveClassLabel({ labelId = 0, name, classId, subjectId, studentIds = [], remove = false } = {}) {
+    const labelName = String(name || '').trim();
+    if (!Number(classId) || !Number.isFinite(Number(subjectId))) throw new ApiError('请选择班级和学科');
+    if (!remove && (!labelName || [...labelName].length > 10)) throw new ApiError('标签名不能为空且不能超过 10 个字');
+    const body = remove ? { label_id: Number(labelId), type: 2 } : { label_id: Number(labelId) || 0, type: Number(labelId) ? 1 : 0, name: labelName, class_id: Number(classId), subject_id: Number(subjectId), stu_id_list: studentIds.map(Number).filter(id => id > 0) };
+    if (remove && !body.label_id) throw new ApiError('请选择有效标签');
+    return this.client.request('/tea/test/common/label/save_label/', { body });
+  }
+
   async loadClassroomClasses() {
     const data = await this.client.request('/tea/test/classroom/class/list/');
     this.classroomClasses = checkedArray(data, 'class_list', '上课班级列表');
