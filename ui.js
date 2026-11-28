@@ -421,6 +421,91 @@ function drawConfirmDialog(app, canvas, t, width) {
   app.hits.push({ x: dx, y: dy + 6, w: dialogWidth, h: 1, action: 'cancel-action', data: 'n' });
 }
 
+function renderMoralEvaluateEdit(app, canvas, t, x, contentWidth, height) {
+  const edit = app.moralEvaluateEdit;
+  const mark = field => edit.field === field ? '→' : ' ';
+  // 网格列宽：班级名列固定，指标列按可用宽度均分，避免窄终端把分数挤掉。
+  const rowTop = 11;
+  const available = Math.max(1, height - 5 - rowTop);
+  const showDesc = available >= 2;
+  const showCount = available >= 3;
+  const visible = Math.max(1, available - (showDesc ? 1 : 0) - (showCount ? 1 : 0));
+  canvas.text(x, 6, `德育考评 · ${edit.isNew ? '新建' : `ID ${edit.eid}`} · ${edit.tmpName || '模板'} · ${edit.date}`, t.accent);
+  canvas.text(x, 8, `${mark('name')} 名称：${edit.name || '（输入，最多 30 字）'}`, edit.field === 'name' ? t.accent : t.fg);
+  const nameWidth = Math.min(14, Math.max(6, Math.floor(contentWidth * 0.24)));
+  const colWidth = Math.max(3, Math.floor((contentWidth - nameWidth - 2) / Math.max(1, edit.leaves.length)));
+  const fit = value => clip(String(value ?? ''), colWidth);
+  const header = [clip('班级', nameWidth), ...edit.leaves.map(node => fit(node.target_name))].join(' ');
+  canvas.text(x, 9, clip(header, contentWidth), t.dim);
+  const start = Math.max(0, Math.min(edit.classIndex - Math.floor(visible / 2), Math.max(0, edit.classes.length - visible)));
+  edit.classes.slice(start, start + visible).forEach((cls, i) => {
+    const classIndex = start + i;
+    const cells = edit.cells[classIndex].map((cell, targetIndex) => {
+      const value = fit(cell.score || '·');
+      return targetIndex === edit.targetIndex && classIndex === edit.classIndex ? `[${value}]` : ` ${value}`;
+    });
+    const line = `${classIndex === edit.classIndex ? '›' : ' '} ${clip(cls.cls_name || cls.name || cls.cls_id, nameWidth)} ${cells.join(' ')}`;
+    canvas.text(x, rowTop + i, clip(line, contentWidth), classIndex === edit.classIndex ? t.accent : t.dim);
+    app.hits.push({ x, y: rowTop + i, w: contentWidth, h: 1, action: 'moral-eval-row', data: classIndex });
+  });
+  const cell = edit.cells[edit.classIndex]?.[edit.targetIndex];
+  const infoY = rowTop + visible;
+  if (showDesc && cell) canvas.text(x, infoY, `${mark('desc')} 说明（${edit.leaves[edit.targetIndex]?.target_name || ''}）：${cell.desc || '（Tab 到说明后输入，最多 20 字）'}`, edit.field === 'desc' ? t.accent : t.dim, null, false, contentWidth);
+  canvas.text(x, Math.min(infoY + (showDesc ? 1 : 0), height - 6), `共 ${edit.classes.length} 班 × ${edit.leaves.length} 项 · 当前位置 ${edit.classes[edit.classIndex]?.cls_name || edit.classes[edit.classIndex]?.name || edit.classIndex + 1} / ${edit.leaves[edit.targetIndex]?.target_name || edit.targetIndex + 1}`, t.dim);
+  canvas.text(x, height - 5, 'Tab 切字段 · 方向键移动 · 数字输分数 · - 正负 · Enter 保存 · Esc 退出', t.dim, null, false, contentWidth);
+  canvas.text(x, height - 3, app.message, t.good, null, false, contentWidth);
+  drawConfirmDialog(app, canvas, t, canvas.width);
+  return canvas.output();
+}
+
+function renderMoralEvaluateDetail(app, canvas, t, x, contentWidth, height) {
+  const { info, index } = app.moralEvaluateDetail;
+  const typeLabel = { 1: '日考评', 2: '周汇总', 3: '月汇总' }[info.type] || '';
+  canvas.text(x, 6, `考评详情 · ${info.name || info.eid} · ${info.date} · ${info.tmpName || ''}${typeLabel ? ` · ${typeLabel}` : ''}`, t.accent, null, false, contentWidth);
+  canvas.text(x, 8, `班级 ${info.classes.length} 个 · 指标 ${info.targets.length} 项 · ↑↓ 选班级 · Enter/v 查看细项`, t.dim, null, false, contentWidth);
+  const nameWidth = Math.min(14, Math.max(6, Math.floor(contentWidth * 0.24)));
+  const colWidth = Math.max(3, Math.floor((contentWidth - nameWidth - 10) / Math.max(1, info.targets.length)));
+  const fit = value => clip(String(value ?? ''), colWidth);
+  const header = [clip('班级', nameWidth), ...info.targets.map(node => fit(node.target_name)), clip('合计', 5)].join(' ');
+  canvas.text(x, 9, clip(header, contentWidth), t.dim);
+  const visible = Math.max(1, height - 16);
+  const start = Math.max(0, Math.min(index - Math.floor(visible / 2), Math.max(0, info.classes.length - visible)));
+  info.classes.slice(start, start + visible).forEach((cls, i) => {
+    const rowIndex = start + i;
+    const scores = info.targets.map(target => {
+      const hit = (cls.target_list || []).find(item => Number(item.target_id) === Number(target.target_id));
+      return fit(hit ? hit.score : '·');
+    });
+    const line = `${rowIndex === index ? '›' : ' '} ${clip(cls.cls_name || cls.cls_id, nameWidth)} ${scores.join(' ')} ${clip(cls.sum_score ?? '-', 5)}`;
+    canvas.text(x, 11 + i, clip(line, contentWidth), rowIndex === index ? t.accent : t.dim);
+    app.hits.push({ x, y: 11 + i, w: contentWidth, h: 1, action: 'moral-eval-class-row', data: rowIndex });
+  });
+  if (!info.classes.length) canvas.text(x, 11, '暂无班级数据', t.dim);
+  canvas.text(x, height - 5, '↑↓ 选择班级 · Enter/v 查看细项 · Esc/b 返回列表', t.dim, null, false, contentWidth);
+  canvas.text(x, height - 3, app.message, t.good, null, false, contentWidth);
+  return canvas.output();
+}
+
+function renderMoralEvaluateClassDetail(app, canvas, t, x, contentWidth, height) {
+  const { info, clsName, rank } = app.moralEvaluateClassDetail;
+  const typeLabel = { 1: '日考评', 2: '周汇总', 3: '月汇总' }[info.type] || '';
+  canvas.text(x, 6, `班级细项 · ${clsName} · ${info.date || ''}${typeLabel ? ` · ${typeLabel}` : ''}`, t.accent, null, false, contentWidth);
+  canvas.text(x, 8, `合计 ${info.sumScore === '' ? '-' : info.sumScore}${rank ? ` · 名次 ${rank}` : ''} · 指标 ${info.targets.length} 项`, t.dim, null, false, contentWidth);
+  const lines = [];
+  const walk = (nodes, depth) => (nodes || []).forEach(node => {
+    const score = node.is_node === 1 ? ` · ${node.score ?? 0} 分` : '';
+    const desc = node.is_node === 1 && node.target_desc ? ` · ${node.target_desc}` : '';
+    lines.push(`${'  '.repeat(depth)}${node.is_node === 1 ? '·' : '▸'} ${node.target_name || node.target_id}${score}${desc}`);
+    walk(node.children, depth + 1);
+  });
+  walk(info.targets, 0);
+  lines.slice(0, Math.max(1, height - 13)).forEach((line, i) => canvas.text(x, 10 + i, clip(line, contentWidth), t.dim));
+  if (!lines.length) canvas.text(x, 10, '接口未返回指标明细', t.dim);
+  canvas.text(x, height - 5, 'Esc/b 返回考评详情', t.dim, null, false, contentWidth);
+  canvas.text(x, height - 3, app.message, t.good, null, false, contentWidth);
+  return canvas.output();
+}
+
 function renderMoralTemplateEdit(app, canvas, t, x, contentWidth, height) {
   const edit = app.moralTemplateEdit;
   const rows = app.moralTemplateRows();
@@ -627,6 +712,9 @@ function renderBrowse(app, width = 100, height = 30) {
     if (app.moralEdit) return renderMoralEdit(app, canvas, t, x, contentWidth, height);
     if (app.moralTemplateEdit) return renderMoralTemplateEdit(app, canvas, t, x, contentWidth, height);
     if (app.moralSettingsEdit) return renderMoralSettingsEdit(app, canvas, t, x, contentWidth, height);
+    if (app.moralEvaluateClassDetail) return renderMoralEvaluateClassDetail(app, canvas, t, x, contentWidth, height);
+    if (app.moralEvaluateDetail) return renderMoralEvaluateDetail(app, canvas, t, x, contentWidth, height);
+    if (app.moralEvaluateEdit) return renderMoralEvaluateEdit(app, canvas, t, x, contentWidth, height);
     // 讲义内容选择器覆盖列表区
     if (app.browsePage === 'handouts' && app.handoutPicker) return renderHandoutPicker(app, canvas, t, x, width, height);
     // 讲义结果 / 分享 / 复制移动 / 发送 / 章节 / 编辑 / 详情覆盖列表区
@@ -708,6 +796,7 @@ function renderBrowse(app, width = 100, height = 30) {
   }
   if (app.browsePage === 'moral-templates') canvas.text(x, height - 3, `n 新建 · e 编辑 · m 删除（需确认） · ${app.message}`, t.good);
   else if (app.browsePage === 'moral-praise') canvas.text(x, height - 3, `n 新建 · e 编辑 · d 删除（需确认） · ${app.message}`, t.good);
+  else if (app.browsePage === 'moral') canvas.text(x, height - 3, `n 新建录入 · e 编辑 · Enter/v 详情 · ${app.message}`, t.good);
   else if (app.browsePage === 'moral-settings') canvas.text(x, height - 3, `e/Enter 编辑设置 · ${app.message}`, t.good);
   else canvas.text(x, height - 3, app.message, t.good);
   canvas.text(x, height - 2, '来源：静态抓包研究的讲义/作业/考试/课堂分析/德育接口', t.muted);

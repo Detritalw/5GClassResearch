@@ -793,6 +793,65 @@ class FeatureStore {
     return this.moralEvaluations;
   }
 
+  async loadMoralEvaluateEdit(eid = 0, date = '') {
+    const data = await this.client.request('/moral/evaluate/edit/', { params: { eid: Number(eid) || 0, date } });
+    const info = data && typeof data === 'object' ? data : {};
+    return {
+      eid: Number(info.eid) || 0,
+      name: info.e_name || '',
+      date: info.date || date,
+      tmpName: info.tmp_name || '',
+      tmpId: Number(info.tmp_id) || 0,
+      tmpStatus: Number(info.tmp_status) || 0,
+      pwNum: Number(info.pw_num) || 0,
+      targets: Array.isArray(info.target_list) ? info.target_list : [],
+      classes: Array.isArray(info.grade_cls_list) ? info.grade_cls_list : [],
+      details: Array.isArray(info.e_detail_list) ? info.e_detail_list : [],
+    };
+  }
+
+  async loadMoralEvaluateDetail(eid) {
+    if (!Number(eid)) throw new ApiError('请选择考评记录');
+    const data = await this.client.request('/moral/evaluate/detail/', { params: { eid: Number(eid) } });
+    const info = data && typeof data === 'object' ? data : {};
+    return {
+      eid: Number(eid),
+      name: info.e_name || '',
+      type: Number(info.type) || 0,
+      date: info.date || '',
+      tmpName: info.tmp_name || '',
+      pwNum: Number(info.pw_num) || 0,
+      classes: Array.isArray(info.cls_list) ? info.cls_list : [],
+      targets: Array.isArray(info.target_list) ? info.target_list : [],
+    };
+  }
+
+  async loadMoralEvaluateClassDetail(eid, clsId) {
+    if (!Number(eid) || !Number(clsId)) throw new ApiError('请选择考评记录与班级');
+    const data = await this.client.request('/moral/evaluate/cls_detail/', { params: { eid: Number(eid), cls_id: Number(clsId) } });
+    const info = data && typeof data === 'object' ? data : {};
+    return {
+      date: info.date || '',
+      type: Number(info.type) || 0,
+      sumScore: info.sum_score === undefined || info.sum_score === null ? '' : info.sum_score,
+      targets: Array.isArray(info.target_list) ? info.target_list : [],
+    };
+  }
+
+  async saveMoralEvaluate(entry) {
+    const eid = Number(entry?.eid) || 0;
+    const name = String(entry?.name || '').trim();
+    const details = (Array.isArray(entry?.details) ? entry.details : []).map(item => ({
+      cls_id: Number(item.cls_id) || 0,
+      target_id: Number(item.target_id) || 0,
+      score: Number(item.score) || 0,
+      desc: String(item.desc || ''),
+    }));
+    if (!name) throw new ApiError('考评名称不能为空');
+    if (!details.length || details.some(item => !item.cls_id || !item.target_id)) throw new ApiError('请填写至少一个班级的指标分数');
+    return this.client.request('/moral/evaluate/save/', { body: { eid, e_name: name, e_detail_list: details } });
+  }
+
   async loadMoralTemplates({ name = '', curPage = 1, perPage = 10 } = {}) {
     const data = await this.client.request('/moral/temp/list/', { params: { name, cur_page: curPage, per_page: perPage } });
     this.moralTemplates = checkedArray(data, 'tmp_list', '德育模板列表');

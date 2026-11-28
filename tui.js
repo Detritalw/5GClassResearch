@@ -122,6 +122,10 @@ class App {
     this.moralTemplateEdit = null;
     // 德育设置：日/周/月命名串与授权教师。
     this.moralSettingsEdit = null;
+    // 德育考评录入：班级 × 叶子指标 的分数网格。
+    this.moralEvaluateEdit = null;
+    // 德育考评班级明细：从详情页的班级行下钻，只读。
+    this.moralEvaluateClassDetail = null;
     // 账号切换：本机保存的多个登录账号，U 打开；添加账号会进入登录界面。
     this.accountPicker = null;
     this.exitOutcome = null;
@@ -470,6 +474,8 @@ class App {
       if (hit?.action === 'handout-page') return this.changeHandoutPage(hit.data);
       if (hit?.action === 'account-open') return this.openAccountPicker();
       if (hit?.action === 'main-tab') return this.openMainTab(hit.data);
+      if (hit?.action === 'moral-eval-row') { if (this.moralEvaluateEdit) this.moralEvaluateEdit.classIndex = hit.data; }
+      if (hit?.action === 'moral-eval-class-row' && this.moralEvaluateDetail) { this.moralEvaluateDetail.index = hit.data; return true; }
       if (hit?.action === 'browse-row') { if (this.rosterTool) { if (this.rosterTool.importPicker) this.rosterTool.importPicker[this.rosterTool.importPicker.field === 'grade' ? 'gradeIndex' : 'classIndex'] = hit.data; else this.rosterTool.index = hit.data; } else this.browseIndex = hit.data; }
       if (hit?.action === 'browse-back') { this.page = 'score'; this.message = '返回学生评分'; }
       if (hit?.action === 'browse-key') return this.handle(hit.data, {});
@@ -714,6 +720,16 @@ class App {
             this.moralTemplateEdit.addTarget = null;
           }
           this.message = `指标「${action.entry.name}」已新增，ID ${result.targetId}`;
+        });
+      }
+      if ((str === 'y' || str === 'Y') && this.confirmAction.type === 'moral-evaluate-save') {
+        const action = this.confirmAction; this.confirmAction = null;
+        return this.operation(async () => {
+          await this.features.saveMoralEvaluate(action.entry);
+          this.moralEvaluateEdit = null;
+          await this.features.loadMoralEvaluations({ teaId: await this.features.loadTeacherId() });
+          this.browseIndex = 0;
+          this.message = '德育考评已保存';
         });
       }
       if ((str === 'y' || str === 'Y') && this.confirmAction.type === 'moral-settings-save') {
@@ -1342,9 +1358,15 @@ class App {
   async handleBrowse(str, key = {}) {
     if (this.busy) return true;
     if (this.rosterTool) return this.handleRosterTool(str, key);
+    if (this.moralEvaluateClassDetail) {
+      if (key.name === 'escape' || str === 'b') { this.moralEvaluateClassDetail = null; this.message = '返回考评详情'; return true; }
+      return true;
+    }
+    if (this.moralEvaluateDetail) return this.handleMoralEvaluateDetail(str, key);
     if (this.moralEdit) return this.handleMoralEdit(str, key);
     if (this.moralTemplateEdit) return this.handleMoralTemplateEdit(str, key);
     if (this.moralSettingsEdit) return this.handleMoralSettingsEdit(str, key);
+    if (this.moralEvaluateEdit) return this.handleMoralEvaluateEdit(str, key);
     const rows = this.browseRows;
     // ===== 讲义编辑流 =====
     if (this.handoutResultView) return this.handleHandoutResult(str, key);
@@ -1431,6 +1453,12 @@ class App {
       this.handoutStatus = ({ 2: 1, 1: 0, 0: 2 })[this.handoutStatus] ?? 2;
       this.handoutPage = 1;
       return this.loadBrowsePage();
+    }
+    else if (this.browsePage === 'moral') {
+      const row = rows[this.browseIndex];
+      if (str === 'n') return this.openMoralEvaluateEditor(null);
+      if (str === 'e') return this.openMoralEvaluateEditor(row);
+      if (str === 'v' || key.name === 'return' || key.name === 'enter') return this.openMoralEvaluateDetail(row);
     }
     else if (this.browsePage === 'moral-templates') {
       const row = rows[this.browseIndex];
@@ -1774,6 +1802,125 @@ class App {
         entry: { daySet: edit.daySet, weekSet: edit.weekSet, moonSet: edit.moonSet, teaIds: [...edit.selected] },
       };
       this.message = `确认保存德育设置？将授权 ${edit.selected.size} 名教师，可能影响全校考评命名与权限，按 y 确认 / n 取消`;
+      return true;
+    }
+    return true;
+  }
+
+  // ===== 德育考评录入（网页 moral_education/assessment_add）=====
+  // 网页按“当前指标 × 各班”或“当前班级 × 各叶子指标”提交一批单元格；这里用同一张网格。
+  async openMoralEvaluateEditor(row = null) {
+    if (!this.live) { this.message = '测试模式不能录入德育考评'; return true; }
+    return this.operation(async () => {
+      const today = new Date().toISOString().slice(0, 10);
+      const info = await this.features.loadMoralEvaluateEdit(row?.eid || 0, row?.date || today);
+      if (row?.eid && !info.tmpStatus && info.eid === 0) { this.message = '未找到考评记录'; return; }
+      // 网页新建录入前先探测 tmp_status=1；否则只提示启用模板，不进入录入页。
+      if (!row?.eid && info.tmpStatus !== 1) { this.message = '请前往德育模板启用模板后录入数据'; return true; }
+      const leaves = [];
+      const collect = nodes => (nodes || []).forEach(node => {
+        if (node?.is_node === 1 || !node?.children?.length) leaves.push(node);
+        collect(node?.children);
+      });
+      collect(info.targets);
+      const classes = [];
+      const walkClasses = nodes => (nodes || []).forEach(node => {
+        if (Number(node.cls_id)) classes.push(node);
+        walkClasses(node.children);
+      });
+      walkClasses(info.classes);
+      if (!leaves.length) { this.message = '当前模板没有可用指标，请先在德育模板中配置'; return true; }
+      if (!classes.length) { this.message = '当前没有可录入的班级'; return true; }
+      const cells = classes.map(cls => leaves.map(target => {
+        const hit = info.details.find(item => Number(item.cls_id) === Number(cls.cls_id) && Number(item.target_id) === Number(target.target_id));
+        // dirty 标记用户改过的单元格：清空后提交 0，未触碰的空单元格不提交，避免误清零服务端已有分数。
+        return { score: hit ? String(hit.score ?? '') : '', desc: hit?.desc || '', dirty: false };
+      }));
+      this.moralEvaluateEdit = {
+        eid: info.eid, name: info.name, date: info.date || today, tmpName: info.tmpName, tmpStatus: info.tmpStatus,
+        leaves, classes, cells, classIndex: 0, targetIndex: 0, field: 'grid', isNew: !info.eid,
+      };
+      this.message = `德育考评 · ${info.tmpName || '模板'} · 方向键移动 · Tab 切字段 · Enter 保存`;
+    });
+  }
+
+  async openMoralEvaluateDetail(row) {
+    if (!row?.eid) { this.message = '请先选择考评记录'; return true; }
+    return this.operation(async () => {
+      const info = await this.features.loadMoralEvaluateDetail(row.eid);
+      this.moralEvaluateClassDetail = null;
+      this.moralEvaluateDetail = { info, index: 0 };
+      this.message = `考评「${info.name || row.eid}」· ${info.date || ''} · ${info.classes.length} 个班级`;
+    });
+  }
+
+  // 详情页的班级行下钻：网页 ClassDetails 对话框，读取树形指标分与备注。
+  async openMoralEvaluateClassDetail() {
+    const view = this.moralEvaluateDetail;
+    const cls = view?.info?.classes?.[view.index];
+    if (!cls) { this.message = '请先选择班级'; return true; }
+    return this.operation(async () => {
+      const info = await this.features.loadMoralEvaluateClassDetail(view.info.eid, cls.cls_id);
+      this.moralEvaluateClassDetail = { info, clsName: cls.cls_name || String(cls.cls_id), rank: cls.rank };
+      this.message = `${cls.cls_name || cls.cls_id} · 合计 ${info.sumScore ?? '-'} · ${info.targets.length} 个顶层指标`;
+    });
+  }
+
+  handleMoralEvaluateDetail(str, key = {}) {
+    const view = this.moralEvaluateDetail;
+    if (key.name === 'escape' || str === 'b') { this.moralEvaluateDetail = null; this.message = '返回德育考评列表'; return true; }
+    if (key.name === 'up' || str === 'k') { view.index = Math.max(0, view.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { view.index = Math.min(Math.max(0, view.info.classes.length - 1), view.index + 1); return true; }
+    if (str === 'v' || key.name === 'return' || key.name === 'enter') return this.openMoralEvaluateClassDetail();
+    return true;
+  }
+
+  handleMoralEvaluateEdit(str, key = {}) {
+    const edit = this.moralEvaluateEdit;
+    if (key.name === 'escape') { this.moralEvaluateEdit = null; this.message = '已退出德育考评录入'; return true; }
+    const fields = ['name', 'grid', 'desc'];
+    if (key.name === 'tab') { edit.field = fields[(fields.indexOf(edit.field) + 1) % fields.length]; return true; }
+    if (key.name === 'backspace') {
+      if (edit.field === 'name') { edit.name = edit.name.slice(0, -1); return true; }
+      const cell = edit.cells[edit.classIndex]?.[edit.targetIndex];
+      if (!cell) return true;
+      cell.dirty = true;
+      if (edit.field === 'grid') cell.score = cell.score.slice(0, -1);
+      else cell.desc = cell.desc.slice(0, -1);
+      return true;
+    }
+    if (edit.field === 'name') {
+      if (str && str.length === 1 && [...edit.name].length < 30) edit.name += str;
+    } else if (edit.field === 'desc') {
+      const cell = edit.cells[edit.classIndex]?.[edit.targetIndex];
+      if (cell && str && str.length === 1 && [...cell.desc].length < 20) { cell.desc += str; cell.dirty = true; }
+    } else {
+      if (key.name === 'up' || str === 'k') edit.classIndex = Math.max(0, edit.classIndex - 1);
+      else if (key.name === 'down' || str === 'j') edit.classIndex = Math.min(edit.classes.length - 1, edit.classIndex + 1);
+      else if (key.name === 'left' || str === 'h') edit.targetIndex = Math.max(0, edit.targetIndex - 1);
+      else if (key.name === 'right' || str === 'l') edit.targetIndex = Math.min(edit.leaves.length - 1, edit.targetIndex + 1);
+      else if (/^[0-9.]$/.test(str)) {
+        const cell = edit.cells[edit.classIndex]?.[edit.targetIndex];
+        if (cell && cell.score.length < 6) { cell.score += str; cell.dirty = true; }
+      } else if (str === '-') {
+        const cell = edit.cells[edit.classIndex]?.[edit.targetIndex];
+        if (cell) { cell.score = cell.score.startsWith('-') ? cell.score.slice(1) : `-${cell.score}`; cell.dirty = true; }
+      }
+    }
+    if (key.name === 'return' || key.name === 'enter') {
+      const details = [];
+      edit.cells.forEach((row, classIndex) => row.forEach((cell, targetIndex) => {
+        // 与网页一致：提交本批已有分数的单元格；显式清空的单元格提交 0，未触碰的空格不发送。
+        if (!cell.dirty && cell.score === '' && !cell.desc) return;
+        details.push({
+          cls_id: Number(edit.classes[classIndex]?.cls_id),
+          target_id: Number(edit.leaves[targetIndex]?.target_id),
+          score: Number(cell.score) || 0,
+          desc: cell.desc,
+        });
+      }));
+      this.confirmAction = { type: 'moral-evaluate-save', entry: { eid: edit.eid, name: edit.name, details } };
+      this.message = `确认保存考评「${edit.name}」· ${details.length} 个单元格？按 y 确认 / n 取消`;
       return true;
     }
     return true;
@@ -2870,7 +3017,9 @@ class App {
       || this.handoutCatalogDialog || this.handoutSharePicker || this.handoutResultView
       || this.taskChapterPicker || this.taskDetail || this.examDetail || this.objectResultView || this.publishPicker
       || this.moveChapterPicker || this.correctionView
-      || this.taskEdit || this.examEdit || this.editResourcePicker || this.scoreEditor);
+      || this.taskEdit || this.examEdit || this.editResourcePicker || this.scoreEditor
+      || this.moralEdit || this.moralTemplateEdit || this.moralSettingsEdit
+      || this.moralEvaluateEdit || this.moralEvaluateDetail || this.moralEvaluateClassDetail);
   }
 
   // 讲义发送对话框：网页 send_dialog 的三档收件（1 班级 / 2 小组 / 3 学生）。

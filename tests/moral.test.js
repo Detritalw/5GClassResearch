@@ -216,3 +216,135 @@ test('template and settings editors render within terminal bounds', async () => 
     assert.ok(lines.every(line => textWidth(line) <= width), `${width}x${height} settings edit`);
   }
 });
+
+function moralEvaluateApp() {
+  const requests = [];
+  const client = new ApiClient({ uid: '71', sessionid: 'moral-session', fetchImpl: async (url, options) => {
+    requests.push({ url, options });
+    let data;
+    switch (url.pathname) {
+      case '/moral/evaluate/list/': data = { evaluate_list: [{ eid: 6, e_name: '周考评', date: '2026-11-28' }] }; break;
+      case '/moral/evaluate/edit/': data = {
+        tmp_status: 1, eid: url.searchParams.get('eid') === '6' ? 6 : 0, e_name: '周考评', date: '2026-11-28', tmp_name: '纪律模板', tmp_id: 12, pw_num: 0,
+        target_list: [{ target_id: 100, target_name: '课堂', is_node: 0, children: [{ target_id: 101, target_name: '发言', is_node: 1, children: [] }, { target_id: 102, target_name: '纪律', is_node: 1, children: [] }] }],
+        grade_cls_list: [{ name: '七年级', children: [{ cls_id: 20, name: '一班' }, { cls_id: 21, name: '二班' }] }],
+        e_detail_list: [{ cls_id: 20, target_id: 101, score: 2, desc: '' }],
+      }; break;
+      case '/moral/evaluate/detail/': data = { e_name: '周考评', type: 1, date: '2026-11-28', tmp_name: '纪律模板', pw_num: 0, cls_list: [{ cls_id: 20, cls_name: '一班', sum_score: 2, rank: 1, target_list: [{ target_id: 101, score: 2 }, { target_id: 102, score: 0 }] }], target_list: [{ target_id: 101, target_name: '发言', target_score: 5 }, { target_id: 102, target_name: '纪律', target_score: 5 }] }; break;
+      case '/moral/evaluate/cls_detail/': data = {
+        date: '2026-11-28', type: 1, sum_score: 2,
+        target_list: [{ target_id: 100, target_name: '课堂', target_score: 0, is_node: 0, children: [{ target_id: 101, target_name: '发言', target_score: 5, is_node: 1, score: 2, target_desc: '积极', children: [] }] }],
+      }; break;
+      case '/moral/evaluate/save/': data = {}; break;
+      case '/tea/test/teaching/tea/info/': data = { tea_id: 71 }; break;
+      default: throw new Error(`unknown request ${url.pathname}`);
+    }
+    return { ok: true, json: async () => ({ response: 'ok', data }) };
+  } });
+  client.schoolId = 10;
+  const app = new App({ client, classes: new Map(), subjects: [] });
+  app.live = true;
+  app.features = new FeatureStore(client);
+  app.page = 'browse';
+  app.browsePage = 'moral';
+  app.onChange = () => {};
+  return { app, requests };
+}
+
+test('moral evaluate editor loads template grid and posts only filled cells after confirmation', async () => {
+  const { app, requests } = moralEvaluateApp();
+  await app.features.loadMoralEvaluations({ teaId: 71 });
+  await app.handle('e');
+  assert.ok(app.moralEvaluateEdit, 'editor should open');
+  assert.equal(app.moralEvaluateEdit.leaves.length, 2);
+  assert.equal(app.moralEvaluateEdit.classes.length, 2);
+  assert.equal(app.moralEvaluateEdit.cells[0][0].score, '2');
+  await app.handle('', { name: 'down' });
+  await app.handle('1');
+  await app.handle('', { name: 'return' });
+  assert.equal(app.confirmAction?.type, 'moral-evaluate-save');
+  assert.equal(app.confirmAction.entry.details.length, 2);
+  await app.handle('y');
+  const save = requests.find(item => item.url.pathname === '/moral/evaluate/save/');
+  const body = JSON.parse(save.options.body);
+  assert.equal(body.eid, 6);
+  assert.equal(body.e_name, '周考评');
+  assert.deepEqual(body.e_detail_list, [
+    { cls_id: 20, target_id: 101, score: 2, desc: '' },
+    { cls_id: 21, target_id: 101, score: 1, desc: '' },
+  ]);
+  assert.equal(body.date, undefined);
+  assert.equal(body.tmp_id, undefined);
+});
+
+test('new moral evaluate is blocked when template is not enabled', async () => {
+  const { app, requests } = moralEvaluateApp();
+  const original = app.features.client.request.bind(app.features.client);
+  app.features.client.request = async (path, options) => {
+    if (path === '/moral/evaluate/edit/') return { tmp_status: 0, eid: 0, target_list: [], grade_cls_list: [], e_detail_list: [] , tmp_name: '未启用模板' };
+    return original(path, options);
+  };
+  await app.features.loadMoralEvaluations({ teaId: 71 });
+  await app.handle('n');
+  assert.equal(app.moralEvaluateEdit, null);
+  assert.match(app.message, /启用模板/);
+  assert.equal(requests.filter(item => item.url.pathname === '/moral/evaluate/save/').length, 0);
+});
+
+test('cleared evaluate cell posts zero and untouched cells stay out of the body', async () => {
+  const { app, requests } = moralEvaluateApp();
+  await app.features.loadMoralEvaluations({ teaId: 71 });
+  await app.handle('e');
+  // 一班/发言 原值 2，退格清空后应提交 0；二班/发言 未触碰且为空，不应提交。
+  await app.handle('', { name: 'backspace' });
+  await app.handle('', { name: 'return' });
+  assert.equal(app.confirmAction?.type, 'moral-evaluate-save');
+  await app.handle('y');
+  const save = requests.find(item => item.url.pathname === '/moral/evaluate/save/');
+  const body = JSON.parse(save.options.body);
+  assert.deepEqual(body.e_detail_list, [{ cls_id: 20, target_id: 101, score: 0, desc: '' }]);
+});
+
+test('moral evaluate detail drills into class tree with cls_detail and Esc steps back', async () => {
+  const { app, requests } = moralEvaluateApp();
+  await app.features.loadMoralEvaluations({ teaId: 71 });
+  await app.handle('v');
+  assert.ok(app.moralEvaluateDetail);
+  await app.handle('', { name: 'return' });
+  const call = requests.find(item => item.url.pathname === '/moral/evaluate/cls_detail/');
+  assert.ok(call, 'cls_detail should be requested');
+  assert.equal(call.url.searchParams.get('eid'), '6');
+  assert.equal(call.url.searchParams.get('cls_id'), '20');
+  assert.ok(app.moralEvaluateClassDetail);
+  assert.equal(app.moralEvaluateClassDetail.clsName, '一班');
+  assert.equal(app.moralEvaluateClassDetail.info.targets.length, 1);
+  for (const [width, height] of [[64, 20], [80, 24], [120, 36]]) {
+    const lines = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '').split('\r\n');
+    assert.ok(lines.every(line => textWidth(line) <= width), `${width}x${height} class detail`);
+  }
+  await app.handle('', { name: 'escape' });
+  assert.equal(app.moralEvaluateClassDetail, null);
+  assert.ok(app.moralEvaluateDetail, 'Esc returns to detail, not list');
+  await app.handle('', { name: 'escape' });
+  assert.equal(app.moralEvaluateDetail, null);
+});
+
+test('moral evaluate detail renders class scores within terminal bounds', async () => {
+  const { app } = moralEvaluateApp();
+  await app.features.loadMoralEvaluations({ teaId: 71 });
+  await app.handle('v');
+  assert.ok(app.moralEvaluateDetail);
+  for (const [width, height] of [[64, 20], [80, 24], [120, 36]]) {
+    const lines = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '').split('\r\n');
+    assert.ok(lines.every(line => textWidth(line) <= width), `${width}x${height} evaluate detail`);
+  }
+  await app.handle('', { name: 'escape' });
+  assert.equal(app.moralEvaluateDetail, null);
+  await app.handle('n');
+  for (const [width, height] of [[64, 20], [80, 24], [120, 36]]) {
+    const lines = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '').split('\r\n');
+    assert.ok(lines.every(line => textWidth(line) <= width), `${width}x${height} evaluate edit`);
+  }
+  await app.handle('', { name: 'escape' });
+  assert.equal(app.moralEvaluateEdit, null);
+});
