@@ -28,6 +28,7 @@ class FeatureStore {
     this.classroomInfo = null;
     this.onlineStudents = [];
     this.classroomWorkspace = null;
+    this.classroomContext = null;
     this.classroomHandouts = [];
     this.classroomTasks = [];
     this.classroomExams = [];
@@ -59,6 +60,7 @@ class FeatureStore {
     this.classroomLive = { active: null, results: null, ranking: [], analysis: null, tools: [], assistant: null, aiActive: false, pollError: '' };
     this.classroomClosed = false;
     this.classroomDate = '';
+    this.classroomContext = null;
   }
 
   async loadTeacherId() {
@@ -107,7 +109,9 @@ class FeatureStore {
       params: { class_id: classId, subject_id: subjectId, lesson_id: lessonId || 0, date: date || new Date().toISOString().slice(0, 10), study_type: studyType ?? 0, object_id: objectId || 0, ip_ads: ipAds || 'null' },
       body: { tea_client_id: teaClient },
     });
+    this.classroomTeaClientId = teaClient;
     if (!data?.info || typeof data.info !== 'object') throw new ApiError('课堂工作台响应缺少 info');
+    this.classroomContext = { classId: Number(classId), subjectId: Number(subjectId), teaClientId: teaClient };
     this.classroomWorkspace = data;
     this.classroomInfo = data.info;
     this.classroomDate = data.info.date_time || date || new Date().toISOString().slice(0, 10);
@@ -120,6 +124,25 @@ class FeatureStore {
     // 初始化后直接作为名册展示，按 r 再拉 /inlesson/online/stu/list/ 刷新。
     if (Array.isArray(data.info.stu_list)) this.onlineStudents = data.info.stu_list;
     return data;
+  }
+
+  async loadClassroomDate(date) {
+    const info = this.classroomInfo;
+    const context = this.classroomContext;
+    if (!info?.lesson_id || !context?.classId || !context.subjectId) throw new ApiError('课堂回看缺少课堂、班级或学科 ID');
+    const previous = { workspace: this.classroomWorkspace, info: this.classroomInfo, students: this.onlineStudents, handouts: this.classroomHandouts, tasks: this.classroomTasks, exams: this.classroomExams, permissions: this.classroomPermissions, date: this.classroomDate, context: this.classroomContext, teaClientId: this.classroomTeaClientId, closed: this.classroomClosed };
+    try {
+      const data = await this.loadClassroomWorkspace({
+        classId: context.classId, subjectId: context.subjectId, lessonId: Number(info.lesson_id),
+        date, studyType: 0, objectId: 0, ipAds: 'null', teaClientId: context.teaClientId,
+      });
+      if (Number(data.info.lesson_id) !== Number(info.lesson_id)) throw new ApiError('回看响应课堂 ID 不匹配，已停止更新');
+      this.classroomDate = data.info.date_time || date;
+      return data;
+    } catch (error) {
+      Object.assign(this, { classroomWorkspace: previous.workspace, classroomInfo: previous.info, onlineStudents: previous.students, classroomHandouts: previous.handouts, classroomTasks: previous.tasks, classroomExams: previous.exams, classroomPermissions: previous.permissions, classroomDate: previous.date, classroomContext: previous.context, classroomTeaClientId: previous.teaClientId, classroomClosed: previous.closed });
+      throw error;
+    }
   }
 
   async loadClassroomRank(lessonId, classId = 0, subjectId = 0) {
@@ -196,11 +219,58 @@ class FeatureStore {
     return this.classroomLive.assistant;
   }
 
+  async getClassroomHandoutInfo(objectId, lessonId) {
+    if (!objectId || !lessonId) throw new ApiError('读取课堂讲义缺少讲义或课堂 ID');
+    const data = await this.client.request('/tea/test/classroom/get/handouts/info/', { params: { object_id: objectId, lesson_id: lessonId } });
+    if (!data || typeof data !== 'object') throw new ApiError('课堂讲义详情响应格式不符合预期');
+    return data;
+  }
+
+  async getClassroomHandoutPreviewToken(fileUrl) {
+    let parsed;
+    try { parsed = new URL(fileUrl); } catch { throw new ApiError('讲义文件链接无效'); }
+    if (parsed.protocol !== 'https:' || parsed.hostname !== 'file.5gzhike.com') throw new ApiError('仅支持课堂讲义文件 CDN 地址');
+    const filePath = parsed.pathname.replace(/^\//, '');
+    const fileName = filePath.split('/').pop();
+    if (!filePath || !fileName) throw new ApiError('讲义文件路径无效');
+    return this.getPreviewToken(filePath, fileName);
+  }
+
   async makeClassroomAnalysis(lessonId) {
     if (!lessonId || this.classroomClosed) throw new ApiError('生成课堂分析缺少有效课堂 ID');
     const data = await this.client.request('/tea/test/inlesson/make_lesson_analysis/', { body: { lesson_id: lessonId } });
     this.classroomLive.analysis = data && typeof data === 'object' ? data : null;
     return data;
+  }
+
+  async loadClassroomDraw({ classId, objectId, materialId }) {
+    const params = { class_id: String(classId), object_id: String(objectId), object_type: '3', material_type: 2, material_id: String(materialId) };
+    const [students, draw] = await Promise.all([
+      this.client.request('/tea/test/draw/get_stu_list/', { body: params }),
+      this.client.request('/tea/test/draw/get/', { body: params }),
+    ]);
+    this.classroomLive.drawStudents = Array.isArray(students) ? students : [];
+    this.classroomLive.draw = draw && typeof draw === 'object' ? draw : null;
+    return this.classroomLive.draw;
+  }
+
+  async getPreviewToken(filePath, fileName) {
+    return this.client.request('/public/get_preview_token/', { publicApi: true, body: { file_path: filePath, file_name: fileName } });
+  }
+
+  async refreshPreviewToken(accessToken, refreshToken) {
+    return this.client.request('/public/refresh_preview_token/', { publicApi: true, body: { access_token: accessToken, refresh_token: refreshToken } });
+  }
+
+  async getOssToken() {
+    return this.client.request('/public/get_oss_token/', { publicApi: true });
+  }
+
+  async uploadPhotoAnswerFile(filePath) {
+    const { readPhotoPng, uploadPhotoPng } = require('./oss-upload');
+    const buffer = await readPhotoPng(filePath);
+    const credentials = await this.getOssToken();
+    return uploadPhotoPng(credentials, buffer);
   }
 
   async finishClassroomMaterial({ objectId, lessonId, fileType = -1 }) {

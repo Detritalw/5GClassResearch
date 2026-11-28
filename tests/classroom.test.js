@@ -35,6 +35,10 @@ function fixture() {
       case '/tea/test/inlesson/make_lesson_analysis/': data = ''; break;
       case '/tea/test/inlesson/down/': data = ''; break;
       case '/tea/test/classroom/handouts/send_material/end/': data = ''; break;
+      case '/tea/test/classroom/get/handouts/info/': data = { object_id: 538596, name: '公开课讲义', book_name: '必修4', q_list: [{ resource_type: 2, q_id: 966917, file_url: 'https://file.5gzhike.com/zy/lesson.pptx' }] }; break;
+      case '/tea/test/draw/get_stu_list/': data = []; break;
+      case '/tea/test/draw/get/': data = { draw_data: { page_1: [] } }; break;
+      case '/public/get_preview_token/': data = { access_token: 'access', refresh_token: 'refresh', weboffice_url: 'https://office-cn-beijing.imm.aliyuncs.com/office/p/test' }; break;
       default: throw new Error(`unknown request ${url.pathname}`);
     }
     return { ok: true, json: async () => ({ response: 'ok', data }) };
@@ -133,6 +137,29 @@ test('refresh in workspace reloads the online list and reports counts', async ()
   assert.match(app.message, /共 1 人，在线 1 人/);
 });
 
+test('opening a classroom handout loads detail and draw snapshot before current material registration', async () => {
+  const { app, requests } = await started();
+  app.handle('c');
+  app.featureIndex = 0;
+  await app.handle('', { name: 'return' });
+  assert.equal(app.classroomView, 'handout-detail');
+  assert.match(app.features.classroomHandoutDetail.name, /公开课讲义/);
+  const pathSequence = requests.slice(-4).map(call => call.url.pathname);
+  assert.deepEqual(pathSequence, [
+    '/tea/test/classroom/get/handouts/info/',
+    '/tea/test/draw/get_stu_list/',
+    '/tea/test/draw/get/',
+    '/tea/test/classroom/handouts/send_material/end/',
+  ]);
+  assert.match(app.render(), /page_1/);
+  await app.handle('p');
+  assert.equal(app.confirmAction?.type, 'classroom-wps-preview');
+  await app.handle('y');
+  const preview = requests.find(call => call.url.pathname === '/public/get_preview_token/');
+  assert.deepEqual(JSON.parse(preview.options.body), { file_path: 'zy/lesson.pptx', file_name: 'lesson.pptx' });
+  assert.match(app.message, /WPS 预览链接已获取/);
+});
+
 test('workspace analysis still requires confirmation', async () => {
   const { app, requests } = await started();
   app.handle('a');
@@ -162,4 +189,52 @@ test('workspace mouse: view toggle, content tab and row click do not recreate cl
   app.mouse({ x: rowHit.x, y: rowHit.y, action: 'click' });
   assert.equal(app.confirmAction, null, 'row click must not start a new classroom');
   assert.equal(indexCalls(), before);
+});
+
+
+test('classroom date review reuses lesson context and tea client id', async () => {
+  const f = fixture();
+  await f.store.initialize();
+  const features = new FeatureStore(f.client);
+  await features.loadClassroomWorkspace({ classId: 39834, subjectId: 20, lessonId: 1024701, date: '2026-11-28', studyType: 0, objectId: 0, ipAds: 'null' });
+  const clientId = features.classroomContext.teaClientId;
+  f.client.fetchImpl = async (url, options) => {
+    f.requests.push({ url, options });
+    if (url.pathname === '/tea/test/classroom/index/') return { ok: true, json: async () => ({ response: 'ok', data: { info: { lesson_id: 1024701, class_id: 39834, date_time: '2026-11-27', stu_list: [] }, handouts_list: [], task_list: [], exam_list: [], permission: [] } }) };
+    throw new Error(`unexpected request ${url.pathname}`);
+  };
+  await features.loadClassroomDate('2026-11-27');
+  const call = f.requests.at(-1);
+  assert.equal(call.url.searchParams.get('lesson_id'), '1024701');
+  assert.equal(call.url.searchParams.get('class_id'), '39834');
+  assert.equal(call.url.searchParams.get('subject_id'), '20');
+  assert.equal(call.url.searchParams.get('date'), '2026-11-27');
+  assert.deepEqual(JSON.parse(call.options.body), { tea_client_id: clientId });
+  assert.equal(features.classroomDate, '2026-11-27');
+});
+
+test('classroom date review rolls back when response changes lesson id', async () => {
+  const f = fixture();
+  await f.store.initialize();
+  const features = new FeatureStore(f.client);
+  await features.loadClassroomWorkspace({ classId: 39834, subjectId: 20, lessonId: 1024701, date: '2026-11-28', studyType: 0, objectId: 0, ipAds: 'null' });
+  const original = features.classroomWorkspace;
+  f.client.fetch = async () => ({ ok: true, json: async () => ({ response: 'ok', data: { info: { lesson_id: 999, class_id: 39834, stu_list: [] }, handouts_list: [], task_list: [], exam_list: [], permission: [] } }) });
+  await assert.rejects(features.loadClassroomDate('2026-11-27'), /课堂 ID 不匹配/);
+  assert.equal(features.classroomWorkspace, original);
+  assert.equal(features.classroomInfo.lesson_id, 1024701);
+  assert.equal(features.classroomDate, '2026-11-28');
+});
+
+test('classroom date review restores the previous workspace after a request failure', async () => {
+  const f = fixture();
+  await f.store.initialize();
+  const features = new FeatureStore(f.client);
+  await features.loadClassroomWorkspace({ classId: 39834, subjectId: 20, lessonId: 1024701, date: '2026-11-28', studyType: 0, objectId: 0, ipAds: 'null' });
+  const original = features.classroomWorkspace;
+  f.client.fetch = async () => { throw new Error('network unavailable'); };
+  await assert.rejects(features.loadClassroomDate('2026-11-27'), /请求中断/);
+  assert.equal(features.classroomWorkspace, original);
+  assert.equal(features.classroomInfo.lesson_id, 1024701);
+  assert.equal(features.classroomDate, '2026-11-28');
 });

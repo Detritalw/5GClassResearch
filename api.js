@@ -25,7 +25,7 @@ class ApiClient {
   async request(path, { publicApi = false, apiHost = '', params = {}, body } = {}) {
     const origin = apiHost === 'ai' ? 'https://aiapi.5gzhike.com' : publicApi ? 'https://publicapi.5gzhike.com' : 'https://teaapi.5gzhike.com';
     const url = new URL(path, origin);
-    url.search = new URLSearchParams({ sessionid: this.sessionid || 'null', u: this.uid || 'null', device: '66666', login_client: '6', school_id: this.schoolId, from_xf: '0', uuid: this.uuid, ...params }).toString();
+    url.search = new URLSearchParams(apiHost === 'ai' ? params : { sessionid: this.sessionid || 'null', u: this.uid || 'null', device: '66666', login_client: '6', school_id: this.schoolId, from_xf: '0', uuid: this.uuid, ...params }).toString();
     const write = body !== undefined;
     let response, result;
     try {

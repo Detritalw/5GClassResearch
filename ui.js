@@ -224,25 +224,25 @@ function renderFeatures(app, width = 100, height = 30) {
     const info = app.features.classroomInfo || {};
     if (app.features.classroomWorkspace) {
       const online = Number(info.online_num) || 0;
-      canvas.text(x, 6, `${info.class_name || '课堂信息'} · 课堂 ID ${info.lesson_id ?? '-'} · 在线 ${online}/${info.total_num ?? '-'} · ${info.tea_name || ''}`, t.dim);
+      canvas.text(x, 6, `${info.class_name || '课堂信息'} · 课堂 ID ${info.lesson_id ?? '-'} · ${app.features.classroomDate || info.date_time || ''} · 在线 ${online}/${info.total_num ?? '-'} · ${info.tea_name || ''}`, t.dim);
       // 工作台视图切换：学生名册 / 课堂内容
       const studentsLabel = `${app.classroomView === 'students' ? '›' : ' '} [s 学生名册]`;
       const contentLabel = `${app.classroomView === 'content' ? '›' : ' '} [c 课堂内容]`;
-      if (app.classroomView === 'analysis') {
-        canvas.text(x, 7, `${studentsLabel}  ${contentLabel}  › 课堂分析`, t.accent);
-      } else {
-        canvas.text(x, 7, studentsLabel + '  ' + contentLabel, app.classroomView === 'students' ? t.accent : t.good);
-      }
-      app.hits.push({ x, y: 7, w: textWidth(studentsLabel), h: 1, action: 'classroom-view', data: 's' });
-      app.hits.push({ x: x + textWidth(studentsLabel) + 2, y: 7, w: textWidth(contentLabel), h: 1, action: 'classroom-view', data: 'c' });
+      const primaryNav = app.classroomView === 'analysis' ? clip(`${studentsLabel}  ${contentLabel}  › 课堂分析`, canvas.width - x - 2) : clip(studentsLabel + '  ' + contentLabel, canvas.width - x - 2);
+      canvas.text(x, 7, primaryNav, app.classroomView === 'analysis' ? t.accent : app.classroomView === 'students' ? t.accent : t.good);
+      app.hits.push({ x, y: 7, w: Math.min(textWidth(studentsLabel), textWidth(primaryNav)), h: 1, action: 'classroom-view', data: 's' });
+      const contentHitX = x + textWidth(studentsLabel) + 2;
+      if (contentHitX < x + textWidth(primaryNav)) app.hits.push({ x: contentHitX, y: 7, w: Math.min(textWidth(contentLabel), x + textWidth(primaryNav) - contentHitX), h: 1, action: 'classroom-view', data: 'c' });
       // 操作按钮右对齐，窄屏时按「结束课堂 > 生成分析 > 刷新」优先级从右往左排布，避免互相覆盖。
       let bx = canvas.width - 2;
-      for (const [label, action, data] of [['[x 结束课堂]', 'feature-key', 'x'], ['[a 生成分析]', 'feature-key', 'a'], ['[r 刷新学生]', 'classroom-refresh', null]]) {
-        const w = textWidth(label);
-        bx -= w;
-        if (bx <= x + textWidth(studentsLabel) + textWidth(contentLabel) + 6) break;
-        button(bx, 7, label, action, data);
-        bx -= 1;
+      if (canvas.width >= 100) {
+        for (const [label, action, data] of [['[x 结束课堂]', 'feature-key', 'x'], ['[a 生成分析]', 'feature-key', 'a'], ['[r 刷新学生]', 'classroom-refresh', null]]) {
+          const w = textWidth(label);
+          bx -= w;
+          if (bx <= x + textWidth(studentsLabel) + textWidth(contentLabel) + 6) break;
+          button(bx, 7, label, action, data);
+          bx -= 1;
+        }
       }
       const liveLabel = `${app.classroomView === 'live' ? '›' : ' '} [l 课中互动]`;
       const navX = x + textWidth(studentsLabel) + textWidth(contentLabel) + 5;
@@ -259,13 +259,13 @@ function renderFeatures(app, width = 100, height = 30) {
           app.hits.push({ x: cx, y: 8, w: textWidth(shown), h: 1, action: 'classroom-content-tab', data: id });
           cx += textWidth(shown) + 2;
         }
-        canvas.text(cx + 1, 8, app.classroomContentTab === 'handouts' ? 'e 结束选中讲义的下发（需确认）' : '内容来自课堂初始化响应', t.muted);
+        canvas.text(cx + 1, 8, app.classroomContentTab === 'handouts' ? 'Enter 打开讲义 · p WPS预览 · e 结束下发（需确认）' : '内容来自课堂初始化响应', t.muted);
         rows = app.classroomContentRows;
       } else if (app.classroomView === 'live') {
         const live = app.features.classroomLive || {};
         const permission = id => app.features.classroomPermissions.find(item => Number(item.id) === id)?.status === 1;
         let liveX = x;
-        for (const [label, action, data] of [['[p 点名]', 'classroom-key', 'p'], ['[z 抢答]', 'classroom-key', 'z'], ['[v 快速作答]', 'classroom-key', 'v'], ['[m 课堂排名]', 'classroom-key', 'm'], ['[i 教学工具]', 'classroom-key', 'i'], [`[g 吉仔助手 ${live.aiActive ? '结束' : '开始'}]`, 'classroom-key', 'g'], ['[e 结束工具]', 'classroom-key', 'e']]) {
+        for (const [label, action, data] of [['[p 点名]', 'classroom-key', 'p'], ['[z 抢答]', 'classroom-key', 'z'], ['[v 快速作答]', 'classroom-key', 'v'], ['[o 拍照作答]', 'classroom-key', 'o'], ['[m 课堂排名]', 'classroom-key', 'm'], ['[i 教学工具]', 'classroom-key', 'i'], [`[g 吉仔助手 ${live.aiActive ? '结束' : '开始'}]`, 'classroom-key', 'g'], ['[e 结束工具]', 'classroom-key', 'e']]) {
           const w = textWidth(label);
           if (liveX + w >= canvas.width - 1) break;
           button(liveX, 8, label, action, data);
@@ -283,7 +283,29 @@ function renderFeatures(app, width = 100, height = 30) {
         if (!permission(11)) canvas.text(x, 12, '学校尚未开通吉仔助手', t.muted);
         if (live.tools?.length) {
           live.tools.slice(0, 10).forEach((tool, idx) => canvas.text(x, 13 + idx, `${idx === app.featureIndex ? '›' : ' '} ${tool.subject_name} · ${tool.name} · ${tool.file_url}`, idx === app.featureIndex ? t.accent : t.dim));
+        } else if (live.assistant) {
+          canvas.text(x, 13, `吉仔助手：${live.assistant.name || live.assistant.assistant_name || ''}`, t.good);
+          canvas.text(x, 14, String(live.assistant.description || live.assistant.introduction || '').slice(0, 100), t.dim);
         } else if (!live.ranking.length) canvas.text(x, 9, '按 m 读取课堂排名，p/z/v 发起真实互动工具', t.dim);
+        if (live.active?.kind === 'photo') {
+          const students = live.results?.stu_list || [];
+          const submitted = students.filter(student => Number(student.status) === 1);
+          canvas.text(x, 10, `拍照作答 · 已提交 ${submitted.length}/${students.length} 人`, t.accent);
+          submitted.slice(0, 5).forEach((student, idx) => canvas.text(x, 11 + idx, `${student.stu_name} · ${student.answer?.image?.split('/').pop() || ''}`, t.dim));
+        }
+      } else if (app.classroomView === 'handout-detail') {
+        const detail = app.features.classroomHandoutDetail || {};
+        canvas.text(x, 8, `讲义：${detail.name || '-'} · ${detail.book_name || ''} · p 获取 WPS 预览令牌 · Esc 返回`, t.good);
+        const material = (detail.q_list || []).find(item => Number(item.resource_type) === 2);
+        if (material) canvas.text(x, 9, `PPT：${material.file_name || material.name || material.q_id || '-'} · ${material.file_url || ''}`, t.dim);
+        const pages = app.features.classroomHandoutDraw?.draw_data || {};
+        const pageNames = Object.keys(pages).sort((a,b) => Number(a.slice(5))-Number(b.slice(5)));
+        canvas.text(x, 10, `教师批注页：${pageNames.length ? pageNames.join('、') : '无'}`, t.accent);
+        pageNames.slice(0, 6).forEach((page, idx) => canvas.text(x, 11 + idx, `${page} · ${pages[page]?.length || 0} 笔`, t.dim));
+        const drawCount = pageNames.reduce((sum, page) => sum + (Array.isArray(pages[page]) ? pages[page].length : 0), 0);
+        canvas.text(x, 18, `学生批注：${(app.features.classroomLive.drawStudents || []).length} 人 · 教师整页笔画 ${drawCount}`, t.dim);
+        if (app.features.classroomPreviewToken?.weboffice_url) canvas.text(x, 19, clip(`WPS URL：${app.features.classroomPreviewToken.weboffice_url}`, contentWidth), t.good);
+        rows = [];
       } else if (app.classroomView === 'analysis') {
         const a = app.lessonAnalysisDetail || app.features.classroomLive.analysis;
         if (a) {
@@ -308,7 +330,11 @@ function renderFeatures(app, width = 100, height = 30) {
     const s = app.features.detail?.summary || {};
     canvas.text(x, 6, `累计 ${s.total_score ?? '-'} 分  加分 ${s.add_score ?? '-'}  扣分 ${s.deduct_score ?? '-'}  次数 ${s.evaluation_count ?? '-'}`, t.good);
   }
-  const rowY = app.featurePage === 'classroom' && app.classroomView === 'analysis' ? 12 : 9;
+  if (app.classroomPhotoPathInput !== null && app.page === 'features' && app.featurePage === 'classroom' && app.classroomView === 'live') {
+    const value = `${' '.repeat(1)}图片路径：${app.classroomPhotoPathInput}`;
+    canvas.text(x, 12, clip(value, contentWidth), t.accent);
+  }
+  const rowY = app.featurePage === 'classroom' && app.classroomView === 'analysis' ? 13 : 9;
   const visibleRows = Math.max(1, height - rowY - 3);
   const start = Math.max(0, Math.min(app.featureIndex - Math.floor(visibleRows / 2), Math.max(0, rows.length - visibleRows)));
   rows.slice(start, start + visibleRows).forEach((row, i) => {

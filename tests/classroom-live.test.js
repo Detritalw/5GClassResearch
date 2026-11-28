@@ -107,6 +107,53 @@ test('permission gate blocks tools and assistant writes until confirmed', async 
   assert.match(app.message, /未开通/);
 });
 
+test('photo answer accepts a local PNG path only after entering and confirming upload', async () => {
+  const { app, calls } = liveApp(path => {
+    if (path.endsWith('/public/get_oss_token/')) return { accesskeyid: 'id', accesskeysecret: 'secret', securitytoken: 'token', endpoint: 'oss-cn-beijing.aliyuncs.com', bucket: 'gxketang', oss_cdn: 'https://file.5gzhike.com/' };
+    if (path.endsWith('/screenshot/create/')) return { object_id: 888 };
+    if (path.endsWith('/screenshot/')) return { object_id: 888, status: 0, stu_list: [] };
+    return '';
+  });
+  const { mkdtemp, writeFile, rm } = require('node:fs/promises');
+  const os = require('node:os'); const path = require('node:path');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'photo-low-'));
+  const file = path.join(dir, 'answer.png');
+  await writeFile(file, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]));
+  app.features.uploadPhotoAnswerFile = async input => { assert.match(input, /^\/tmp\/photo-low-[^/]+\/answer\.png$/); return 'https://file.5gzhike.com/kt_tea_pc_online/screenshot/test.png'; };
+  try {
+    app.page = 'features'; app.featurePage = 'classroom'; app.classroomView = 'live';
+    await app.handle('o');
+    assert.equal(calls.some(call => call.path.endsWith('/get_oss_token/')), false);
+    assert.equal(app.classroomPhotoPathInput, '');
+    for (const char of file) await app.handle(char);
+    assert.equal(app.classroomPhotoPathInput, file);
+    await app.handle('', { name: 'return' });
+    await new Promise(resolve => setImmediate(resolve));
+    const create = calls.find(call => call.path.endsWith('/screenshot/create/'));
+    assert.deepEqual(create.body, { lesson_id: 99, q_type: 6, image_url: '', image_oss_url: 'https://file.5gzhike.com/kt_tea_pc_online/screenshot/test.png' });
+    assert.equal(app.features.classroomLive.active.kind, 'photo');
+    await app.handle('e'); await app.handle('y');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('draw reads use the captured POST body contract and retain read-only data', async () => {
+  const { app, calls } = liveApp(path => path.endsWith('/draw/get_stu_list/') ? [{ stu_id: 7 }] : path.endsWith('/draw/get/') ? { draw_data: { page_1: [[{ x: 10, y: 20, c: '#ff0000' }]] } } : '');
+  const draw = await app.features.loadClassroomDraw({ classId: 20, objectId: 501, materialId: 700 });
+  const get = calls.find(call => call.path.endsWith('/draw/get/'));
+  assert.deepEqual(get.body, { class_id: '20', object_id: '501', object_type: '3', material_type: 2, material_id: '700' });
+  assert.deepEqual(draw.draw_data.page_1[0][0], { x: 10, y: 20, c: '#ff0000' });
+  assert.deepEqual(app.features.classroomLive.drawStudents, [{ stu_id: 7 }]);
+});
+
+test('AI host requests use captured path and exclude teacher session query fields', async () => {
+  const { app, calls } = liveApp(path => path.endsWith('/assistant_info/') ? { info: { name: '吉仔助手', description: '课堂助手' } } : '');
+  const info = await app.features.loadAssistantInfo('数学');
+  const call = calls.find(item => item.path.endsWith('/assistant_info/'));
+  assert.equal(call.url.origin, 'https://aiapi.5gzhike.com');
+  assert.deepEqual(Object.fromEntries(call.url.searchParams), { assistant_name: '数学', default_assistant_id: '17' });
+  assert.equal(info.name, '吉仔助手');
+});
+
 test('classroom analysis response is retained and rendered', async () => {
   const report = { class_name: '一班', subject_name: '数学', lesson_long_obj: { H: 0, M: 35, S: 12 }, stu_num: 30, online_stu_num: 28, participation_score: 50, question_rate: 80, knowledge_rate: 70, participation_list: [{ stu_name: '林同学', value: 80 }] };
   const { app, calls } = liveApp(path => path.endsWith('/make_lesson_analysis/') ? report : '');

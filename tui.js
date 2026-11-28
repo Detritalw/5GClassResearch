@@ -38,6 +38,7 @@ class App {
     this.classroomPollBusy = false;
     this.classroomDrawPage = 1;
     this.classroomDraw = null;
+    this.classroomPhotoPathInput = null;
     this.classroomScoreSelection = new Set();
     this.classroomActionBusy = false;
     this.confirmAction = null;
@@ -577,10 +578,19 @@ class App {
   handle(str, key = {}) {
     if (key.ctrl && key.name === 'c') return false;
     if (this.busy) return !['q', 'Q'].includes(str);
+    if (this.classroomPhotoPathInput !== null && this.page === 'features' && this.featurePage === 'classroom' && this.features?.classroomWorkspace) return this.handleClassroomWorkspace(str, key);
     if (this.confirmAction) {
       if (str === 'y' || str === 'Y') {
         const action = this.confirmAction;
         this.confirmAction = null;
+        if (action.type === 'classroom-wps-preview') return this.operation(async () => {
+          const detail = this.features.classroomHandoutDetail;
+          const material = (detail?.q_list || []).find(item => Number(item.resource_type) === 2 && item.file_url);
+          if (!material) throw new Error('当前讲义没有可预览的 PPT 文件');
+          const token = await this.features.getClassroomHandoutPreviewToken(material.file_url);
+          this.features.classroomPreviewToken = token;
+          this.message = token?.weboffice_url ? `WPS 预览链接已获取：${token.weboffice_url}` : '令牌响应未包含 WPS 预览链接';
+        });
         return this.executeConfirmedAction(action);
       }
       if (str === 'n' || str === 'N' || key.name === 'escape') { this.confirmAction = null; this.message = '已取消操作。'; }
@@ -688,6 +698,10 @@ class App {
         this.classroomContentTab = 'handouts';
         this.features.classroomClosed = false;
         this.startClassroomPolling();
+        const assistantName = this.features.classroomInfo?.subject_name || this.store.subjects?.[this.subjectIndex];
+        if (assistantName && this.features.classroomPermissions.some(item => Number(item.id) === 11 && Number(item.status) === 1)) {
+          this.features.loadAssistantInfo(assistantName).catch(() => {});
+        }
         const online = Number(data.info.online_num) || 0;
         this.message = `课堂工作台已加载：${data.info.class_name || row.class_name || '当前班级'} · 课堂 ID ${data.info.lesson_id} · 在线 ${online}/${data.info.total_num ?? '-'}`;
       } else if (action.type === 'classroom-analysis') {
@@ -749,6 +763,33 @@ class App {
       } else if (action.type === 'classroom-rank') {
         await this.features.loadClassroomRank(this.features.classroomInfo.lesson_id);
         this.message = `课堂排名已更新：${this.features.classroomLive.ranking.length} 人`;
+      } else if (action.type === 'classroom-open-handout') {
+        const detail = await this.features.getClassroomHandoutInfo(action.objectId, action.lessonId);
+        this.features.classroomHandoutDetail = detail;
+        this.features.classroomHandoutDraw = null;
+        const material = (detail.q_list || []).find(item => Number(item.resource_type) === 2 && item.file_url);
+        if (material) {
+          const previousObjectId = Number(this.features.classroomCurrentHandoutId) || 0;
+          if (previousObjectId && previousObjectId !== Number(action.objectId)) {
+            await this.features.finishClassroomMaterial({ objectId: previousObjectId, lessonId: action.lessonId, fileType: -1 });
+          }
+          await this.features.loadClassroomDraw({ classId: this.features.classroomInfo.class_id, objectId: detail.object_id || action.objectId, materialId: material.q_id });
+          this.features.classroomHandoutDraw = this.features.classroomLive.draw;
+          await this.features.finishClassroomMaterial({ objectId: action.objectId, lessonId: action.lessonId, fileType: -1 });
+          this.features.classroomCurrentHandoutId = Number(action.objectId);
+          this.classroomView = 'handout-detail';
+          this.message = `课堂讲义已打开：${detail.name || action.objectId} · 批注只读展示`;
+        } else {
+          this.classroomView = 'handout-detail';
+          this.message = `课堂讲义详情已读取：${detail.name || action.objectId} · 未发现 PPT 资源`;
+        }
+      } else if (action.type === 'classroom-wps-preview') {
+        const detail = this.features.classroomHandoutDetail;
+        const material = (detail?.q_list || []).find(item => Number(item.resource_type) === 2 && item.file_url);
+        if (!material) throw new Error('当前讲义没有可预览的 PPT 文件');
+        const token = await this.features.getClassroomHandoutPreviewToken(material.file_url);
+        this.features.classroomPreviewToken = token;
+        this.message = token?.weboffice_url ? `WPS 预览链接已获取：${token.weboffice_url}` : '令牌响应未包含 WPS 预览链接';
       } else if (action.type === 'classroom-end') {
         this.stopClassroomPolling();
         await this.features.endClassroom(this.features.classroomInfo?.lesson_id, 0);
@@ -757,6 +798,11 @@ class App {
         this.features.classroomLive.aiActive = false;
         this.features.classroomLive.analysis = null;
         this.features.classroomWorkspace = null;
+        this.features.classroomContext = null;
+        this.features.classroomHandoutDetail = null;
+        this.features.classroomHandoutDraw = null;
+        this.features.classroomCurrentHandoutId = 0;
+        this.features.classroomPreviewToken = null;
         this.features.onlineStudents = [];
         this.features.classroomHandouts = [];
         this.features.classroomTasks = [];
@@ -951,7 +997,8 @@ class App {
   stopClassroomToolPolling() {
     const active = this.features?.classroomLive?.active;
     if (active?.timer) clearInterval(active.timer);
-    if (active) { active.timer = null; active.pollStopped = true; }
+    if (active?.timeoutTimer) clearTimeout(active.timeoutTimer);
+    if (active) { active.timer = null; active.timeoutTimer = null; active.pollStopped = true; }
   }
 
   startClassroomPolling() {
@@ -978,6 +1025,13 @@ class App {
   async startClassroomTool(kind, objectId, endType) {
     if (this.features.classroomLive.active && !['ranking'].includes(this.features.classroomLive.active.kind)) throw new Error('请先结束当前互动工具');
     const active = { kind, objectId, endType, startedAt: Date.now(), results: null, studentId: 0, pollBusy: false, ended: false, pollStopped: false };
+    if (kind === 'race') active.timeoutTimer = setTimeout(() => {
+      if (this.features.classroomLive.active !== active || active.ended) return;
+      this.stopClassroomToolPolling();
+      this.message = '抢答等待达到 120 秒上限，请按 e 结束';
+      this.onChange();
+    }, 120000);
+    active.timeoutTimer?.unref?.();
     this.features.classroomLive.active = active;
     this.classroomView = 'live';
     await this.classroomLiveTick();
@@ -2787,8 +2841,33 @@ class App {
 
   // 课堂工作台：s 学生名册 / c 课堂内容；内容子页 Tab 切换讲义/作业/考试/权限。
   async handleClassroomWorkspace(str, key = {}) {
+    if (this.classroomPhotoPathInput !== null) {
+      if (this.page !== 'features' || this.featurePage !== 'classroom' || this.classroomView !== 'live') { this.classroomPhotoPathInput = null; return true; }
+      if (key.name === 'escape') { this.classroomPhotoPathInput = null; this.message = '已取消拍照作答'; }
+      else if (key.name === 'return' || key.name === 'enter') {
+        const filePath = this.classroomPhotoPathInput.trim(); this.classroomPhotoPathInput = null;
+        if (!filePath) this.message = '图片路径不能为空';
+        else return this.operation(async () => {
+          this.classroomActionBusy = true;
+          try {
+            const imageOssUrl = await this.features.uploadPhotoAnswerFile(filePath);
+            const created = await this.features.createPhotoAnswer(this.features.classroomInfo.lesson_id, imageOssUrl, 6);
+            await this.startClassroomTool('photo', Number(created.object_id), 5);
+          } finally { this.classroomActionBusy = false; }
+        });
+      } else if (key.name === 'backspace') this.classroomPhotoPathInput = this.classroomPhotoPathInput.slice(0, -1);
+      else if (str && str.length === 1 && !/[\x00-\x1f\x7f]/.test(str) && this.classroomPhotoPathInput.length < 1024) this.classroomPhotoPathInput += str;
+      return true;
+    }
     const rows = this.featureRows;
     const active = this.features.classroomLive.active;
+    if (this.classroomView === 'live' && str === 'o') {
+      if (!this.live) { this.message = '测试模式不能上传课堂照片'; return true; }
+      if (this.classroomActionBusy || active) { this.message = '当前已有课堂互动操作'; return true; }
+      this.classroomPhotoPathInput = '';
+      this.message = '输入 PNG 图片路径 · Enter 上传并发起拍照作答 · Esc 取消';
+      return true;
+    }
     if (['1', '2'].includes(str)) {
       if (this.classroomView === 'live' && active && ['race', 'roll'].includes(active.kind) && active.studentId) {
         this.confirmAction = { type: 'classroom-tool-grade', score: Number(str), studentId: active.studentId, objectId: active.objectId, objectType: active.kind === 'race' ? 5 : 6 };
@@ -2817,6 +2896,18 @@ class App {
     if (str === 'i' && this.classroomView === 'live') return this.operation(async () => { const permission = this.features.classroomPermissions.find(item => Number(item.id) === 10); if (!permission || Number(permission.status) !== 1) { this.message = '学校尚未开通教学工具'; return; } await this.features.loadClassroomTools(); this.classroomView = 'live'; this.message = `教学工具目录已读取：${this.features.classroomLive.tools.length} 项`; });
     if (str === 'g' && this.classroomView === 'live') { this.confirmAction = { type: 'classroom-assistant' }; this.message = `确认${this.features.classroomLive.aiActive ? '结束' : '开启'}吉仔助手？按 y 确认 / n 取消`; return true; }
     if (str === 'A') { this.classroomView = 'analysis'; this.message = this.features.classroomLive.analysis ? '最近一次课堂分析' : '暂无课堂分析，请按 a 生成'; return true; }
+    if (['<', '>'].includes(str) || (str === 't' && this.classroomView !== 'live')) {
+      const current = new Date(`${this.features.classroomDate || this.features.classroomInfo?.date_time || new Date().toISOString().slice(0, 10)}T12:00:00Z`);
+      if (str === 't') current.setTime(Date.now());
+      else current.setUTCDate(current.getUTCDate() + (str === '>' ? 1 : -1));
+      const date = current.toISOString().slice(0, 10);
+      return this.operation(async () => {
+        await this.features.loadClassroomDate(date);
+        this.classroomView = this.classroomView === 'analysis' ? 'students' : this.classroomView;
+        this.featureIndex = 0;
+        this.message = `课堂回看日期：${this.features.classroomDate}`;
+      });
+    }
     if (str === 'm') return this.operation(async () => { await this.features.loadClassroomRank(this.features.classroomInfo?.lesson_id); this.classroomView = 'live'; this.classroomViewMode = 'ranking'; this.message = `课堂排名已更新：${this.features.classroomLive.ranking.length} 人`; });
     // 课堂进行中可切换其他业务页；互动评分与学生批量评分优先于页面快捷键。
     if (str === '1' || str === '2') {
@@ -2845,6 +2936,11 @@ class App {
     if (str === '3') { this.stopClassroomPolling(); this.featurePage = 'evaluation'; this.featureDetail = false; this.features.report = null; this.featureType = 'student'; this.featureIndex = 0; return this.loadFeaturePage(); }
     if (key.name === 'up' || str === 'k') { this.featureIndex = Math.max(0, this.featureIndex - 1); return true; }
     if (key.name === 'down' || str === 'j') { this.featureIndex = Math.min(Math.max(0, rows.length - 1), this.featureIndex + 1); return true; }
+    if ((key.name === 'return' || key.name === 'enter') && this.classroomView === 'content' && this.classroomContentTab === 'handouts') {
+      const row = rows[this.featureIndex];
+      if (!row) { this.message = '请先选择课堂讲义'; return true; }
+      return this.operation(() => this.executeConfirmedAction({ type: 'classroom-open-handout', objectId: row.object_id, lessonId: this.features.classroomInfo?.lesson_id }));
+    }
     if (str === 'x') { this.confirmAction = { type: 'classroom-end' }; this.message = '确认结束当前课堂？按 y 确认 / n 取消'; return true; }
     if (this.classroomView === 'students' && str === ' ') {
       const row = rows[this.featureIndex];
@@ -2873,6 +2969,17 @@ class App {
       }
     }
     if (str === 'b') { this.page = 'score'; this.stopClassroomPolling(); this.message = '返回学生评分'; return true; }
+    if (this.classroomView === 'handout-detail') {
+      if (key.name === 'escape' || str === 'b') { this.classroomView = 'content'; this.message = '返回课堂讲义列表'; return true; }
+      if (str === 'p') {
+        if (!this.confirmAction) {
+          this.confirmAction = { type: 'classroom-wps-preview' };
+          this.message = '确认向预览服务申请 WPS 令牌？按 y 确认 / n 取消';
+        }
+        return true;
+      }
+      return true;
+    }
     if (this.classroomView === 'content') {
       // 内容视图下 Tab 切换内容子页；切回其他业务页用 1/2/3。
       if (key.name === 'tab') {
