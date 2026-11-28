@@ -34,7 +34,9 @@ class FeatureStore {
     this.classroomPermissions = [];
     this.handouts = [];
     this.tasks = [];
+    this.taskMeta = null;
     this.exams = [];
+    this.examMeta = null;
     this.lessonAnalyses = [];
     this.lessonAnalysisDetail = null;
     this.moralEvaluations = [];
@@ -179,16 +181,298 @@ class FeatureStore {
     return this.handoutResources;
   }
 
-  async loadTasks({ catalogId = 0, bookId = 0, curPage = 1, perPage = 12, publishStatus = 3 } = {}) {
-    const data = await this.client.request('/tea/test/teaching/task/info/list/', { params: { catalog_id: catalogId, book_id: bookId, per_page: perPage, cur_page: curPage, publish_status: publishStatus } });
+  // 作业列表与讲义同为“当前教材 + 章节 + 状态”链路；catalog_id=0 需带 book_id，
+  // 否则服务端返回空 count（线上实测）。publish_status 3 全部 / 2 已截止 / "0,1" 未截止。
+  async loadTasks({ catalogId, bookId, curPage = 1, perPage = 12, publishStatus = 3 } = {}) {
+    let catalog = null;
+    if (catalogId === undefined || bookId === undefined) catalog = this.currentCatalog || await this.loadCurrentCatalog();
+    const resolvedCatalogId = catalogId ?? (Number(catalog?.catalog_id) || 0);
+    const resolvedBookId = bookId ?? (Number(catalog?.book_id || catalog?.id) || 0);
+    const data = await this.client.request('/tea/test/teaching/task/info/list/', { params: { catalog_id: resolvedCatalogId, book_id: resolvedBookId, per_page: perPage, cur_page: curPage, publish_status: publishStatus } });
     this.tasks = checkedArray(data, 'object_list', '作业列表');
+    this.taskMeta = { catalogId: resolvedCatalogId, bookId: resolvedBookId, publishStatus, count: Number(data.count) || 0, curPage, perPage, numPages: Number(data.num_pages) || 1 };
     return this.tasks;
   }
 
-  async loadExams({ curPage = 1, perPage = 12 } = {}) {
-    const data = await this.client.request('/tea/test/teaching/exam/info/list/', { params: { per_page: perPage, cur_page: curPage } });
+  // 考试列表：旧的 /teaching/exam/info/list/ 线上返回“服务器开小差了”，
+  // 网页版实际走 POST /tea/test/v2/exam/index/，body 带筛选条件、分页在 query。
+  async loadExams({ curPage = 1, perPage = 12, from = 0, sendStatus = 2, classIds = [], keyword = '', timeList = [] } = {}) {
+    const stageId = await this.loadStage();
+    const data = await this.client.request('/tea/test/v2/exam/index/', {
+      params: { cur_page: curPage, per_page: perPage },
+      body: { from, time_list: timeList, cls_ids: classIds, subject_id: 0, kwarg: keyword, stage_id: stageId, send_status: sendStatus },
+    });
     this.exams = checkedArray(data, 'exam_list', '考试列表');
+    const numPages = Number(data.num_pages) || 0, pageSize = Number(data.per_page) || perPage;
+    this.examMeta = { count: numPages * pageSize, numPages, curPage: Number(data.cur_page) || curPage, perPage: pageSize, from, sendStatus };
     return this.exams;
+  }
+
+  // 发布状态由服务端时间与起止时间比较得出（网页 publish-remind 用 PUBLIC_GET_TIME）。
+  async loadServerTime() {
+    const data = await this.client.request('/public/get_time/', { publicApi: true });
+    const value = Number(data?.time_now_int) || 0;
+    if (!value) throw new ApiError('服务器时间响应格式不符合预期');
+    this.serverTime = value;
+    return value;
+  }
+
+  // 与网页 c466 模块一致：早于开始 0，进行中 1，到了结束 2。
+  static publishStatus(nowMs, begin, end) {
+    const parse = value => {
+      if (value instanceof Date) return value.getTime();
+      if (typeof value === 'number' && Number.isFinite(value)) return value;
+      const text = String(value ?? '').trim();
+      if (!text) return NaN;
+      return new Date(`${text.replace(/-/g, '/')}:00`).getTime();
+    };
+    const beginMs = parse(begin), endMs = parse(end);
+    if (!Number.isFinite(beginMs) || !Number.isFinite(endMs)) return 0;
+    if (nowMs < beginMs) return 0;
+    if (nowMs < endMs) return 1;
+    return 2;
+  }
+
+  // ===== 作业 / 考试详情、发布、催交、删除、移动 =====
+
+  async loadTaskDetail({ taskId, classId, isFilter = 0 } = {}) {
+    if (!taskId) throw new ApiError('请选择作业');
+    const data = await this.client.request('/tea/test/common/task/info/', { params: { tea_task_id: taskId, class_id: classId || 0, is_filter: isFilter } });
+    if (!data || typeof data !== 'object') throw new ApiError('作业详情响应格式不符合预期');
+    return data;
+  }
+
+  // 网页版新编辑页用 common/exam/info/new；旧初始化接口字段不同，读取失败时按旧接口兜底。
+  async loadExamDetail(teaExamId) {
+    if (!teaExamId) throw new ApiError('请选择考试');
+    try {
+      const data = await this.client.request('/tea/test/common/exam/info/new/', { params: { tea_exam_id: teaExamId } });
+      if (data && typeof data === 'object') return data;
+    } catch (error) {
+      if (!/开小差|格式/.test(error.message)) throw error;
+    }
+    const fallback = await this.client.request('/tea/test/common/exam/info/', { params: { exam_id: teaExamId } });
+    if (!fallback || typeof fallback !== 'object') throw new ApiError('考试详情响应格式不符合预期');
+    return fallback;
+  }
+
+  // 发布：网页 sendTask/sendExam 都是 {object_id, object_type, send_type}；
+  // 作业 object_type 1、考试 2；send_type 1 定时、2 立即。
+  async publishObject({ objectId, objectType, sendType }) {
+    if (!objectId) throw new ApiError('发布缺少资源 ID');
+    if (![1, 2].includes(Number(objectType))) throw new ApiError('发布对象类型需为 1 作业 / 2 考试');
+    if (![1, 2].includes(Number(sendType))) throw new ApiError('发布方式需为 1 定时 / 2 立即');
+    return this.client.request('/tea/test/common/send/teaching/object/info/', { body: { object_id: objectId, object_type: Number(objectType), send_type: Number(sendType) } });
+  }
+
+  async publishTask({ taskId, sendType }) {
+    return this.publishObject({ objectId: taskId, objectType: 1, sendType });
+  }
+
+  async publishExam({ examId, sendType }) {
+    return this.publishObject({ objectId: examId, objectType: 2, sendType });
+  }
+
+  // 催交仅对已发布且未交齐的作业显示（send_status=1 且 stu_num < total_num）。
+  async urgeTask({ classId, taskId, taskName, taskType }) {
+    if (!classId || !taskId) throw new ApiError('催交缺少班级或作业 ID');
+    return this.client.request('/tea/test/homework_reminder/', { body: { class_id: classId, task_id: taskId, task_name: taskName || '', task_type: taskType ?? 1 } });
+  }
+
+  // 删除资源：作业 object_type 4 并带 cls_ids，考试 object_type 5 只带 cls_id。
+  async deleteTask({ taskId, classId, clsIds = [] }) {
+    if (!taskId) throw new ApiError('请选择作业');
+    return this.client.request('/tea/test/common/delete/resource/', { params: { object_id: taskId, object_type: 4, cls_id: classId || 0 }, body: { cls_ids: clsIds } });
+  }
+
+  async deleteExam({ examId, classId = 0 }) {
+    if (!examId) throw new ApiError('请选择考试');
+    return this.client.request('/tea/test/common/delete/resource/', { params: { object_id: examId, object_type: 5, cls_id: classId || 0 }, body: {} });
+  }
+
+  // 移动：作业 object_type 2、考试 3；type 1 移动（网页 dialogConfirm 固定 type 1）。
+  async moveObject({ objectId, objectType, catalogIds, type = 1 }) {
+    if (!objectId) throw new ApiError('移动缺少资源 ID');
+    if (!Array.isArray(catalogIds) || !catalogIds.length) throw new ApiError('请选择目标章节');
+    return this.client.request('/tea/test/common/move/object/info/', { body: { object_id: objectId, object_type: Number(objectType), catalog_ids: catalogIds.map(Number).filter(id => id > 0), type: Number(type) } });
+  }
+
+  // ===== 作业 / 考试结果与批改列表（object_type 1 作业 / 2 考试） =====
+
+  async loadObjectResultClasses({ objectId, objectType }) {
+    if (!objectId) throw new ApiError('查看结果缺少资源 ID');
+    const data = await this.client.request('/tea/test/teaching/object/class/list/', { params: { object_id: objectId, object_type: objectType } });
+    if (!Array.isArray(data)) throw new ApiError('结果班级响应格式不符合预期');
+    return data;
+  }
+
+  async loadObjectResults({ objectId, objectType, classId }) {
+    if (!objectId) throw new ApiError('查看结果缺少资源 ID');
+    if (!classId) throw new ApiError('查看结果缺少班级');
+    const data = await this.client.request('/tea/test/teaching/object/result/', { params: { object_id: objectId, object_type: objectType, class_id: classId } });
+    if (!data || !Array.isArray(data.stu_list)) throw new ApiError('结果响应格式不符合预期');
+    return data;
+  }
+
+  async loadObjectQuestions({ objectId, objectType, classId }) {
+    if (!objectId) throw new ApiError('查看题目结果缺少资源 ID');
+    const data = await this.client.request('/tea/test/teaching/object/question/list/', { params: { object_id: objectId, object_type: objectType, class_id: classId || 0 } });
+    if (!data || !Array.isArray(data.q_list)) throw new ApiError('题目结果响应格式不符合预期');
+    return data;
+  }
+
+  // ===== 作业 / 考试创建编辑（网页 make_task / exam_make 的 dataSave） =====
+
+  // 题目小问：网页 addTask 用 RS_GET_QUESTION(ids) 取 ask_list，只有习题（type 1）需要。
+  async loadQuestionAskLists(ids = []) {
+    const questionIds = (ids || []).map(Number).filter(id => id > 0);
+    if (!questionIds.length) return [];
+    const data = await this.client.request('/rs/get_question/', { body: { ids: questionIds } });
+    if (!Array.isArray(data)) throw new ApiError('题目详情响应格式不符合预期');
+    return data;
+  }
+
+  // 保存作业：POST /tea/test/teaching/create/update/task/info/。
+  // web dataSave：毫秒时间戳除以 1000；resource_list 只留 resource_id/resource_type/ask_list，
+  // 小问去掉 fill_num/score_status/showDetail；未开启分值设置时清空 score/fill_score。
+  async saveTask(entry = {}) {
+    const name = String(entry.name || '').trim();
+    if (!entry.catalogId) throw new ApiError('请选择目录');
+    if (!name || [...name].length > 40) throw new ApiError('请输入作业名称，不超过 40 个字');
+    if (!entry.startTime) throw new ApiError('请选择发布时间');
+    if (!entry.endTime) throw new ApiError('请选择截止时间');
+    const startMs = Date.parse(String(entry.startTime).replace(/-/g, '/'));
+    const endMs = Date.parse(String(entry.endTime).replace(/-/g, '/'));
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) throw new ApiError('时间格式应为 YYYY-MM-DD HH:mm');
+    if (endMs <= startMs) throw new ApiError('截止时间不能小于等于发布时间');
+    const answerOpenType = Number(entry.answerOpenType ?? 1);
+    if (answerOpenType === 3 && !entry.answerOpenTime) throw new ApiError('请设置答案开放时间');
+    const clsIds = (entry.clsIds || []).map(Number).filter(id => id > 0);
+    const groupList = entry.groupList || [];
+    const stuList = entry.stuList || [];
+    if (!clsIds.length && !groupList.length && !stuList.length) throw new ApiError('请选择作业接收对象');
+    const scoreSet = Number(entry.scoreSet) === 1 ? 1 : 0;
+    const resources = entry.resources || [];
+    if (!resources.length) throw new ApiError('作业内容不能为空');
+    if (scoreSet) {
+      const missing = resources.some(item => Number(item.resource_type) === 1
+        && (item.ask_list || []).some(ask => !Number(ask.score)));
+      if (missing) throw new ApiError('请输入题目分值');
+    }
+    const standardSet = Number(entry.standardSet) === 1 ? 1 : 0;
+    const standardValue = Number(entry.standardValue) || 0;
+    const standardReward = Number(entry.standardReward) || 0;
+    if (standardSet && (!standardValue || standardValue > 100)) throw new ApiError('作业达标率设置有误');
+    if (standardSet && (!standardReward || standardReward > 100)) throw new ApiError('作业达标奖励设置有误');
+    const body = {
+      name,
+      share_type: Number(entry.shareType) || 1,
+      receive_type: Number(entry.receiveType) || 1,
+      select_class_list: entry.selectClassList || [],
+      cls_ids: clsIds,
+      group_list: groupList,
+      stu_list: stuList,
+      start_time: Math.floor(startMs / 1000),
+      end_time: Math.floor(endMs / 1000),
+      answer_open_type: answerOpenType,
+      // 网页 type 4 手动推送用 -1，type 3 用自填分钟，其余 0。
+      answer_open_time: answerOpenType === 4 ? -1 : answerOpenType === 3 ? Number(entry.answerOpenTime) || 0 : 0,
+      score_show_type: Number(entry.scoreShowType) || 1,
+      standard_set: standardSet,
+      standard_value: standardSet ? standardValue : 0,
+      standard_reward: standardSet ? standardReward : 0,
+      correct_type: Number(entry.correctType) || 1,
+      demand: String(entry.demand || '').trim(),
+      resource_list: resources.map(item => ({
+        resource_id: Number(item.resource_id) || 0,
+        resource_type: Number(item.resource_type) || 1,
+        ask_list: (item.ask_list || []).map(ask => ({
+          ask_id: Number(ask.ask_id ?? ask.id) || 0,
+          score: scoreSet ? (ask.score === '' || ask.score === undefined ? '' : Number(ask.score)) : '',
+          fill_score: scoreSet && ask.score_status ? (ask.fill_score || []) : [],
+        })),
+      })),
+      tea_rs_id: Number(entry.teaRsId) || 0,
+      old_catalog_id: Number(entry.oldCatalogId || entry.catalogId) || 0,
+      catalog_id: Number(entry.catalogId),
+      score_set: scoreSet,
+      task_type: Number(entry.taskType) || 1,
+    };
+    return this.client.request('/tea/test/teaching/create/update/task/info/', { body });
+  }
+
+  // 保存考试：POST /tea/test/teaching/create/update/exam/info/。
+  // web saveSure：开始/结束时间由 exam_date + 开始时刻 + 时长换算成秒；
+  // group_list 项 {name,desc,question_list:[{id,ask_id,score,fill_score}]}。
+  async saveExam(entry = {}) {
+    const name = String(entry.name || '').trim();
+    if (!name || [...name].length > 40) throw new ApiError('请输入考试名称，不超过 40 个字');
+    if (!entry.examDate) throw new ApiError('请选择考试日期');
+    const duration = Number(entry.duration);
+    if (!duration) throw new ApiError('请输入考试时长');
+    if (duration > 720) throw new ApiError('考试时长不能大于 12 个小时');
+    const receiveClass = (entry.receiveClass || []).map(Number).filter(id => id > 0);
+    if (!receiveClass.length) throw new ApiError('请选择参与班级');
+    const catalogIds = (entry.catalogIds || []).map(Number).filter(id => id > 0);
+    if (!catalogIds.length) throw new ApiError('请关联章节');
+    const answerOpenType = Number(entry.answerOpenType ?? 1);
+    if (answerOpenType === 3 && !entry.answerOpenTime) throw new ApiError('请输入答案开放时间');
+    const groups = (entry.groups || []).filter(group => (group.question_list || []).length);
+    if (!groups.length) throw new ApiError('请添加题目');
+    const missingScore = groups.some(group => group.question_list.some(q => (q.ask_list || []).some(ask => !Number(ask.score))));
+    if (missingScore) throw new ApiError('请输入题目分值');
+    const standardSet = Number(entry.standardSet) === 1 ? 1 : 0;
+    const standardValue = Number(entry.standardValue) || 0;
+    const standardReward = Number(entry.standardReward) || 0;
+    if (standardSet && !standardValue) throw new ApiError('考试达标分数设置有误');
+    if (standardSet && !standardReward) throw new ApiError('请输入考试达标后奖励分数');
+    const base = Date.parse(`${entry.examDate} ${entry.startTime || '00:00'}`.replace(/-/g, '/'));
+    if (!Number.isFinite(base)) throw new ApiError('考试日期或开始时间格式有误');
+    const startSeconds = Math.floor(base / 1000);
+    const body = {
+      id: Number(entry.teaExamId) || 0,
+      tea_rs_id: Number(entry.teaExamId) || 0,
+      catalog_ids: catalogIds,
+      name,
+      share_type: Number(entry.shareType) || 1,
+      receive_class: receiveClass,
+      exam_date: entry.examDate,
+      duration,
+      start_time: startSeconds,
+      end_time: startSeconds + duration * 60,
+      answer_open_type: answerOpenType,
+      // 网页 type 4 手动推送用 -1，type 3 用自填分钟，其余 0。
+      answer_open_time: answerOpenType === 4 ? -1 : answerOpenType === 3 ? Number(entry.answerOpenTime) || 0 : 0,
+      score_show_type: Number(entry.scoreShowType) || 1,
+      standard_set: standardSet,
+      standard_value: standardSet ? standardValue : 0,
+      standard_reward: standardSet ? standardReward : 0,
+      correct_type: Number(entry.correctType) || 1,
+      group_list: groups.map(group => ({
+        name: group.name || '',
+        desc: group.desc || '',
+        question_list: group.question_list.flatMap(q => (q.ask_list || []).map(ask => ({
+          id: Number(q.id) || 0,
+          ask_id: Number(ask.ask_id ?? ask.id) || 0,
+          score: ask.score === '' || ask.score === undefined ? '' : Number(ask.score),
+          fill_score: ask.score_status ? (ask.fill_score || []) : [],
+        }))),
+      })),
+    };
+    return this.client.request('/tea/test/teaching/create/update/exam/info/', { body });
+  }
+
+  // 批改列表只读视图：作业 pageType 2，考试 pageType 3（网页阅卷页）。
+  async loadTaskCorrection({ taskId, receiveType = 0, classId = 0 } = {}) {
+    if (!taskId) throw new ApiError('请选择作业');
+    const data = await this.client.request('/tea/test/teaching/task/correction/', { params: { tea_task_id: taskId, receive_type: receiveType, receive_class_id: classId } });
+    return data && typeof data === 'object' ? data : {};
+  }
+
+  async loadExamCorrection({ examId, classId = 0 } = {}) {
+    if (!examId) throw new ApiError('请选择考试');
+    const data = await this.client.request('/tea/test/teaching/exam/correction/', { params: { tea_exam_id: examId, receive_class_id: classId } });
+    return data && typeof data === 'object' ? data : {};
   }
 
   async loadLessonAnalyses({ gradeId = 0, clsId = 0, subjectId = 0, teaId, lessonType = -1, startDate = '', endDate = '', curPage = 1, perPage = 10, stageId = 0 }) {
@@ -363,13 +647,26 @@ class FeatureStore {
     return this.shareTeachers;
   }
 
-  async shareHandout({ resourceId, teacherIds = [] }) {
-    if (!resourceId) throw new ApiError('请选择要分享的讲义');
+  async shareHandout({ resourceId, objectType = 3, teacherIds = [] }) {
+    if (!resourceId) throw new ApiError('请选择要分享的资源');
+    if (![3, 4, 5].includes(Number(objectType))) throw new ApiError('分享对象类型需为 3 讲义 / 4 作业 / 5 考试');
     if (!Array.isArray(teacherIds) || !teacherIds.length) throw new ApiError('请至少选择一位老师');
     const data = await this.client.request('/tea/test/common/share/resource/', {
-      body: { object_id: resourceId, object_type: 3, user_list: teacherIds.map(Number).filter(id => id > 0) },
+      body: { object_id: resourceId, object_type: Number(objectType), user_list: teacherIds.map(Number).filter(id => id > 0) },
     });
     return data || {};
+  }
+
+  // 考试收藏：COMMON_COLLECT_TOGGLE，resource_type 5，is_collection 传目标值。
+  async toggleExamCollection({ examId, collect }) {
+    if (!examId) throw new ApiError('请选择考试');
+    return this.client.request('/tea/test/common/collect/toggle/', { body: { resource_id: examId, resource_type: 5, is_collection: collect ? 1 : 0 } });
+  }
+
+  // 通知发卷人：网页在批改完成后弹出确认，POST /tea/test/v2/send_message/。
+  async notifyExamCorrector({ examId, name, clsName }) {
+    if (!examId) throw new ApiError('请选择考试');
+    return this.client.request('/tea/test/v2/send_message/', { body: { teacher_exam_id: examId, name: name || '', cls_name: clsName || '' } });
   }
 
   async loadOnlineStudents(lessonId) {

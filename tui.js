@@ -67,10 +67,38 @@ class App {
     this.handoutSendPicker = null;
     // 复制/移动讲义：网页 catalog-dialog，先选教材再选章节，type 2 复制 / 1 移动。
     this.handoutCatalogDialog = null;
-    // 分享给老师：网页 share_to_teacher，按年级列出教师并多选。
+    // 分享给老师：网页 share_to_teacher，按年级列出教师并多选。objectType 3 讲义 / 4 作业 / 5 考试。
     this.handoutSharePicker = null;
     // 查看结果：网页 handouts_result，按班级列出学生分数与提交情况。
     this.handoutResultView = null;
+    // 作业列表：与讲义同为当前教材 + 章节 + 状态链路；状态 3 全部 / 2 已截止 / 0,1 未截止。
+    this.taskCatalogId = null;
+    this.taskCatalogName = '';
+    this.taskStatus = '3';
+    this.taskPage = 1;
+    this.taskPerPage = 12;
+    this.taskChapterPicker = null;
+    this.taskDetail = null;
+    // 考试列表：网页版 v2 exam/index 的筛选视图 1 我的班级 / 2 我的试卷 / 3 我的任务。
+    this.examView = 1;
+    this.examSendStatus = 2;
+    this.examPage = 1;
+    this.examPerPage = 12;
+    this.examDetail = null;
+    // 作业/考试结果：按班级查看学生成绩，q 切题目正确率。
+    this.objectResultView = null;
+    // 发布：网页 publish-remind，定时/立即两种方式。
+    this.publishPicker = null;
+    // 作业/考试移动：复用章节树选择目标章节，确认后 POST move/object/info。
+    this.moveChapterPicker = null;
+    // 阅卷列表：网页 correct_list 的只读视图，按班级列出逐题批改情况。
+    this.correctionView = null;
+    // 作业/考试创建编辑：网页 task_make / exam_make 表单。
+    this.taskEdit = null;
+    this.examEdit = null;
+    this.editResourcePicker = null;
+    this.editTargetPicker = null;
+    this.scoreEditor = null;
     // 账号切换：本机保存的多个登录账号，U 打开；添加账号会进入登录界面。
     this.accountPicker = null;
     this.exitOutcome = null;
@@ -255,9 +283,78 @@ class App {
       const hit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
       if (hit?.action === 'browse-tab') { this.browsePage = hit.data; return this.loadBrowsePage(); }
       // 讲义覆盖层（表单/详情/选择器）打开时，标题行按钮不生效，避免误刷新冲掉输入。
-      if (this.handoutEdit || this.handoutDetail || this.handoutChapterPicker || this.handoutSendPicker
-        || this.handoutCatalogDialog || this.handoutSharePicker || this.handoutResultView) {
+      if (this.browseOverlayOpen) {
         if (['browse-key', 'browse-back'].includes(hit?.action)) return true;
+      }
+      // 作业 / 考试卡片按钮与覆盖层点击
+      if (hit?.action === 'task-action' || hit?.action === 'exam-action') {
+        const { index, action } = hit.data || {};
+        this.browseIndex = index;
+        const row = this.browseRows[index];
+        const kind = hit.action === 'task-action' ? 'task' : 'exam';
+        if (action === 'publish' || action === 'republish') return this.openPublishPicker(row, kind);
+        if (action === 'result') return this.openObjectResult(row, kind);
+        if (action === 'share') return this.openHandoutSharePicker({ ...row, rs_id: kind === 'task' ? row.rs_id : (row.exam_id ?? row.id) }, kind === 'task' ? 4 : 5);
+        if (action === 'move') return this.openMovePicker(row, kind);
+        if (action === 'correct') return this.openCorrection(row, kind);
+        if (action === 'edit') return kind === 'task' ? this.openTaskEditor(row) : this.openExamEditor(row);
+        if (action === 'notice') return this.handleExamBrowse('t', {}, this.browseRows);
+        if (action === 'collect') return this.handleExamBrowse('o', {}, this.browseRows);
+        if (action === 'delete') return this.handleBrowse('d', {});
+        return true;
+      }
+      if (hit?.action === 'task-urge') {
+        this.browseIndex = hit.data;
+        return this.handleTaskBrowse('u', {}, this.browseRows);
+      }
+      if (hit?.action === 'list-page') {
+        const { kind, delta } = hit.data || {};
+        return this.changeListPage(kind, delta);
+      }
+      if (hit?.action === 'publish-option') {
+        if (!this.publishPicker) return true;
+        this.publishPicker.index = hit.data;
+        return this.handlePublishPicker('', { name: 'return' });
+      }
+      if (hit?.action === 'object-result-class') {
+        const view = this.objectResultView;
+        if (!view || hit.data === view.classIndex) return true;
+        view.classIndex = hit.data;
+        view.index = 0;
+        return this.operation(async () => {
+          await this.fetchObjectResult(view);
+          this.message = `${view.name} · ${view.classes[view.classIndex].name} · ${view.mode === 'questions' ? `${(view.questions?.q_list || []).length} 道题` : `${(view.result.stu_list || []).length} 名学生`}`;
+        });
+      }
+      if (hit?.action === 'object-result-row') {
+        if (!this.objectResultView) return true;
+        this.objectResultView.index = hit.data;
+        return true;
+      }
+      if (hit?.action === 'correction-class') {
+        const view = this.correctionView;
+        if (!view || hit.data === view.classIndex) return true;
+        view.classIndex = hit.data;
+        view.index = 0;
+        return this.operation(async () => {
+          await this.fetchCorrection(view);
+          this.message = `${view.name} · ${view.classes[view.classIndex].name} · ${view.questions.length} 道题`;
+        });
+      }
+      if (hit?.action === 'correction-row') {
+        if (!this.correctionView) return true;
+        this.correctionView.index = hit.data;
+        return true;
+      }
+      if (hit?.action === 'move-chapter') {
+        if (!this.moveChapterPicker) return true;
+        this.moveChapterPicker.index = hit.data;
+        return this.handleMovePicker('', { name: 'return' });
+      }
+      if (hit?.action === 'task-chapter') {
+        if (!this.taskChapterPicker) return true;
+        this.taskChapterPicker.index = hit.data;
+        return this.handleTaskChapterPicker('', { name: 'return' });
       }
       if (hit?.action === 'handout-result-row') {
         if (!this.handoutResultView) return true;
@@ -310,6 +407,11 @@ class App {
         if (!this.handoutPicker) return true;
         this.handoutPicker.index = hit.data;
         return this.handleHandoutPicker(' ', {});
+      }
+      if (hit?.action === 'edit-resource') {
+        if (!this.editResourcePicker) return true;
+        this.editResourcePicker.index = hit.data;
+        return this.handleEditResourcePicker(' ', {});
       }
       if (hit?.action === 'handout-send-row') {
         if (!this.handoutSendPicker) return true;
@@ -510,7 +612,8 @@ class App {
     if (str === 'b' && this.page === 'features' && this.featureDetail) { this.featureDetail = false; this.featureIndex = this.featureClassIndex; this.message = '返回综合评价列表'; return true; }
     if (str === 'b' && this.page !== 'score') { this.page = 'score'; this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
     if (str === 'w' && this.live) { this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true; }
-    if (str === 'f' && this.live) { this.page = 'features'; this.featurePage = 'classes'; this.featureDetail = false; this.featureIndex = 0; this.message = '班级与学生浏览 · 只读'; return this.loadFeaturePage(); }
+    // 考试页 f 是切换视图（我的班级/试卷/任务），其它页面 f 进入班级浏览。
+    if (str === 'f' && this.live && !(this.page === 'browse' && this.browsePage === 'exams')) { this.page = 'features'; this.featurePage = 'classes'; this.featureDetail = false; this.featureIndex = 0; this.message = '班级与学生浏览 · 只读'; return this.loadFeaturePage(); }
     if (str === 'g' && this.page !== 'features') { this.page = 'browse'; this.browseIndex = 0; this.message = '教学资源浏览 · ↑↓ 选择 · 1-7 切换'; return this.loadBrowsePage(); }
     if (this.page === 'features') return this.handleFeatures(str, key);
     if (this.page === 'browse') return this.handleBrowse(str, key);
@@ -622,8 +725,45 @@ class App {
       } else if (action.type === 'handout-share') {
         const result = await this.features.shareHandout(action.params);
         const existing = Array.isArray(result.exist_user_list) ? result.exist_user_list : [];
-        if (existing.length) this.message = `分享失败：${existing.join('、')} 的资源库已有该讲义`;
+        const kind = { 3: '讲义', 4: '作业', 5: '考试' }[action.params.objectType] || '资源';
+        if (existing.length) this.message = `分享失败：${existing.join('、')} 的资源库已有该${kind}`;
         else this.message = `已分享给 ${action.params.teacherIds.length} 位老师`;
+      } else if (action.type === 'task-save') {
+        await this.features.saveTask(action.entry);
+        this.taskEdit = null;
+        await this.loadBrowsePage();
+        this.message = `作业「${action.entry.name}」已保存，列表已刷新`;
+      } else if (action.type === 'exam-save') {
+        await this.features.saveExam(action.entry);
+        this.examEdit = null;
+        await this.loadBrowsePage();
+        this.message = `考试「${action.entry.name}」已保存，列表已刷新`;
+      } else if (action.type === 'task-publish' || action.type === 'exam-publish') {
+        const kind = action.type === 'task-publish' ? 'task' : 'exam';
+        const method = kind === 'task' ? 'publishTask' : 'publishExam';
+        await this.features[method]({ [kind === 'task' ? 'taskId' : 'examId']: action.params.objectId, sendType: action.params.sendType });
+        await this.loadBrowsePage();
+        this.message = `${kind === 'task' ? '作业' : '考试'}「${action.params.name}」已${action.params.sendType === 1 ? '定时' : '立即'}发布，列表已刷新`;
+      } else if (action.type === 'task-delete') {
+        await this.features.deleteTask({ taskId: action.taskId, classId: action.classId, clsIds: action.clsIds });
+        await this.loadBrowsePage();
+        this.message = '作业已删除，列表已刷新';
+      } else if (action.type === 'exam-delete') {
+        await this.features.deleteExam({ examId: action.examId, classId: action.classId });
+        await this.loadBrowsePage();
+        this.message = '考试已删除，列表已刷新';
+      } else if (action.type === 'task-urge') {
+        await this.features.urgeTask(action.params);
+        this.message = '催交成功';
+      } else if (action.type === 'task-move' || action.type === 'exam-move') {
+        await this.features.moveObject(action.params);
+        await this.loadBrowsePage();
+        this.message = `${action.type === 'task-move' ? '作业' : '考试'}已移动到「${action.params.chapterName}」，列表已刷新`;
+      } else if (action.type === 'exam-notice') {
+        await this.features.notifyExamCorrector(action.params);
+        const row = this.browseRows.find(item => Number(item.id) === Number(action.params.examId));
+        if (row) row.display_notice = 1;
+        this.message = `已短信通知「${action.params.clsName}」的发卷人试卷批改完成`;
       } else if (action.type === 'account-remove') {
         const removed = await this.accountsApi.removeAccount(action.uid);
         this.message = removed ? `已从本机移除账号 ${action.name}` : '账号已不存在';
@@ -644,6 +784,20 @@ class App {
     const next = Math.max(1, Math.min(pages, this.handoutPage + delta));
     if (next === this.handoutPage) { this.message = delta < 0 ? '已是第一页' : '已是最后一页'; return true; }
     this.handoutPage = next;
+    this.browseIndex = 0;
+    return this.loadBrowsePage();
+  }
+
+  // 通用翻页：作业/考试按各自的服务端分页元数据移动。
+  async changeListPage(kind, delta) {
+    const meta = kind === 'tasks' ? this.features?.taskMeta : this.features?.examMeta;
+    const pageKey = kind === 'tasks' ? 'taskPage' : 'examPage';
+    const perPage = kind === 'tasks' ? this.taskPerPage : this.examPerPage;
+    const current = this[pageKey];
+    const pages = Math.max(1, kind === 'tasks' ? Math.ceil((meta?.count || 0) / perPage) : (meta?.numPages || 1));
+    const next = Math.max(1, Math.min(pages, current + delta));
+    if (next === current) { this.message = delta < 0 ? '已是第一页' : '已是最后一页'; return true; }
+    this[pageKey] = next;
     this.browseIndex = 0;
     return this.loadBrowsePage();
   }
@@ -741,8 +895,24 @@ class App {
         const pages = Math.max(1, Math.ceil(total / this.handoutPerPage));
         this.message = `讲义 ${rows.length} 项 · 共 ${total} 项 · 第 ${this.handoutPage}/${pages} 页 · ${this.handoutCatalogName || '全部章节'}`;
       }
-      else if (this.browsePage === 'tasks') { await f.loadTasks(); this.message = `作业 ${f.tasks.length} 项`; }
-      else if (this.browsePage === 'exams') { await f.loadExams(); this.message = `考试 ${f.exams.length} 项`; }
+      else if (this.browsePage === 'tasks') {
+        // 与讲义一致：先取当前教材，再按章节 + 状态查作业；catalog_id=0 必须带 book_id。
+        const rows = await f.loadTasks({
+          catalogId: this.taskCatalogId ?? undefined,
+          publishStatus: this.taskStatus,
+          curPage: this.taskPage,
+          perPage: this.taskPerPage,
+        });
+        if (this.taskCatalogId === null) {
+          this.taskCatalogId = f.taskMeta?.catalogId ?? 0;
+          this.taskCatalogName = f.currentCatalog?.catalog_name || '全部章节';
+        }
+        this.message = `作业 ${rows.length} 项 · ${this.taskCatalogName || '全部章节'} · 状态 ${({ 3: '全部', 2: '已截止', '0,1': '未截止' })[this.taskStatus] || '全部'} · n 新建 · e 编辑`;
+      }
+      else if (this.browsePage === 'exams') {
+        const rows = await f.loadExams({ curPage: this.examPage, perPage: this.examPerPage, from: this.examView, sendStatus: this.examSendStatus });
+        this.message = `考试 ${rows.length} 项 · ${['', '我的班级', '我的试卷', '我的任务'][this.examView] || '我的班级'} · 发布状态 ${({ 2: '全部', 1: '已发布', 0: '未发布' })[this.examSendStatus] || '全部'} · n 新建 · e 编辑`;
+      }
       else if (this.browsePage === 'lesson-analysis') {
         const teaId = await f.loadTeacherId();
         await f.loadLessonAnalyses({ teaId });
@@ -767,6 +937,16 @@ class App {
     if (this.handoutSendPicker) return this.handleHandoutSendPicker(str, key);
     if (this.handoutEdit) return this.handleHandoutEdit(str, key);
     if (this.handoutChapterPicker) return this.handleHandoutChapterPicker(str, key);
+    // ===== 作业 / 考试覆盖层 =====
+    if (this.taskEdit) return this.handleTaskEdit(str, key);
+    if (this.examEdit) return this.handleExamEdit(str, key);
+    if (this.correctionView) return this.handleCorrectionView(str, key);
+    if (this.publishPicker) return this.handlePublishPicker(str, key);
+    if (this.objectResultView) return this.handleObjectResult(str, key);
+    if (this.moveChapterPicker) return this.handleMovePicker(str, key);
+    if (this.taskChapterPicker) return this.handleTaskChapterPicker(str, key);
+    if (this.taskDetail) return this.handleTaskDetail(str, key);
+    if (this.examDetail) return this.handleExamDetail(str, key);
     if (this.handoutDetail) {
       if (key.name === 'escape' || str === 'b' || ['1', '2', '3', '4', '5', '6', '7'].includes(str)) {
         this.handoutDetail = null;
@@ -779,7 +959,9 @@ class App {
       if (str === 's') { this.handoutDetail = null; return this.openHandoutSendPicker(); }
       return true;
     }
-    if (key.name === 'up' || str === 'k') this.browseIndex = Math.max(0, this.browseIndex - 1);
+    // 作业/考试页 k 是“批改”，方向键之外只保留 j 向下，避免抢走卡片快捷键。
+    const cardPage = this.browsePage === 'tasks' || this.browsePage === 'exams';
+    if (key.name === 'up' || (str === 'k' && !cardPage)) this.browseIndex = Math.max(0, this.browseIndex - 1);
     else if (key.name === 'down' || str === 'j') this.browseIndex = Math.min(Math.max(0, rows.length - 1), this.browseIndex + 1);
     else if (['1', '2', '3', '4', '5', '6', '7'].includes(str)) {
       this.browsePage = ['', 'handouts', 'tasks', 'exams', 'lesson-analysis', 'moral', 'moral-templates', 'moral-praise'][Number(str)];
@@ -789,6 +971,29 @@ class App {
     // 卡片列表翻页：[ / ] 或 ←/→ 按服务端分页移动；翻页后回到该页第一条。
     else if (this.browsePage === 'handouts' && (key.name === 'left' || str === '[')) return this.changeHandoutPage(-1);
     else if (this.browsePage === 'handouts' && (key.name === 'right' || str === ']')) return this.changeHandoutPage(1);
+    else if (this.browsePage === 'tasks' && (key.name === 'left' || str === '[')) return this.changeListPage('tasks', -1);
+    else if (this.browsePage === 'tasks' && (key.name === 'right' || str === ']')) return this.changeListPage('tasks', 1);
+    else if (this.browsePage === 'exams' && (key.name === 'left' || str === '[')) return this.changeListPage('exams', -1);
+    else if (this.browsePage === 'exams' && (key.name === 'right' || str === ']')) return this.changeListPage('exams', 1);
+    else if (this.browsePage === 'tasks' && str === 'c') return this.openTaskChapterPicker();
+    else if (this.browsePage === 'tasks' && str === 'v') {
+      // 网页作业状态：3 全部 / 2 已截止 / 0,1 未截止。
+      this.taskStatus = ({ 3: '2', 2: '0,1', '0,1': '3' })[this.taskStatus] ?? '3';
+      this.taskPage = 1;
+      return this.loadBrowsePage();
+    }
+    else if (this.browsePage === 'exams' && str === 'v') {
+      // 网页考试发布状态：2 全部 / 1 已发布 / 0 未发布。
+      this.examSendStatus = ({ 2: 1, 1: 0, 0: 2 })[this.examSendStatus] ?? 2;
+      this.examPage = 1;
+      return this.loadBrowsePage();
+    }
+    else if (this.browsePage === 'exams' && str === 'f') {
+      // 网页 exam_index 的三个视图：1 我的班级 / 2 我的试卷 / 3 我的任务。
+      this.examView = this.examView >= 3 ? 1 : this.examView + 1;
+      this.examPage = 1;
+      return this.loadBrowsePage();
+    }
     else if (this.browsePage === 'handouts' && str === 'c') {
       // 网页版左栏章节树：c 打开章节选择，选中后按该章节重新查讲义。
       if (!this.live) { this.message = '测试模式不能切换章节'; return true; }
@@ -889,7 +1094,756 @@ class App {
         else return this.openHandoutCopyDialog(row, 1);
       }
     }
+    else if (this.browsePage === 'tasks') {
+      return this.handleTaskBrowse(str, key, rows);
+    }
+    else if (this.browsePage === 'exams') {
+      return this.handleExamBrowse(str, key, rows);
+    }
     else if (str === 'b') { this.page = 'score'; this.clearHandoutFlow(); this.message = '返回学生评分'; }
+    return true;
+  }
+
+  // ===== 作业 / 考试创建编辑（网页 task_make / exam_make）=====
+  // 新建：n；编辑已有：e。表单字段与保存契约由 FeatureStore.saveTask / saveExam 校验。
+
+  async openTaskEditor(row = null) {
+    if (!this.live) { this.message = '测试模式不能创建或编辑作业'; return true; }
+    return this.operation(async () => {
+      const f = this.features;
+      const catalog = f.currentCatalog || await f.loadCurrentCatalog();
+      const targets = await f.loadHandoutSendTargets();
+      let detail = null;
+      if (row) detail = await f.loadTaskDetail({ taskId: row.id, classId: row.class_id, isFilter: 0 });
+      const toMs = text => {
+        const value = String(text || '').trim();
+        if (!value) return null;
+        const ms = Date.parse(value.replace(/-/g, '/'));
+        return Number.isFinite(ms) ? ms : null;
+      };
+      const fmt = ms => {
+        if (!ms) return '';
+        const d = new Date(ms), pad = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      };
+      const now = new Date();
+      const defaultStart = fmt(now.getTime());
+      const defaultEnd = fmt(new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 0, 0).getTime());
+      const classIds = new Set((detail?.class_dict ? Object.keys(detail.class_dict) : []).map(Number));
+      if (!detail) (row?.cls_list || []).forEach(cls => classIds.add(Number(cls.id)));
+      const resources = (detail?.resource_list || []).map(item => ({
+        resource_id: Number(item.resource_id) || 0,
+        resource_type: Number(item.resource_type) || 1,
+        name: item.name || item.display_name || '',
+        ask_list: (item.ask_list || []).map(ask => ({ ask_id: Number(ask.ask_id ?? ask.id) || 0, score: ask.score ?? '', fill_score: ask.fill_score || [], score_status: Boolean(ask.score_status) })),
+      }));
+      // 网页 make_task 的其余表单项：共享范围、答案开放、显示成绩、达标率、批改方式、作业要求。
+      const groups = new Set();
+      const students = new Set();
+      (detail?.group_list || []).forEach(group => groups.add(`${Number(group.cls_id)}:${Number(group.id)}`));
+      (detail?.stu_list || []).forEach(stu => students.add(`${Number(stu.cls_id)}:${Number(stu.id)}`));
+      const receiveType = [1, 2, 3].includes(Number(detail?.receive_type)) ? Number(detail.receive_type) : 1;
+      this.taskEdit = {
+        isNew: !row, taskId: row?.id || 0, rsId: row?.rs_id || 0,
+        name: detail?.name || row?.name || '',
+        catalogId: Number(detail?.catalog_id || row?.catalog_id || catalog.catalog_id) || 0,
+        catalogName: detail?.catalog_name || catalog.catalog_name || '',
+        oldCatalogId: Number(detail?.catalog_id || row?.catalog_id || catalog.catalog_id) || 0,
+        startTime: fmt(toMs(detail?.start_time)) || row?.start_time || defaultStart,
+        endTime: fmt(toMs(detail?.end_time)) || row?.end_time || defaultEnd,
+        shareType: Number(detail?.share_type ?? row?.share_type) || 2,
+        receiveType,
+        answerOpenType: Number(detail?.answer_open_type) || 1,
+        // 作业 answer_open_list 只有 1/2/3；4 手动推送仅考试页面提供。
+        answerOpenMax: 3,
+        answerOpenMinutes: detail?.answer_open_time ? String(detail.answer_open_time) : '',
+        scoreShowType: Number(detail?.score_show_type) === 2 ? 2 : 1,
+        standardSet: Number(detail?.standard_set) === 1 ? 1 : 0,
+        standardValue: detail?.standard_value ?? '',
+        standardReward: detail?.standard_reward ?? '',
+        standardField: 'value',
+        correctType: Number(detail?.correction_type ?? detail?.correct_type) || 1,
+        scoreSet: Number(detail?.score_set) === 1 ? 1 : 0, demand: detail?.demand || '',
+        classes: targets, checkedClasses: classIds,
+        checkedGroups: groups, checkedStudents: students,
+        classCursor: 0, resources, contentCursor: 0,
+        field: 'name', timeField: null, dirty: false,
+      };
+      this.message = `${row ? '编辑' : '新建'}作业「${this.taskEdit.name || '未命名'}」 · Tab 切换字段 · 空格切换选项 · Esc 退出`;
+    });
+  }
+
+  async openExamEditor(row = null) {
+    if (!this.live) { this.message = '测试模式不能创建或编辑考试'; return true; }
+    return this.operation(async () => {
+      const f = this.features;
+      const catalog = f.currentCatalog || await f.loadCurrentCatalog();
+      const targets = await f.loadHandoutSendTargets();
+      let detail = null;
+      if (row) detail = await f.loadExamDetail(row.id);
+      const receive = new Set((detail?.receive_class || []).map(cls => Number(cls.id)));
+      if (!detail && row?.class_id) receive.add(Number(row.class_id));
+      const catalogs = (detail?.select_catalog_list || []).map(item => Number(item.catalog_id ?? item.id)).filter(id => id > 0);
+      const date = detail?.exam_date || (row?.exam_time ? String(row.exam_time).slice(0, 10) : new Date().toISOString().slice(0, 10));
+      const begin = detail?.begin_time || (row?.exam_time ? String(row.exam_time).split('~')[0].trim().slice(-5) : '08:00');
+      const groups = (detail?.group_list || []).map(group => ({
+        name: group.group_name || group.name || '题目',
+        question_list: (group.q_list || group.question_list || []).map(q => ({
+          id: Number(q.id ?? q.q_id) || 0,
+          ask_list: (q.ask_list || [{ id: q.q_id ?? q.id, score: q.score }]).map(ask => ({
+            ask_id: Number(ask.ask_id ?? ask.id) || 0, score: ask.score ?? '', fill_score: ask.fill_score || [], score_status: Boolean(ask.score_status),
+          })),
+        })),
+      }));
+      const totalScore = groups.reduce((sum, g) => sum + g.question_list.reduce((s, q) => s + q.ask_list.reduce((v, a) => v + (Number(a.score) || 0), 0), 0), 0);
+      this.examEdit = {
+        isNew: !row, examId: row?.id || 0, teaExamId: detail?.id || row?.id || 0,
+        name: detail?.name || row?.name || '',
+        examDate: date, startTime: begin, duration: Number(detail?.duration) || 60,
+        catalogIds: catalogs.length ? catalogs : [Number(catalog.catalog_id) || 0].filter(id => id > 0),
+        shareType: Number(detail?.share_type) === 2 ? 2 : 1,
+        answerOpenType: Number(detail?.answer_open_type) || 1,
+        answerOpenMax: 4,
+        answerOpenMinutes: detail?.answer_open_time && Number(detail.answer_open_time) > 0 ? String(detail.answer_open_time) : '',
+        scoreShowType: Number(detail?.score_show_type) === 2 ? 2 : 1,
+        standardSet: Number(detail?.standard_set) === 1 ? 1 : 0,
+        standardValue: detail?.standard_value ?? '',
+        standardReward: detail?.standard_reward ?? '',
+        standardField: 'value',
+        correctType: Number(detail?.correction_type ?? detail?.correct_type) || 1,
+        classes: targets, checkedClasses: receive, classCursor: 0,
+        groups, totalScore, field: 'name', dirty: false,
+      };
+      this.message = `${row ? '编辑' : '新建'}考试「${this.examEdit.name || '未命名'}」 · Tab 切换字段 · 空格切换选项 · Esc 退出`;
+    });
+  }
+
+  // 表单行：字段顺序与服务端 body 一致，方便逐项核对。
+  taskEditFields() { return ['name', 'time', 'share', 'answerOpen', 'scoreShow', 'standard', 'correct', 'demand', 'classes', 'content', 'save']; }
+  examEditFields() { return ['name', 'datetime', 'duration', 'share', 'answerOpen', 'scoreShow', 'standard', 'correct', 'catalog', 'classes', 'content', 'save']; }
+
+  // 作业接收对象三档（网页 send_dialog）：1 按班级 / 2 按小组 / 3 按学生。
+  // 勾选班级后在其下展开小组或学生；小组/学生行沿用 cls_id 归属。
+  taskEditRows(edit = this.taskEdit) {
+    const rows = [];
+    if (!edit) return rows;
+    const label = (name, grade) => grade && !String(name).startsWith(grade) ? `${grade}${name}` : String(name || grade || '');
+    for (const cls of edit.classes || []) {
+      rows.push({ kind: 'class', classId: cls.id, name: label(cls.name, cls.gradeName), checked: edit.checkedClasses.has(cls.id) });
+      if (edit.receiveType === 1 || !edit.checkedClasses.has(cls.id)) continue;
+      if (edit.receiveType === 2) {
+        for (const group of cls.groups || []) rows.push({ kind: 'group', classId: cls.id, id: group.id, name: group.name, type: group.type, indent: 1, checked: edit.checkedGroups.has(`${cls.id}:${group.id}`) });
+      } else {
+        for (const stu of cls.students || []) rows.push({ kind: 'stu', classId: cls.id, id: stu.id, name: stu.name, indent: 1, checked: edit.checkedStudents.has(`${cls.id}:${stu.id}`) });
+      }
+    }
+    return rows;
+  }
+
+  // 作业与考试表单共有选项：共享范围、答案开放、显示成绩、达标率、批改方式。
+  // 返回 true 表示当前字段已由这里处理；Enter 统一跳到下一个字段。
+  handleEditOptionField(edit, field, str, key, fields, idx) {
+    const next = () => { edit.field = fields[(idx + 1) % fields.length]; return true; };
+    if (field === 'share') {
+      // 网页 share_list：1 仅自己可见 / 2 本校共享。
+      if (str === ' ' || str === 's' || key.name === 'return' || key.name === 'enter') {
+        edit.shareType = edit.shareType === 2 ? 1 : 2;
+        this.message = `共享范围：${edit.shareType === 2 ? '本校共享' : '仅自己可见'}`;
+      }
+      return true;
+    }
+    if (field === 'answerOpen') {
+      // 网页 answer_open_list：1 完成时 / 2 截止时 / 3 自定义分钟；考试另有 4 手动推送，自定义时填分钟。
+      const max = edit.answerOpenMax || 4;
+      if (key.name === 'up' || str === 'k') { edit.answerOpenType = edit.answerOpenType <= 1 ? max : edit.answerOpenType - 1; return true; }
+      if (key.name === 'down' || str === 'j') { edit.answerOpenType = edit.answerOpenType >= max ? 1 : edit.answerOpenType + 1; return true; }
+      if (/^[0-9]$/.test(str || '') && edit.answerOpenType === 3) {
+        edit.answerOpenMinutes = `${edit.answerOpenMinutes || ''}${str}`.slice(-3);
+        return true;
+      }
+      if (key.name === 'backspace') { edit.answerOpenMinutes = String(edit.answerOpenMinutes || '').slice(0, -1); return true; }
+      if (key.name === 'return' || key.name === 'enter') return next();
+      return true;
+    }
+    if (field === 'scoreShow') {
+      if (str === ' ' || str === 's' || key.name === 'return' || key.name === 'enter') {
+        edit.scoreShowType = edit.scoreShowType === 2 ? 1 : 2;
+        this.message = `显示成绩：${edit.scoreShowType === 2 ? '答案开放后显示' : '立即显示'}`;
+      }
+      return true;
+    }
+    if (field === 'standard') {
+      // 网页 standard_list：0 不设置达标率 / 1 设置；开启后填正确率与奖励分（1–100）。
+      if (str === ' ') {
+        edit.standardSet = edit.standardSet ? 0 : 1;
+        this.message = edit.standardSet ? '已开启达标率，j/k 切换正确率与奖励分并输入数字' : '已关闭达标率';
+        return true;
+      }
+      if (edit.standardSet) {
+        if (key.name === 'up' || str === 'k') { edit.standardField = 'value'; return true; }
+        if (key.name === 'down' || str === 'j') { edit.standardField = 'reward'; return true; }
+        if (key.name === 'backspace') {
+          if (edit.standardField === 'value') edit.standardValue = String(edit.standardValue ?? '').slice(0, -1);
+          else edit.standardReward = String(edit.standardReward ?? '').slice(0, -1);
+          return true;
+        }
+        if (/^[0-9]$/.test(str || '')) {
+          const current = edit.standardField === 'value' ? edit.standardValue : edit.standardReward;
+          const capped = Math.min(100, Number(`${current ?? ''}${str}`) || 0);
+          if (edit.standardField === 'value') edit.standardValue = capped; else edit.standardReward = capped;
+          return true;
+        }
+      }
+      if (key.name === 'return' || key.name === 'enter') return next();
+      return true;
+    }
+    if (field === 'correct') {
+      // 网页 correct_list：1 老师批改 / 2 组长批改 / 3 学生互批。
+      if (str === ' ' || str === 's' || key.name === 'down' || str === 'j') { edit.correctType = edit.correctType >= 3 ? 1 : edit.correctType + 1; return true; }
+      if (key.name === 'up' || str === 'k') { edit.correctType = edit.correctType <= 1 ? 3 : edit.correctType - 1; return true; }
+      if (key.name === 'return' || key.name === 'enter') return next();
+      return true;
+    }
+    return false;
+  }
+
+  async handleTaskEdit(str, key = {}) {
+    const edit = this.taskEdit;
+    if (!edit) return true;
+    // 子选择器优先接管：资源库、章节、成绩小问。
+    if (this.editResourcePicker) return this.handleEditResourcePicker(str, key);
+    if (this.editTargetPicker) return this.handleEditTargetPicker(str, key);
+    if (this.scoreEditor) return this.handleScoreEditor(str, key);
+    const fields = this.taskEditFields();
+    const idx = fields.indexOf(edit.field);
+    if (key.name === 'tab') { edit.field = fields[(idx + 1) % fields.length]; return true; }
+    if (key.name === 'escape') { this.taskEdit = null; this.message = '已退出作业编辑'; return true; }
+    if (key.name === 'left' || key.name === 'right') {
+      edit.field = fields[(idx + (key.name === 'left' ? -1 : 1) + fields.length) % fields.length];
+      return true;
+    }
+    if (edit.field === 'name') {
+      if (key.name === 'backspace') { edit.name = edit.name.slice(0, -1); return true; }
+      if (key.name === 'return' || key.name === 'enter') { edit.field = 'time'; return true; }
+      if (str && !/[\u0000-\u001f]/.test(str)) { if ([...edit.name].length < 40) edit.name += str; return true; }
+      return true;
+    }
+    if (edit.field === 'time') {
+      const pick = () => edit.timeField || 'start';
+      const value = () => pick() === 'start' ? edit.startTime : edit.endTime;
+      if (str === '\t') return true;
+      if (key.name === 'up' || key.name === 'down') { edit.timeField = pick() === 'start' ? 'end' : 'start'; return true; }
+      if (str === 'j' || str === 'k') { edit.timeField = pick() === 'start' ? 'end' : 'start'; return true; }
+      if (key.name === 'backspace') {
+        if (pick() === 'start') edit.startTime = edit.startTime.slice(0, -1); else edit.endTime = edit.endTime.slice(0, -1);
+        return true;
+      }
+      if (key.name === 'return' || key.name === 'enter') { edit.field = fields[(idx + 1) % fields.length]; return true; }
+      if (/^[0-9: -]$/.test(str || '')) {
+        const next = `${value()}${str}`;
+        if (pick() === 'start') edit.startTime = next.slice(-16); else edit.endTime = next.slice(-16);
+        return true;
+      }
+      return true;
+    }
+    if (this.handleEditOptionField(edit, edit.field, str, key, fields, idx)) return true;
+    if (edit.field === 'demand') {
+      if (key.name === 'backspace') { edit.demand = edit.demand.slice(0, -1); return true; }
+      if (key.name === 'return' || key.name === 'enter') { edit.field = fields[(idx + 1) % fields.length]; return true; }
+      if (str && !/[\u0000-\u001f]/.test(str)) { if ([...edit.demand].length < 100) edit.demand += str; return true; }
+      return true;
+    }
+    if (edit.field === 'classes') {
+      const rows = this.taskEditRows(edit);
+      const cursor = Math.max(0, Math.min(edit.classCursor || 0, rows.length - 1));
+      if (key.name === 'up' || str === 'k') { edit.classCursor = Math.max(0, cursor - 1); return true; }
+      if (key.name === 'down' || str === 'j') { edit.classCursor = Math.min(Math.max(0, rows.length - 1), cursor + 1); return true; }
+      if (str === 't') {
+        edit.receiveType = edit.receiveType >= 3 ? 1 : edit.receiveType + 1;
+        edit.classCursor = 0;
+        this.message = `接收方式：按${({ 1: '班级', 2: '小组', 3: '学生' })[edit.receiveType]} · 空格勾选`;
+        return true;
+      }
+      if (str === ' ' || str === 'x') {
+        const row = rows[cursor];
+        if (!row) return true;
+        const toggle = (set, key2) => set.has(key2) ? set.delete(key2) : set.add(key2);
+        if (row.kind === 'class') {
+          if (str === 'x' || edit.checkedClasses.has(row.classId)) {
+            edit.checkedClasses.delete(row.classId);
+            [...edit.checkedGroups].forEach(item => item.startsWith(`${row.classId}:`) && edit.checkedGroups.delete(item));
+            [...edit.checkedStudents].forEach(item => item.startsWith(`${row.classId}:`) && edit.checkedStudents.delete(item));
+          } else edit.checkedClasses.add(row.classId);
+        } else if (row.kind === 'group') toggle(edit.checkedGroups, `${row.classId}:${row.id}`);
+        else toggle(edit.checkedStudents, `${row.classId}:${row.id}`);
+        return true;
+      }
+      if (str === 'a') {
+        const classes = rows.filter(row => row.kind === 'class');
+        if (classes.every(row => edit.checkedClasses.has(row.classId))) {
+          edit.checkedClasses.clear(); edit.checkedGroups.clear(); edit.checkedStudents.clear();
+        } else classes.forEach(row => edit.checkedClasses.add(row.classId));
+        return true;
+      }
+      if (key.name === 'return' || key.name === 'enter') { edit.field = 'content'; return true; }
+      return true;
+    }
+    if (edit.field === 'content') {
+      if (key.name === 'up' || str === 'k') { edit.contentCursor = Math.max(0, edit.contentCursor - 1); return true; }
+      if (key.name === 'down' || str === 'j') { edit.contentCursor = Math.min(Math.max(0, edit.resources.length - 1), edit.contentCursor + 1); return true; }
+      if (key.name === 'return' || key.name === 'enter' || str === 'o') {
+        this.editResourcePicker = { owner: 'task', type: 2, items: [], index: 0, loaded: false };
+        return this.loadEditResourcePicker();
+      }
+      if (str === 'x') {
+        if (!edit.resources.length) { this.message = '内容为空'; return true; }
+        edit.resources.splice(Math.max(0, Math.min(edit.contentCursor, edit.resources.length - 1)), 1);
+        edit.contentCursor = 0;
+        return true;
+      }
+      if (str === 's') { this.scoreEditor = { owner: 'task', groupIndex: 0, questionIndex: 0, askIndex: 0 }; return true; }
+      if (str === 'v') {
+        // 网页 score_set：0 不设置分值 / 1 自定义分值；开启后逐题填分，保存时下发 score。
+        edit.scoreSet = edit.scoreSet ? 0 : 1;
+        this.message = edit.scoreSet ? '已开启自定义分值，按 s 逐题填分' : '已关闭自定义分值，保存时题目分值置空';
+        return true;
+      }
+      return true;
+    }
+    if (edit.field === 'save') {
+      if (key.name === 'return' || key.name === 'enter' || str === 'y') return this.prepareTaskSave(edit);
+      return true;
+    }
+    return true;
+  }
+
+  async handleExamEdit(str, key = {}) {
+    const edit = this.examEdit;
+    if (!edit) return true;
+    if (this.editResourcePicker) return this.handleEditResourcePicker(str, key);
+    if (this.editTargetPicker) return this.handleEditTargetPicker(str, key);
+    if (this.scoreEditor) return this.handleScoreEditor(str, key);
+    const fields = this.examEditFields();
+    const idx = fields.indexOf(edit.field);
+    if (key.name === 'tab') { edit.field = fields[(idx + 1) % fields.length]; return true; }
+    if (key.name === 'escape') { this.examEdit = null; this.message = '已退出考试编辑'; return true; }
+    if (key.name === 'left' || key.name === 'right') {
+      edit.field = fields[(idx + (key.name === 'left' ? -1 : 1) + fields.length) % fields.length];
+      return true;
+    }
+    if (edit.field === 'name') {
+      if (key.name === 'backspace') { edit.name = edit.name.slice(0, -1); return true; }
+      if (key.name === 'return' || key.name === 'enter') { edit.field = 'datetime'; return true; }
+      if (str && !/[\u0000-\u001f]/.test(str)) { if ([...edit.name].length < 40) edit.name += str; return true; }
+      return true;
+    }
+    if (edit.field === 'datetime') {
+      if (str === 'j' || str === 'k') { edit.dateField = edit.dateField === 'start' ? 'date' : edit.dateField === 'date' ? 'start' : 'date'; return true; }
+      const field = edit.dateField || 'date';
+      const value = () => field === 'date' ? edit.examDate : field === 'start' ? edit.startTime : String(edit.duration);
+      if (key.name === 'backspace') {
+        if (field === 'date') edit.examDate = edit.examDate.slice(0, -1);
+        else if (field === 'start') edit.startTime = edit.startTime.slice(0, -1);
+        else edit.duration = Number(String(edit.duration).slice(0, -1)) || 0;
+        return true;
+      }
+      if (key.name === 'return' || key.name === 'enter') { edit.field = 'duration'; return true; }
+      if (/^[0-9: -]$/.test(str || '')) {
+        if (field === 'date') edit.examDate = `${edit.examDate}${str}`.slice(-10);
+        else if (field === 'start') edit.startTime = `${edit.startTime}${str}`.slice(-5);
+        else edit.duration = Math.min(720, Number(`${edit.duration === 0 ? '' : edit.duration}${str}`) || 0);
+        return true;
+      }
+      return true;
+    }
+    if (edit.field === 'duration') {
+      if (key.name === 'backspace') { edit.duration = Number(String(edit.duration).slice(0, -1)) || 0; return true; }
+      if (key.name === 'return' || key.name === 'enter') { edit.field = fields[(idx + 1) % fields.length]; return true; }
+      if (/^[0-9]$/.test(str || '')) {
+        edit.duration = Math.min(720, Number(`${edit.duration === 0 ? '' : edit.duration}${str}`) || 0);
+        return true;
+      }
+      return true;
+    }
+    if (this.handleEditOptionField(edit, edit.field, str, key, fields, idx)) return true;
+    if (edit.field === 'catalog') {
+      // 网页 selectChapterList：考试必须关联至少一个章节，这里沿用当前教材章节。
+      if (str === ' ' || key.name === 'return' || key.name === 'enter' || str === 's') {
+        return this.operation(async () => {
+          const catalog = await this.features.loadCurrentCatalog();
+          const id = Number(catalog.catalog_id) || 0;
+          if (!id) { this.message = '当前教材没有可用章节'; return true; }
+          const exists = edit.catalogIds.includes(id);
+          edit.catalogIds = exists ? edit.catalogIds.filter(item => item !== id) : [...edit.catalogIds, id];
+          edit.catalogName = catalog.catalog_name || `章节 ${id}`;
+          this.message = `关联章节已${exists ? '移除' : '加入'}：${edit.catalogName}（共 ${edit.catalogIds.length} 个）`;
+          return true;
+        });
+      }
+      return true;
+    }
+    if (edit.field === 'classes') {
+      if (key.name === 'up' || str === 'k') { edit.classCursor = Math.max(0, edit.classCursor - 1); return true; }
+      if (key.name === 'down' || str === 'j') { edit.classCursor = Math.min(edit.classes.length - 1, edit.classCursor + 1); return true; }
+      if (str === ' ') {
+        const cls = edit.classes[edit.classCursor];
+        if (!cls) return true;
+        edit.checkedClasses.has(cls.id) ? edit.checkedClasses.delete(cls.id) : edit.checkedClasses.add(cls.id);
+        return true;
+      }
+      if (str === 'a') {
+        if (edit.checkedClasses.size === edit.classes.length) edit.checkedClasses.clear();
+        else edit.classes.forEach(cls => edit.checkedClasses.add(cls.id));
+        return true;
+      }
+      if (key.name === 'return' || key.name === 'enter') { edit.field = 'content'; return true; }
+      return true;
+    }
+    if (edit.field === 'content') {
+      if (key.name === 'up' || str === 'k') { edit.contentCursor = Math.max(0, (edit.contentCursor ?? 0) - 1); return true; }
+      if (key.name === 'down' || str === 'j') { edit.contentCursor = Math.min(Math.max(0, edit.groups.length - 1), (edit.contentCursor ?? 0) + 1); return true; }
+      if (str === 's') { this.scoreEditor = { owner: 'exam', groupIndex: edit.contentCursor || 0, questionIndex: 0, askIndex: 0 }; return true; }
+      if (str === 'x') {
+        if (!edit.groups.length) { this.message = '还没有题目'; return true; }
+        edit.groups.splice(Math.max(0, Math.min(edit.contentCursor || 0, edit.groups.length - 1)), 1);
+        edit.contentCursor = 0;
+        return true;
+      }
+      if (key.name === 'return' || key.name === 'enter' || str === 'o') {
+        this.editResourcePicker = { owner: 'exam', type: 1, items: [], index: 0, loaded: false };
+        return this.loadEditResourcePicker();
+      }
+      return true;
+    }
+    if (edit.field === 'save') {
+      if (key.name === 'return' || key.name === 'enter' || str === 'y') return this.prepareExamSave(edit);
+      return true;
+    }
+    return true;
+  }
+
+  // 资源库选择器：习题（type 1）带 ask_list，素材（type 2）直接加入。
+  async loadEditResourcePicker() {
+    const picker = this.editResourcePicker;
+    return this.operation(async () => {
+      const owner = picker.owner === 'task' ? this.taskEdit : this.examEdit;
+      const catalogId = owner?.catalogId || owner?.catalogIds?.[0];
+      const rows = await this.features.loadHandoutResources({ resourceType: picker.type, catalogId });
+      picker.items = rows;
+      picker.loaded = true;
+      picker.index = 0;
+      this.message = `资源库 · ${picker.type === 1 ? '习题' : '素材'} ${rows.length} 项 · 空格加入 · Tab 切换类型 · Esc 返回`;
+    });
+  }
+
+  async handleEditResourcePicker(str, key = {}) {
+    const picker = this.editResourcePicker;
+    if (!picker) return true;
+    const edit = picker.owner === 'task' ? this.taskEdit : this.examEdit;
+    if (!edit) { this.editResourcePicker = null; return true; }
+    if (key.name === 'escape') { this.editResourcePicker = null; this.message = '返回编辑表单'; return true; }
+    if (key.name === 'tab') { picker.type = picker.type === 1 ? 2 : 1; return this.loadEditResourcePicker(); }
+    if (key.name === 'up' || str === 'k') { picker.index = Math.max(0, picker.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { picker.index = Math.min(picker.items.length - 1, picker.index + 1); return true; }
+    if (key.name === 'return' || key.name === 'enter' || str === ' ') {
+      const item = picker.items[picker.index];
+      if (!item) return true;
+      return this.operation(async () => {
+        let askList = [];
+        if (picker.type === 1) {
+          const [detail] = await this.features.loadQuestionAskLists([item.resource_id]);
+          askList = (detail?.ask_list || []).map(ask => ({
+            ask_id: Number(ask.ask_id ?? ask.id) || 0, score: '', fill_score: [], score_status: false,
+          }));
+        }
+        const target = picker.owner === 'task' ? edit.resources : edit.groups;
+        const identity = `${item.resource_type}-${item.resource_id}`;
+        if (picker.owner === 'task') {
+          const existing = edit.resources.findIndex(r => `${r.resource_type}-${r.resource_id}` === identity);
+          if (existing >= 0) edit.resources.splice(existing, 1);
+          else edit.resources.push({ resource_id: Number(item.resource_id), resource_type: Number(item.resource_type) || picker.type, name: item.name || item.display_name || '', ask_list: askList });
+          this.message = `作业内容 ${edit.resources.length} 项`;
+        } else {
+          const existing = edit.groups.findIndex(g => (g.question_list || []).some(q => Number(q.id) === Number(item.resource_id)));
+          if (existing >= 0) {
+            edit.groups.splice(existing, 1);
+          } else {
+            // 网页按题型分组：同名题组已存在时并入，避免每题一个组。
+            const name = item.q_type_name || item.name || '题目';
+            const group = edit.groups.find(g => g.name === name);
+            const question = { id: Number(item.resource_id), name: item.content || item.display_name || '', ask_list: askList };
+            if (group) group.question_list.push(question);
+            else edit.groups.push({ name, question_list: [question] });
+          }
+          this.message = `考试题目 ${edit.groups.reduce((n, g) => n + g.question_list.length, 0)} 题 · ${edit.groups.length} 组`;
+        }
+        return true;
+      });
+    }
+    return true;
+  }
+
+  // 成绩编辑：作业按 resource_list 逐题；考试按 group_list 逐题。数字键填分，Enter 到下一小问。
+  handleScoreEditor(str, key = {}) {
+    const editor = this.scoreEditor;
+    const edit = editor?.owner === 'task' ? this.taskEdit : this.examEdit;
+    if (!editor || !edit) { this.scoreEditor = null; return true; }
+    const items = editor.owner === 'task' ? edit.resources : edit.groups.flatMap(g => g.question_list);
+    if (key.name === 'escape') { this.scoreEditor = null; return true; }
+    const current = items[editor.questionIndex];
+    const asks = current?.ask_list || [];
+    if (key.name === 'return' || key.name === 'enter') {
+      if (editor.askIndex + 1 < asks.length) editor.askIndex += 1;
+      else if (editor.questionIndex + 1 < items.length) { editor.questionIndex += 1; editor.askIndex = 0; }
+      else this.scoreEditor = null;
+      return true;
+    }
+    if (key.name === 'left' || str === 'h') { editor.questionIndex = Math.max(0, editor.questionIndex - 1); editor.askIndex = 0; return true; }
+    if (key.name === 'right' || str === 'l') { editor.questionIndex = Math.min(items.length - 1, editor.questionIndex + 1); editor.askIndex = 0; return true; }
+    if (key.name === 'backspace') {
+      const ask = asks[editor.askIndex];
+      if (ask) ask.score = String(ask.score || '').slice(0, -1);
+      return true;
+    }
+    if (/^[0-9.]$/.test(str || '')) {
+      const ask = asks[editor.askIndex];
+      if (ask) ask.score = String(ask.score || '') + str;
+      return true;
+    }
+    return true;
+  }
+
+  // 通过年级/班级结构选择发送目标（保留网页的 cls_ids 语义，按班级提交）。
+  handleEditTargetPicker(str, key = {}) {
+    return true;
+  }
+
+  prepareTaskSave(edit) {
+    if (!edit.dirty) edit.dirty = true;
+    const clsIds = [...edit.checkedClasses];
+    const classList = edit.classes.filter(cls => edit.checkedClasses.has(cls.id)).map(cls => ({ id: cls.id, name: cls.name }));
+    // 小组/学生目标沿用网页 get_cls_data 的 {id,cls_id,type} / {id,cls_id}，并带上所属班级。
+    const groupList = edit.receiveType === 2
+      ? [...edit.checkedGroups].map(item => { const [clsId, id] = item.split(':').map(Number); return { id, cls_id: clsId, type: 1 }; })
+      : [];
+    const stuList = edit.receiveType === 3
+      ? [...edit.checkedStudents].map(item => { const [clsId, id] = item.split(':').map(Number); return { id, cls_id: clsId }; })
+      : [];
+    this.confirmAction = {
+      type: 'task-save',
+      entry: {
+        teaRsId: edit.isNew ? 0 : edit.rsId, taskId: edit.taskId,
+        name: edit.name, catalogId: edit.catalogId, oldCatalogId: edit.oldCatalogId,
+        startTime: edit.startTime, endTime: edit.endTime, shareType: edit.shareType,
+        receiveType: edit.receiveType, selectClassList: classList, clsIds, groupList, stuList,
+        answerOpenType: edit.answerOpenType, answerOpenTime: edit.answerOpenType === 3 ? edit.answerOpenMinutes : 0,
+        scoreShowType: edit.scoreShowType, standardSet: edit.standardSet,
+        standardValue: edit.standardValue, standardReward: edit.standardReward,
+        scoreSet: edit.scoreSet ? 1 : 0, correctType: edit.correctType, demand: edit.demand,
+        resources: edit.resources, taskType: 1,
+      },
+    };
+    const target = edit.receiveType === 1 ? `${clsIds.length} 个班级` : edit.receiveType === 2 ? `${groupList.length} 个小组` : `${stuList.length} 名学生`;
+    this.message = `确认${edit.isNew ? '创建' : '保存'}作业「${edit.name}」并发送给 ${target}？按 y 确认 / n 取消`;
+    return true;
+  }
+
+  prepareExamSave(edit) {
+    const receiveClass = [...edit.checkedClasses];
+    this.confirmAction = {
+      type: 'exam-save',
+      entry: {
+        teaExamId: edit.isNew ? 0 : edit.teaExamId, examId: edit.examId,
+        name: edit.name, examDate: edit.examDate, startTime: edit.startTime, duration: edit.duration,
+        catalogIds: edit.catalogIds, receiveClass, shareType: edit.shareType, correctType: edit.correctType,
+        answerOpenType: edit.answerOpenType, answerOpenTime: edit.answerOpenType === 3 ? edit.answerOpenMinutes : 0,
+        scoreShowType: edit.scoreShowType, standardSet: edit.standardSet,
+        standardValue: edit.standardValue, standardReward: edit.standardReward,
+        groups: edit.groups,
+      },
+    };
+    this.message = `确认${edit.isNew ? '创建' : '保存'}考试「${edit.name}」并发送给 ${receiveClass.length} 个班级？按 y 确认 / n 取消`;
+    return true;
+  }
+
+  // ===== 作业列表操作（网页 task_index 卡片）=====
+  // Enter 看详情 / n 新建 / e 编辑 / p 发布 / x 结果 / d 删除 / s 分享 / m 移动 / u 催交 / c 章节 / v 状态。
+  async handleTaskBrowse(str, key, rows = this.browseRows) {
+    const row = rows[this.browseIndex];
+    if (key.name === 'return' || key.name === 'enter') {
+      if (!row) { this.message = '请先选择作业'; return true; }
+      return this.operation(async () => {
+        const detail = await this.features.loadTaskDetail({ taskId: row.id, classId: row.class_id, isFilter: 0 });
+        this.taskDetail = { row, detail };
+        this.message = `作业「${row.name}」详情已读取 · p 发布 · Esc 返回`;
+      });
+    }
+    if (str === 'n') return this.openTaskEditor(null);
+    if (str === 'e') {
+      if (!row) { this.message = '请先选择作业'; return true; }
+      // 网页“修改”仅在未发布时出现；已发布作业仍可编辑，服务端按 tea_rs_id 回填。
+      return this.openTaskEditor(row);
+    }
+    if (str === 'p') {
+      if (!row) { this.message = '请先选择作业'; return true; }
+      if (!this.live) { this.message = '测试模式不能发布作业'; return true; }
+      return this.openPublishPicker(row, 'task');
+    }
+    if (str === 'x') {
+      if (!row) { this.message = '请先选择作业'; return true; }
+      return this.openObjectResult(row, 'task');
+    }
+    if (str === 'd') {
+      if (!row) { this.message = '请先选择作业'; return true; }
+      this.confirmAction = { type: 'task-delete', taskId: row.id, classId: row.class_id, clsIds: (row.cls_list || []).map(c => c.id) };
+      this.message = `确认删除作业「${row.name}」？学生将无法查看该作业，按 y 确认 / n 取消`;
+      return true;
+    }
+    if (str === 's') {
+      if (!row) { this.message = '请先选择作业'; return true; }
+      if (!this.live) { this.message = '测试模式不能分享作业'; return true; }
+      return this.openHandoutSharePicker({ ...row, rs_id: row.rs_id, name: row.name }, 4);
+    }
+    if (str === 'm') {
+      if (!row) { this.message = '请先选择作业'; return true; }
+      return this.openMovePicker(row, 'task');
+    }
+    if (str === 'k') {
+      if (!row) { this.message = '请先选择作业'; return true; }
+      return this.openCorrection(row, 'task');
+    }
+    if (str === 'u') {
+      // 网页仅对已发布且未交齐（send_status=1 且 stu_num<total_num）显示催交。
+      if (!row) { this.message = '请先选择作业'; return true; }
+      if (Number(row.send_status) !== 1) { this.message = '仅已发布的作业可催交'; return true; }
+      if (Number(row.stu_num) >= Number(row.total_num)) { this.message = '该班级学生已全部提交，无需催交'; return true; }
+      this.confirmAction = { type: 'task-urge', params: { classId: row.class_id, taskId: row.id, taskName: row.name, taskType: row.task_type } };
+      this.message = `确认向「${row.class_name || '班级'}」催交作业「${row.name}」？已交 ${row.stu_num}/${row.total_num}，按 y 确认 / n 取消`;
+      return true;
+    }
+    return true;
+  }
+
+  async openTaskChapterPicker() {
+    if (!this.live) { this.message = '测试模式不能切换章节'; return true; }
+    return this.operation(async () => {
+      const f = this.features;
+      const catalog = await f.loadCurrentCatalog();
+      const bookId = Number(catalog.book_id || catalog.id) || 0;
+      const list = await f.loadBookCatalog(bookId);
+      this.taskChapterPicker = {
+        items: [{ id: 0, name: '全部章节' }, ...list.filter(item => Number(item.is_node) === 1)],
+        index: 0,
+      };
+      this.message = `作业章节 · ${this.taskChapterPicker.items.length} 项 · ↑↓ 移动 · Enter 应用 · Esc 取消`;
+    });
+  }
+
+  handleTaskChapterPicker(str, key = {}) {
+    const picker = this.taskChapterPicker;
+    if (key.name === 'escape' || str === 'b') { this.taskChapterPicker = null; this.message = '已取消章节选择'; return true; }
+    if (key.name === 'down' || str === 'j') { picker.index = Math.min(picker.items.length - 1, picker.index + 1); return true; }
+    if (key.name === 'up' || str === 'k') { picker.index = Math.max(0, picker.index - 1); return true; }
+    if (key.name === 'return' || key.name === 'enter') {
+      const item = picker.items[picker.index];
+      this.taskChapterPicker = null;
+      this.taskCatalogId = Number(item?.id) || 0;
+      this.taskCatalogName = item?.name || '全部章节';
+      this.taskPage = 1;
+      return this.loadBrowsePage();
+    }
+    return true;
+  }
+
+  handleTaskDetail(str, key = {}) {
+    const view = this.taskDetail;
+    if (!view) return true;
+    if (key.name === 'escape' || str === 'b') { this.taskDetail = null; this.message = '返回作业列表'; return true; }
+    if (str === 'p') return this.openPublishPicker(view.row, 'task');
+    if (str === 'x') return this.openObjectResult(view.row, 'task');
+    if (str === 'k') return this.openCorrection(view.row, 'task');
+    if (str === 'e') return this.openTaskEditor(view.row);
+    return true;
+  }
+
+  // ===== 考试列表操作（网页 exam_index 卡片）=====
+  // Enter 详情 / p 发布 / x 结果 / d 删除 / s 分享 / m 移动 / f 视图 / v 状态。
+  async handleExamBrowse(str, key, rows = this.browseRows) {
+    const row = rows[this.browseIndex];
+    if (key.name === 'return' || key.name === 'enter') {
+      if (!row) { this.message = '请先选择考试'; return true; }
+      return this.operation(async () => {
+        const detail = await this.features.loadExamDetail(row.id);
+        this.examDetail = { row, detail };
+        this.message = `考试「${row.name}」详情已读取 · p 发布 · Esc 返回`;
+      });
+    }
+    if (str === 'n') return this.openExamEditor(null);
+    if (str === 'e') {
+      if (!row) { this.message = '请先选择考试'; return true; }
+      return this.openExamEditor(row);
+    }
+    if (str === 'p') {
+      if (!row) { this.message = '请先选择考试'; return true; }
+      if (!this.live) { this.message = '测试模式不能发布考试'; return true; }
+      return this.openPublishPicker(row, 'exam');
+    }
+    if (str === 'x') {
+      if (!row) { this.message = '请先选择考试'; return true; }
+      return this.openObjectResult(row, 'exam');
+    }
+    if (str === 'd') {
+      if (!row) { this.message = '请先选择考试'; return true; }
+      this.confirmAction = { type: 'exam-delete', examId: row.id, classId: row.class_id || 0 };
+      this.message = `确认删除考试「${row.name}」？此操作不可撤销，按 y 确认 / n 取消`;
+      return true;
+    }
+    if (str === 's') {
+      if (!row) { this.message = '请先选择考试'; return true; }
+      if (!this.live) { this.message = '测试模式不能分享考试'; return true; }
+      return this.openHandoutSharePicker({ ...row, rs_id: row.exam_id ?? row.id, name: row.name }, 5);
+    }
+    if (str === 'm') {
+      if (!row) { this.message = '请先选择考试'; return true; }
+      return this.openMovePicker(row, 'exam');
+    }
+    if (str === 'k') {
+      if (!row) { this.message = '请先选择考试'; return true; }
+      return this.openCorrection(row, 'exam');
+    }
+    if (str === 'o') {
+      // 网页考试卡片收藏：COMMON_COLLECT_TOGGLE，resource_id 取 exam_id、resource_type 5。
+      if (!row) { this.message = '请先选择考试'; return true; }
+      if (!this.live) { this.message = '测试模式不能收藏考试'; return true; }
+      const examId = row.exam_id ?? row.id;
+      const collect = Number(row.is_collection) === 1 ? 0 : 1;
+      return this.operation(async () => {
+        await this.features.toggleExamCollection({ examId, collect });
+        row.is_collection = collect;
+        this.message = `考试「${row.name}」已${collect ? '收藏' : '取消收藏'}`;
+      });
+    }
+    if (str === 't') {
+      // 网页“通知”：短信提醒发卷人试卷批改完成，仅在批改完成时可用。
+      if (!row) { this.message = '请先选择考试'; return true; }
+      if (Number(row.correct_status) !== 2) { this.message = '仅批改完成的考试可通知发卷人'; return true; }
+      if (!this.live) { this.message = '测试模式不能发送通知'; return true; }
+      const clsName = (row.correct_info || []).map(c => c.cls_name).filter(Boolean).join('、') || row.class_name || '';
+      this.confirmAction = { type: 'exam-notice', params: { examId: row.id, name: row.name, clsName } };
+      this.message = `确认短信通知「${clsName}」的发卷人试卷批改完成？按 y 确认 / n 取消`;
+      return true;
+    }
+    return true;
+  }
+
+  handleExamDetail(str, key = {}) {
+    const view = this.examDetail;
+    if (!view) return true;
+    if (key.name === 'escape' || str === 'b') { this.examDetail = null; this.message = '返回考试列表'; return true; }
+    if (str === 'p') return this.openPublishPicker(view.row, 'exam');
+    if (str === 'x') return this.openObjectResult(view.row, 'exam');
+    if (str === 'k') return this.openCorrection(view.row, 'exam');
+    if (str === 'e') return this.openExamEditor(view.row);
     return true;
   }
 
@@ -948,7 +1902,7 @@ class App {
     return true;
   }
 
-  // 切换页面或返回列表时清空讲义编辑表单与只读详情，避免跨页残留。
+  // 切换页面或返回列表时清空所有浏览页覆盖层与表单，避免跨页残留。
   clearHandoutFlow() {
     this.handoutEdit = null;
     this.handoutDetail = null;
@@ -957,6 +1911,26 @@ class App {
     this.handoutCatalogDialog = null;
     this.handoutSharePicker = null;
     this.handoutResultView = null;
+    this.taskChapterPicker = null;
+    this.taskDetail = null;
+    this.examDetail = null;
+    this.objectResultView = null;
+    this.publishPicker = null;
+    this.moveChapterPicker = null;
+    this.correctionView = null;
+    this.taskEdit = null;
+    this.examEdit = null;
+    this.editResourcePicker = null;
+    this.editTargetPicker = null;
+    this.scoreEditor = null;
+  }
+
+  get browseOverlayOpen() {
+    return Boolean(this.handoutEdit || this.handoutDetail || this.handoutChapterPicker || this.handoutSendPicker
+      || this.handoutCatalogDialog || this.handoutSharePicker || this.handoutResultView
+      || this.taskChapterPicker || this.taskDetail || this.examDetail || this.objectResultView || this.publishPicker
+      || this.moveChapterPicker || this.correctionView
+      || this.taskEdit || this.examEdit || this.editResourcePicker || this.scoreEditor);
   }
 
   // 讲义发送对话框：网页 send_dialog 的三档收件（1 班级 / 2 小组 / 3 学生）。
@@ -1161,9 +2135,10 @@ class App {
   }
 
   // ===== 分享给老师（网页 share_to_teacher）=====
-  async openHandoutSharePicker(row) {
-    if (!this.live) { this.message = '测试模式不能分享讲义'; return true; }
-    if (!row) { this.message = '请先选择讲义'; return true; }
+  // objectType 3 讲义 / 4 作业 / 5 考试，对应网页三个分享入口。
+  async openHandoutSharePicker(row, objectType = 3) {
+    if (!this.live) { this.message = '测试模式不能分享资源'; return true; }
+    if (!row) { this.message = '请先选择要分享的资源'; return true; }
     return this.operation(async () => {
       const grades = await this.features.loadShareTeachers();
       const rows = [];
@@ -1173,7 +2148,7 @@ class App {
       }
       this.handoutSharePicker = {
         resourceId: row.rs_id ?? row.tea_handouts_id ?? row.id, handoutName: row.name || '',
-        rows, index: 0, checked: new Set(),
+        objectType, rows, index: 0, checked: new Set(),
       };
       this.message = `分享「${row.name}」给老师 · 空格勾选 · Enter 确认 · a 全选 · Esc 取消`;
     });
@@ -1202,8 +2177,221 @@ class App {
       if (!picker.checked.size) { this.message = '至少选择一位老师'; return true; }
       const names = picker.rows.filter(row => row.kind === 'teacher' && picker.checked.has(row.id)).map(row => row.name);
       this.handoutSharePicker = null;
-      this.confirmAction = { type: 'handout-share', params: { resourceId: picker.resourceId, teacherIds: [...picker.checked] } };
+      this.confirmAction = { type: 'handout-share', params: { resourceId: picker.resourceId, objectType: picker.objectType || 3, teacherIds: [...picker.checked] } };
       this.message = `确认将「${picker.handoutName}」分享给 ${names.slice(0, 3).join('、')}${names.length > 3 ? ` 等 ${names.length} 位` : ''}？按 y 确认 / n 取消`;
+      return true;
+    }
+    return true;
+  }
+
+  // ===== 发布作业 / 考试（网页 publish-remind）=====
+  // 作业：未到发布时间可“定时发布”或“立即发布”，否则只能立即发布。
+  // 考试：未开始为 send_type 1（定时），进行中为 2（立即）；未设置时间按立即处理；已结束禁止发布。
+  async openPublishPicker(row, kind) {
+    if (!row) { this.message = '请先选择资源'; return true; }
+    return this.operation(async () => {
+      const now = await this.features.loadServerTime();
+      const begin = row.start_time || row.begin_time || row.begin || '';
+      const end = row.end_time || row.end || '';
+      const status = FeatureStore.publishStatus(now, begin, end);
+      const timed = Boolean(begin && end);
+      if (kind === 'exam' && status === 2) {
+        this.message = '考试已结束，请修改考试时间后再发布';
+        return;
+      }
+      const options = kind === 'task'
+        ? [{ sendType: 2, label: '立即发布' }, ...(status === 0 ? [{ sendType: 1, label: '定时发布' }] : [])]
+        : [{ sendType: timed && status === 0 ? 1 : 2, label: '立即发布' }];
+      const label = timed ? ({ 0: '未开始', 1: '进行中', 2: '已结束' }[status] || '状态未知') : '未设置时间';
+      this.publishPicker = {
+        kind, objectId: kind === 'task' ? row.id : (row.exam_id ?? row.id),
+        name: row.name || '', status, begin, end, options, index: 0,
+      };
+      this.message = `发布${kind === 'task' ? '作业' : '考试'}「${row.name}」 · ${label} · ${begin || '-'} ~ ${end || '-'} · ↑↓ 选择方式 · Enter 确认 · Esc 取消`;
+    });
+  }
+
+  handlePublishPicker(str, key = {}) {
+    const picker = this.publishPicker;
+    if (!picker) return true;
+    if (key.name === 'escape' || str === 'b') { this.publishPicker = null; this.message = '已取消发布'; return true; }
+    if (key.name === 'up' || str === 'k') { picker.index = Math.max(0, picker.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { picker.index = Math.min(picker.options.length - 1, picker.index + 1); return true; }
+    if (key.name === 'return' || key.name === 'enter') {
+      const option = picker.options[picker.index];
+      if (!option) return true;
+      const type = picker.kind === 'task' ? 'task-publish' : 'exam-publish';
+      const params = { objectId: picker.objectId, sendType: option.sendType, name: picker.name };
+      this.publishPicker = null;
+      this.confirmAction = { type, params };
+      this.message = `确认${option.label}「${picker.name}」？发布后学生可见，按 y 确认 / n 取消`;
+      return true;
+    }
+    return true;
+  }
+
+  // ===== 作业 / 考试结果（网页 rs_result）=====
+  // 班级列表：作业用 rs_id，考试用 exam_id；结果用班级返回的 object_id。
+  async fetchObjectResult(view) {
+    const cls = view.classes[view.classIndex];
+    try {
+      view.result = await this.features.loadObjectResults({ objectId: cls.objectId, objectType: view.objectType, classId: cls.id });
+      view.empty = false;
+    } catch (error) {
+      if (!/无答题记录/.test(error.message)) throw error;
+      view.result = { stu_list: [], summary: {} };
+      view.empty = true;
+    }
+    if (view.mode === 'questions') {
+      try {
+        view.questions = await this.features.loadObjectQuestions({ objectId: cls.objectId, objectType: view.objectType, classId: cls.id });
+      } catch (error) {
+        if (!/开小差/.test(error.message)) throw error;
+        view.questions = { q_list: [] };
+      }
+    }
+  }
+
+  async openObjectResult(row, kind) {
+    if (!this.live) { this.message = '测试模式不能查看结果'; return true; }
+    if (!row) { this.message = '请先选择资源'; return true; }
+    return this.operation(async () => {
+      const objectType = kind === 'task' ? 1 : 2;
+      const lookupId = kind === 'task' ? (row.rs_id ?? row.id) : (row.exam_id ?? row.id);
+      const classes = await this.features.loadObjectResultClasses({ objectId: lookupId, objectType });
+      this.objectResultView = {
+        kind, objectType, name: row.name || '', classes: classes.map(cls => ({
+          id: Number(cls.id),
+          objectId: Number(cls.object_id) || lookupId,
+          name: cls.grade_name && !String(cls.name || '').startsWith(cls.grade_name) ? `${cls.grade_name}${cls.name || ''}` : (cls.name || `班级 ${cls.id}`),
+        })), classIndex: 0, index: 0, result: null, questions: null, mode: 'students', empty: false,
+      };
+      if (!this.objectResultView.classes.length) { this.message = '该资源还没有可查看的班级'; return true; }
+      await this.fetchObjectResult(this.objectResultView);
+      const view = this.objectResultView;
+      const students = view.result.stu_list || [];
+      this.message = `「${view.name}」· ${view.classes[0].name} · ${view.empty ? '无答题记录' : `${students.length} 名学生`} · Tab 切换班级 · q 题目 · Esc 返回`;
+    });
+  }
+
+  async handleObjectResult(str, key = {}) {
+    const view = this.objectResultView;
+    if (!view) return true;
+    const students = view.result?.stu_list || [];
+    if (key.name === 'escape' || str === 'b') { this.objectResultView = null; this.message = '已关闭结果'; return true; }
+    if (key.name === 'tab' && view.classes.length > 1) {
+      view.classIndex = (view.classIndex + 1) % view.classes.length;
+      view.index = 0;
+      return this.operation(async () => {
+        await this.fetchObjectResult(view);
+        this.message = `${view.name} · ${view.classes[view.classIndex].name} · ${view.empty ? '无答题记录' : `${(view.result.stu_list || []).length} 名学生`}`;
+      });
+    }
+    if (str === 'q') {
+      view.mode = view.mode === 'students' ? 'questions' : 'students';
+      view.index = 0;
+      return this.operation(async () => {
+        await this.fetchObjectResult(view);
+        this.message = view.mode === 'questions' ? `题目正确率 ${(view.questions?.q_list || []).length} 题` : `${view.classes[view.classIndex].name} · ${(view.result.stu_list || []).length} 名学生`;
+      });
+    }
+    const length = view.mode === 'questions' ? (view.questions?.q_list || []).length : students.length;
+    if (key.name === 'down' || str === 'j') { view.index = Math.min(Math.max(0, length - 1), view.index + 1); return true; }
+    if (key.name === 'up' || str === 'k') { view.index = Math.max(0, view.index - 1); return true; }
+    if (str === 'r') return this.operation(async () => {
+      await this.fetchObjectResult(view);
+      this.message = `结果已刷新 · ${view.classes[view.classIndex].name}`;
+    });
+    return true;
+  }
+
+  // ===== 阅卷列表（网页 correct_list 只读视图）=====
+  // 作业与考试各自走 correction 读取接口；班级取自 object/class/list。
+  async openCorrection(row, kind) {
+    if (!this.live) { this.message = '测试模式不能查看批改数据'; return true; }
+    if (!row) { this.message = '请先选择资源'; return true; }
+    return this.operation(async () => {
+      const objectType = kind === 'task' ? 1 : 2;
+      const lookupId = kind === 'task' ? (row.rs_id ?? row.id) : (row.exam_id ?? row.id);
+      const classes = await this.features.loadObjectResultClasses({ objectId: lookupId, objectType });
+      const view = {
+        kind, objectType, name: row.name || '',
+        taskId: row.id, examId: row.exam_id ?? row.id,
+        classes: classes.map(cls => ({
+          id: Number(cls.id),
+          name: cls.grade_name && !String(cls.name || '').startsWith(cls.grade_name) ? `${cls.grade_name}${cls.name || ''}` : (cls.name || `班级 ${cls.id}`),
+        })), classIndex: 0, index: 0, data: null, questions: [],
+      };
+      await this.fetchCorrection(view);
+      this.correctionView = view;
+      const cls = view.classes[view.classIndex];
+      this.message = `「${view.name}」批改 · ${cls?.name || '-'} · ${view.questions.length} 道题 · Tab 切换班级 · r 刷新 · Esc 返回`;
+    });
+  }
+
+  async fetchCorrection(view) {
+    const cls = view.classes[view.classIndex];
+    view.data = view.kind === 'task'
+      ? await this.features.loadTaskCorrection({ taskId: view.taskId, receiveType: 1, classId: cls?.id || 0 })
+      : await this.features.loadExamCorrection({ examId: view.examId, classId: cls?.id || 0 });
+    view.questions = view.data?.q_list || [];
+  }
+
+  async handleCorrectionView(str, key = {}) {
+    const view = this.correctionView;
+    if (!view) return true;
+    if (key.name === 'escape' || str === 'b') { this.correctionView = null; this.message = '已关闭阅卷列表'; return true; }
+    if (key.name === 'tab' && view.classes.length > 1) {
+      view.classIndex = (view.classIndex + 1) % view.classes.length;
+      view.index = 0;
+      return this.operation(async () => {
+        await this.fetchCorrection(view);
+        this.message = `${view.name} · ${view.classes[view.classIndex].name} · ${view.questions.length} 道题`;
+      });
+    }
+    if (key.name === 'down' || str === 'j') { view.index = Math.min(Math.max(0, view.questions.length - 1), view.index + 1); return true; }
+    if (key.name === 'up' || str === 'k') { view.index = Math.max(0, view.index - 1); return true; }
+    if (str === 'r') return this.operation(async () => {
+      await this.fetchCorrection(view);
+      this.message = `批改数据已刷新 · ${view.classes[view.classIndex].name} · ${view.questions.length} 道题`;
+    });
+    return true;
+  }
+
+  // ===== 移动作业 / 考试到教材章节（网页 COMMON_MOVE_OBJECT_INFO）=====
+  // 作业 object_type 2、考试 3；只列当前教材的可选章节节点。
+  async openMovePicker(row, kind) {
+    if (!this.live) { this.message = '测试模式不能移动资源'; return true; }
+    return this.operation(async () => {
+      const f = this.features;
+      const catalog = f.currentCatalog || await f.loadCurrentCatalog();
+      const bookId = Number(catalog.book_id || catalog.id) || 0;
+      const list = await f.loadBookCatalog(bookId);
+      this.moveChapterPicker = {
+        kind, objectId: kind === 'task' ? row.id : (row.exam_id ?? row.id), name: row.name || '',
+        bookName: catalog.book_name || '当前教材',
+        items: list.filter(item => Number(item.is_node) === 1).map(item => ({ id: Number(item.id), name: item.name || `章节 ${item.id}` })),
+        index: 0,
+      };
+      this.message = `移动「${row.name}」到章节 · ${this.moveChapterPicker.bookName} · ${this.moveChapterPicker.items.length} 个章节 · ↑↓ 选择 · Enter 确认 · Esc 取消`;
+    });
+  }
+
+  async handleMovePicker(str, key = {}) {
+    const picker = this.moveChapterPicker;
+    if (!picker) return true;
+    if (key.name === 'escape' || str === 'b') { this.moveChapterPicker = null; this.message = '已取消移动'; return true; }
+    if (key.name === 'up' || str === 'k') { picker.index = Math.max(0, picker.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { picker.index = Math.min(picker.items.length - 1, picker.index + 1); return true; }
+    if (key.name === 'return' || key.name === 'enter') {
+      const chapter = picker.items[picker.index];
+      if (!chapter) { this.message = '该教材暂无章节节点'; return true; }
+      this.moveChapterPicker = null;
+      this.confirmAction = {
+        type: picker.kind === 'task' ? 'task-move' : 'exam-move',
+        params: { objectId: picker.objectId, objectType: picker.kind === 'task' ? 2 : 3, catalogIds: [chapter.id], name: picker.name, chapterName: chapter.name },
+      };
+      this.message = `确认将「${picker.name}」移动到「${chapter.name}」？按 y 确认 / n 取消`;
       return true;
     }
     return true;

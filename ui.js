@@ -353,6 +353,16 @@ function renderBrowse(app, width = 100, height = 30) {
     if (app.browsePage === 'handouts' && app.handoutEdit) return renderHandoutEdit(app, canvas, t, x, width, height);
     // 讲义只读详情覆盖列表区
     if (app.browsePage === 'handouts' && app.handoutDetail) return renderHandoutDetail(app, canvas, t, x, width, height);
+    // 作业 / 考试覆盖层：编辑、结果、发布、移动、详情、阅卷、章节
+    if (app.taskEdit) return renderTaskEdit(app, canvas, t, x, width, height);
+    if (app.examEdit) return renderExamEdit(app, canvas, t, x, width, height);
+    if (app.correctionView) return renderCorrection(app, canvas, t, x, width, height);
+    if (app.publishPicker) return renderPublishPicker(app, canvas, t, x, width, height);
+    if (app.objectResultView) return renderObjectResult(app, canvas, t, x, width, height);
+    if (app.moveChapterPicker) return renderMoveChapterPicker(app, canvas, t, x, width, height);
+    if (app.taskChapterPicker) return renderTaskChapterPicker(app, canvas, t, x, width, height);
+    if (app.taskDetail) return renderTaskDetail(app, canvas, t, x, width, height);
+    if (app.examDetail) return renderExamDetail(app, canvas, t, x, width, height);
   }
   // 讲义页操作提示行
   if (app.browsePage === 'handouts') {
@@ -363,6 +373,26 @@ function renderBrowse(app, width = 100, height = 30) {
     canvas.text(x, height - 3, app.message, t.good);
     canvas.text(x, height - 2, '卡片按钮：结果 / 分享 / 修改 / 发送 / 复制 / 移动 / 撤回 / 删除 · 点卡片或 Enter 看详情 · [ ] 翻页', t.muted, null, false, width - x - 2);
     canvas.text(x, height - 1, `Coral ${app.theme} · 讲义卡片 · U 切换账号`, t.muted);
+    drawAccountPicker(app, canvas, t, width);
+    drawConfirmDialog(app, canvas, t, width);
+    return canvas.output();
+  } else if (app.browsePage === 'tasks' || app.browsePage === 'exams') {
+    const kind = app.browsePage;
+    const taskStatusLabel = { 3: '全部', 2: '已截止', '0,1': '未截止' }[app.taskStatus] || '全部';
+    const examStatusLabel = { 2: '全部', 1: '已发布', 0: '未发布' }[app.examSendStatus] || '全部';
+    const viewLabel = kind === 'tasks'
+      ? `${clip(app.taskCatalogName || '当前教材章节', 22)} · 状态 ${taskStatusLabel}`
+      : `${['', '我的班级', '我的试卷', '我的任务'][app.examView] || '我的班级'} · 发布状态 ${examStatusLabel}`;
+    const keysHint = kind === 'tasks'
+      ? 'n 新建 · e 编辑 · c 章节 · v 状态 · Enter 详情 · p 发布 · x 结果 · s 分享 · m 移动 · k 批改 · u 催交 · d 删除'
+      : 'n 新建 · e 编辑 · f 视图 · v 状态 · Enter 详情 · p 发布 · x 结果 · s 分享 · m 移动 · k 批改 · t 通知 · o 收藏 · d 删除';
+    canvas.text(x, 6, `${viewLabel}　${keysHint}`, t.dim, null, false, width - x - 2);
+    renderTaskExamCards(app, canvas, t, x, width, height, kind);
+    canvas.text(x, height - 3, app.message, t.good);
+    canvas.text(x, height - 2, kind === 'tasks'
+      ? '作业卡片对应网页 task_index：完成情况、催交、发布/再次发布、移动、批改、删除 · [ ] 翻页'
+      : '考试卡片对应网页 exam_index：班级、阅卷老师、考试时间、完成情况 · [ ] 翻页', t.muted, null, false, width - x - 2);
+    canvas.text(x, height - 1, `Coral ${app.theme} · ${kind === 'tasks' ? '作业' : '考试'}卡片 · U 切换账号`, t.muted);
     drawAccountPicker(app, canvas, t, width);
     drawConfirmDialog(app, canvas, t, width);
     return canvas.output();
@@ -570,6 +600,214 @@ function renderHandoutEdit(app, canvas, t, x, width, height) {
   put(height - 2, '接口：/tea/test/teaching/make/handouts/info/ · 字段契约见 docs/教学与资源接口.md', t.muted);
   put(height - 1, `Coral ${app.theme} · 讲义编辑`, t.muted);
   drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+// 作业创建/编辑：对应网页 task_make。字段固定一行一项，活动字段下方展开候选列表。
+function renderTaskEdit(app, canvas, t, x, width, height) {
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const edit = app.taskEdit;
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
+  put(1, `5G 高效课堂 / ${edit.isNew ? '新建作业' : '编辑作业'}`, t.accent, true);
+  put(2, 'Tab/←→ 字段 · Enter 下一项 · 空格切换 · Esc 退出', t.dim);
+  const on = field => edit.field === field ? t.accent : t.fg;
+  const mark = field => edit.field === field ? '›' : ' ';
+  let row = 4;
+  // 窄终端省略括号内的操作提示，优先保留字段值。
+  const hint = text => (width - x >= 92 ? text : '');
+  const timeActive = edit.field === 'time';
+  const timeMark = f => timeActive && (edit.timeField || 'start') === f ? '›' : '';
+  const putField = (field, text) => { put(row, `${mark(field)} ${text}`, on(field), edit.field === field); row += 1; };
+  putField('name', `名称：${edit.name || ''}${edit.field === 'name' ? '▏' : ''}${hint(`（${[...(edit.name || '')].length}/40）`)}`);
+  putField('time', `发布：${timeMark('start')}${edit.startTime || '-'}　截止：${timeMark('end')}${edit.endTime || '-'}`);
+  putField('share', `共享范围：${edit.shareType === 2 ? '本校共享' : '仅自己可见'}${hint('（空格切换）')}`);
+  const openLabel = { 1: '完成时', 2: '截止时', 3: `完成后 ${edit.answerOpenMinutes || 0} 分钟`, 4: '手动推送' }[edit.answerOpenType] || '完成时';
+  putField('answerOpen', `答案开放：${openLabel}${hint(`（↑↓ 选择${edit.answerOpenType === 3 ? ' · 数字填分钟' : ''}）`)}`);
+  putField('scoreShow', `显示成绩：${edit.scoreShowType === 2 ? '答案开放后显示' : '立即显示'}${hint('（空格切换）')}`);
+  const standardText = edit.standardSet ? `正确率 ≥ ${edit.standardValue || 0}% 奖励 ${edit.standardReward || 0} 分` : '不设置';
+  putField('standard', `达标率：${standardText}${hint(`（空格开关${edit.standardSet ? ' · jk 切换 · 数字填写' : ''}）`)}`);
+  const correctLabel = { 1: '老师批改', 2: '组长批改', 3: '学生互批' }[edit.correctType] || '老师批改';
+  putField('correct', `批改：${correctLabel}${hint('（↑↓ 选择）')}`);
+  putField('demand', `要求：${edit.demand || (width - x >= 92 ? '（可选，100 字内）' : '—')}`);
+  const rows = app.taskEditRows(edit);
+  const modeLabel = { 1: '按班级', 2: '按小组', 3: '按学生' }[edit.receiveType] || '按班级';
+  const chosenText = edit.receiveType === 1
+    ? `${edit.checkedClasses.size} 个班级`
+    : edit.receiveType === 2
+      ? `${edit.checkedGroups.size} 个小组 / ${edit.checkedClasses.size} 个班级`
+      : `${edit.checkedStudents.size} 名学生 / ${edit.checkedClasses.size} 个班级`;
+  putField('classes', `接收：${modeLabel} ${chosenText}${hint('（t 换方式 · 空格选 · a 全选）')}`);
+  putField('content', `内容 ${edit.resources.length} 项 · 分值${edit.scoreSet ? '自定义' : '不设置'}${hint('（Enter 选题 · x 移除 · s 填分 · v 开关）')}`);
+  const saveY = height - 5;
+  // 活动字段的候选列表画在剩余区域，save 行固定在最下方。
+  const listTop = row;
+  const listBottom = saveY - 1;
+  const budget = Math.max(0, listBottom - listTop + 1);
+  if (budget > 0) {
+    if (edit.field === 'classes' && rows.length) {
+      const start = Math.max(0, Math.min((edit.classCursor || 0) - Math.floor(budget / 2), rows.length - budget));
+      rows.slice(start, start + budget).forEach((item, i) => {
+        const active = start + i === (edit.classCursor || 0);
+        const indent = item.indent ? '    ' : '  ';
+        const box = item.checked ? '[x]' : '[ ]';
+        put(listTop + i, `${indent}${active ? '›' : ' '} ${box} ${clip(item.name || `#${item.id}`, 30)}`, active ? t.accent : item.checked ? t.good : t.dim, active);
+      });
+    } else if (edit.field === 'content' && edit.resources.length) {
+      const start = Math.max(0, Math.min((edit.contentCursor || 0) - Math.floor(budget / 2), edit.resources.length - budget));
+      edit.resources.slice(start, start + budget).forEach((item, i) => {
+        const active = start + i === (edit.contentCursor || 0);
+        const scored = (item.ask_list || []).map(a => a.score).filter(v => v !== '' && v !== undefined);
+        const score = scored.length ? ` · 分值 ${scored.slice(0, 6).join('/')}` : '';
+        const label = (item.name || `资源 ${item.resource_id}`).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        put(listTop + i, `  ${active ? '›' : ' '} ${clip(label, Math.max(10, width - x - 26))}${score}`, active ? t.accent : t.dim, active);
+      });
+    } else if (edit.field === 'time') {
+      put(listTop, '  ↑↓/jk 切换发布/截止，数字与 - : 空格 可直接修改（YYYY-MM-DD HH:mm）', t.dim);
+    } else if (edit.field === 'standard' && edit.standardSet) {
+      put(listTop, `  当前编辑：${edit.standardField === 'reward' ? '达标奖励分' : '正确率'} · ↑↓/jk 切换`, t.dim);
+    }
+  }
+  put(saveY, `${mark('save')} 保存：切到此字段按 Enter，二次确认后写入服务端`, on('save'), edit.field === 'save');
+  put(height - 3, app.message, t.good);
+  put(height - 2, `接口：/tea/test/teaching/create/update/task/info/ · ${edit.isNew ? '新建' : `tea_rs_id=${edit.rsId}`}`, t.muted);
+  put(height - 1, `Coral ${app.theme} · 作业编辑`, t.muted);
+  if (app.editResourcePicker) return renderEditResourcePicker(app, canvas, t, x, width, height);
+  if (app.scoreEditor) return renderScoreEditor(app, canvas, t, x, width, height);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+// 考试创建/编辑：对应网页 exam_make，题目按题组分值提交。
+function renderExamEdit(app, canvas, t, x, width, height) {
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const edit = app.examEdit;
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
+  put(1, `5G 高效课堂 / ${edit.isNew ? '新建考试' : '编辑考试'}`, t.accent, true);
+  put(2, 'Tab/←→ 字段 · Enter 下一项 · 空格切换 · Esc 退出', t.dim);
+  const on = field => edit.field === field ? t.accent : t.fg;
+  const mark = field => edit.field === field ? '›' : ' ';
+  let row = 4;
+  const hint = text => (width - x >= 92 ? text : '');
+  const dtActive = edit.field === 'datetime';
+  const dateField = edit.dateField || 'date';
+  const dm = f => dtActive && dateField === f ? '›' : '';
+  const putField = (field, text) => { put(row, `${mark(field)} ${text}`, on(field), edit.field === field); row += 1; };
+  putField('name', `名称：${edit.name || ''}${edit.field === 'name' ? '▏' : ''}${hint(`（${[...(edit.name || '')].length}/40）`)}`);
+  putField('datetime', `日期：${dm('date')}${edit.examDate || '-'}　开始：${dm('start')}${edit.startTime || '-'}`);
+  putField('duration', `时长：${edit.duration || 0} 分钟${hint('（1–720，结束时间自动换算）')}`);
+  putField('share', `共享范围：${edit.shareType === 2 ? '本校共享' : '仅自己可见'}${hint('（空格切换）')}`);
+  const openLabel = { 1: '完成时', 2: '截止时', 3: `完成后 ${edit.answerOpenMinutes || 0} 分钟`, 4: '手动推送' }[edit.answerOpenType] || '完成时';
+  putField('answerOpen', `答案开放：${openLabel}${hint(`（↑↓ 选择${edit.answerOpenType === 3 ? ' · 数字填分钟' : ''}）`)}`);
+  putField('scoreShow', `显示成绩：${edit.scoreShowType === 2 ? '答案开放后显示' : '立即显示'}${hint('（空格切换）')}`);
+  const standardText = edit.standardSet ? `达标 ${edit.standardValue || 0} 分 奖励 ${edit.standardReward || 0} 分` : '不设置';
+  putField('standard', `达标分：${standardText}${hint(`（空格开关${edit.standardSet ? ' · jk 切换 · 数字填写' : ''}）`)}`);
+  const correctLabel = { 1: '老师批改', 2: '组长批改', 3: '学生互批' }[edit.correctType] || '老师批改';
+  putField('correct', `批改方式：${correctLabel}${hint('（↑↓ 选择）')}`);
+  putField('catalog', `章节：${edit.catalogIds.length} 个${hint('（空格加入/移除）')}`);
+  putField('classes', `班级：${edit.checkedClasses.size} 个已选${hint('（空格勾选 · a 全选）')}`);
+  const totalQuestions = edit.groups.reduce((n, g) => n + (g.question_list || []).length, 0);
+  putField('content', `题组 ${edit.groups.length} · ${totalQuestions} 题${hint('（Enter 选题 · s 填分 · x 移除）')}`);
+  const saveY = height - 5;
+  const listTop = row;
+  const budget = Math.max(0, saveY - 1 - listTop + 1);
+  if (budget > 0) {
+    if (edit.field === 'classes' && edit.classes.length) {
+      const start = Math.max(0, Math.min((edit.classCursor || 0) - Math.floor(budget / 2), edit.classes.length - budget));
+      edit.classes.slice(start, start + budget).forEach((cls, i) => {
+        const active = start + i === (edit.classCursor || 0);
+        const box = edit.checkedClasses.has(cls.id) ? '[x]' : '[ ]';
+        put(listTop + i, `  ${active ? '›' : ' '} ${box} ${clip(cls.name || `班级 ${cls.id}`, 30)}`, active ? t.accent : edit.checkedClasses.has(cls.id) ? t.good : t.dim, active);
+      });
+    } else if (edit.field === 'content' && edit.groups.length) {
+      const start = Math.max(0, Math.min((edit.contentCursor || 0) - Math.floor(budget / 2), edit.groups.length - budget));
+      edit.groups.slice(start, start + budget).forEach((group, i) => {
+        const active = start + i === (edit.contentCursor || 0);
+        const score = (group.question_list || []).reduce((sum, q) => sum + (q.ask_list || []).reduce((v, a) => v + (Number(a.score) || 0), 0), 0);
+        put(listTop + i, `  ${active ? '›' : ' '} ${clip(group.name || `题组 ${start + i + 1}`, Math.max(10, width - x - 28))} · ${(group.question_list || []).length} 题 · ${score} 分`, active ? t.accent : t.dim, active);
+      });
+    } else if (dtActive) {
+      put(listTop, '  jk 切换 日期/开始，数字可修改；结束时间由开始时间 + 时长换算', t.dim);
+    } else if (edit.field === 'standard' && edit.standardSet) {
+      put(listTop, `  当前编辑：${edit.standardField === 'reward' ? '达标奖励分' : '达标分数'} · ↑↓/jk 切换`, t.dim);
+    }
+  }
+  put(saveY, `${mark('save')} 保存：切到此字段按 Enter，二次确认后写入服务端`, on('save'), edit.field === 'save');
+  put(height - 3, app.message, t.good);
+  put(height - 2, `接口：/tea/test/teaching/create/update/exam/info/ · ${edit.isNew ? '新建' : `tea_exam_id=${edit.teaExamId}`}`, t.muted);
+  put(height - 1, `Coral ${app.theme} · 考试编辑`, t.muted);
+  if (app.editResourcePicker) return renderEditResourcePicker(app, canvas, t, x, width, height);
+  if (app.scoreEditor) return renderScoreEditor(app, canvas, t, x, width, height);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+// 编辑表单里的资源库：习题 / 素材两类，空格加入或移出。
+function renderEditResourcePicker(app, canvas, t, x, width, height) {
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const picker = app.editResourcePicker;
+  const edit = picker.owner === 'task' ? app.taskEdit : app.examEdit;
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
+  const chosen = picker.owner === 'task'
+    ? (edit.resources || []).map(r => `${r.resource_type}-${r.resource_id}`)
+    : (edit.groups || []).flatMap(g => (g.question_list || []).map(q => `1-${q.id}`));
+  put(1, `5G 高效课堂 / 资源库 · ${picker.owner === 'task' ? '作业' : '考试'}内容 · ${picker.type === 1 ? '习题' : '素材'}`, t.accent, true);
+  put(2, `共 ${picker.items.length} 项 · 已选 ${chosen.length} 项 · 空格/Enter 加入或移出 · Tab 切换类型 · Esc 返回`, t.dim);
+  put(3, '接口：/rs/get_resource/ · 习题会按 /rs/get_question/ 补全小问', t.muted);
+  const visible = Math.max(1, height - 9);
+  const start = Math.max(0, Math.min(picker.index - Math.floor(visible / 2), Math.max(0, picker.items.length - visible)));
+  picker.items.slice(start, start + visible).forEach((item, i) => {
+    const idx = start + i, active = idx === picker.index;
+    const key = `${item.resource_type}-${item.resource_id}`;
+    const isChosen = chosen.includes(key);
+    const label = (item.name || item.content || item.display_name || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    put(5 + i, `${active ? '›' : ' '} ${isChosen ? '[x]' : '[ ]'} ${clip(label || `资源 ${item.resource_id}`, Math.max(10, width - x - 12))}`, active ? t.accent : isChosen ? t.good : t.fg, active);
+    app.hits.push({ x, y: 5 + i, w: width - x - 2, h: 1, action: 'edit-resource', data: idx });
+  });
+  if (!picker.items.length) put(5, picker.loaded ? '该类型暂无资源，Tab 切换类型' : '正在读取资源库…', t.dim);
+  put(height - 3, app.message, t.good);
+  put(height - 1, `Coral ${app.theme} · 资源库`, t.muted);
+  return canvas.output();
+}
+
+// 分值编辑：作业逐题、考试逐题组；数字键填写，Enter 下一个小问。
+function renderScoreEditor(app, canvas, t, x, width, height) {
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const editor = app.scoreEditor;
+  const isTask = editor.owner === 'task';
+  const edit = isTask ? app.taskEdit : app.examEdit;
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
+  const items = isTask ? edit.resources : edit.groups.flatMap(g => g.question_list);
+  put(1, `5G 高效课堂 / 填写分值 · ${isTask ? '作业' : '考试'}`, t.accent, true);
+  put(2, '数字与小键盘填写 · 退格删除 · Enter 下一个小问 · ←→ 切题 · Esc 完成', t.dim);
+  const visible = Math.max(1, height - 9);
+  const start = Math.max(0, Math.min(editor.questionIndex - Math.floor(visible / 2), Math.max(0, items.length - visible)));
+  items.slice(start, start + visible).forEach((item, i) => {
+    const idx = start + i;
+    const active = idx === editor.questionIndex;
+    const asks = item.ask_list || [];
+    const shown = asks.map((a, j) => `${active && j === editor.askIndex ? `「${a.score ?? ''}」` : (a.score ?? '')} 分`).join(' / ');
+    const label = isTask
+      ? (item.name || `资源 ${item.resource_id}`)
+      : (item.name || `第 ${idx + 1} 题`);
+    put(4 + i, `${active ? '›' : ' '} ${clip(String(label).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() || `第 ${idx + 1} 题`, Math.max(10, width - x - 22))}：${shown || '未设置'}`, active ? t.accent : t.fg, active);
+  });
+  if (!items.length) put(4, '还没有题目可填分', t.dim);
+  const total = items.reduce((sum, item) => sum + (item.ask_list || []).reduce((v, a) => v + (Number(a.score) || 0), 0), 0);
+  put(height - 5, `合计 ${total} 分 · 当前第 ${editor.questionIndex + 1}/${items.length} 题`, t.muted);
+  put(height - 3, app.message, t.good);
+  put(height - 1, `Coral ${app.theme} · 分值`, t.muted);
   return canvas.output();
 }
 
@@ -799,6 +1037,395 @@ function renderHandoutDetail(app, canvas, t, x, width, height) {
   put(height - 2, '接口：/tea/test/common/handouts/info/ · 编辑按列表页 e 键', t.muted);
   put(height - 1, `Coral ${app.theme} · 讲义详情`, t.muted);
   drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+// ===== 作业 / 考试卡片（对应网页 task_index / exam_index 的 rs_list）=====
+function renderTaskExamCards(app, canvas, t, x, width, height, kind) {
+  const rows = app.browseRows || [];
+  const top = 8, bottom = height - 5;
+  const contentWidth = canvas.width - x - 2;
+  if (!rows.length) {
+    const empty = app.busy ? '正在读取…' : (kind === 'tasks'
+      ? '当前章节与状态下暂无作业。c 换章节 · v 切状态 · r 重试。'
+      : '暂无考试数据。f 切视图 · v 切发布状态 · r 重试。');
+    canvas.text(x, top, empty, t.dim, null, false, contentWidth);
+    return;
+  }
+  // 作业一行三卡；考试有班级/阅卷/时间三列信息，最多两列。
+  const cardH = 10, gap = 2;
+  const cols = kind === 'tasks'
+    ? (contentWidth >= 96 ? 3 : contentWidth >= 66 ? 2 : 1)
+    : (contentWidth >= 80 ? 2 : 1);
+  const cardW = Math.floor((contentWidth - (cols - 1) * gap) / cols);
+  const cardRows = Math.max(1, Math.floor((bottom - top) / cardH));
+  const totalRows = Math.ceil(rows.length / cols);
+  const activeRow = Math.floor(app.browseIndex / cols);
+  let firstRow = Math.max(0, activeRow - cardRows + 1);
+  firstRow = Math.min(firstRow, Math.max(0, totalRows - cardRows));
+  const firstIndex = firstRow * cols;
+  const lastIndex = Math.min(rows.length, firstIndex + cardRows * cols);
+  for (let idx = firstIndex; idx < lastIndex; idx++) {
+    const slot = idx - firstIndex;
+    const cx = x + (slot % cols) * (cardW + gap);
+    const cy = top + Math.floor(slot / cols) * cardH;
+    if (kind === 'tasks') renderTaskCard(app, canvas, t, cx, cy, cardW, cardH, rows[idx], idx, idx === app.browseIndex);
+    else renderExamCard(app, canvas, t, cx, cy, cardW, cardH, rows[idx], idx, idx === app.browseIndex);
+  }
+  // 服务端分页：作业任务按 count/per_page，考试按 num_pages。
+  const page = kind === 'tasks' ? (app.taskPage || 1) : (app.examPage || 1);
+  const total = kind === 'tasks' ? (app.features?.taskMeta?.count ?? rows.length) : (app.features?.examMeta?.numPages ?? 1) * (app.features?.examMeta?.perPage || 12);
+  const pages = kind === 'tasks'
+    ? Math.max(1, Math.ceil(total / (app.taskPerPage || 12)))
+    : Math.max(1, app.features?.examMeta?.numPages || 1);
+  const pageY = height - 4;
+  const prev = '[ ‹ 上一页 ]', next = '[ 下一页 › ]';
+  canvas.text(x, pageY, prev, page > 1 ? t.accent : t.muted);
+  canvas.text(x + 13, pageY, next, page < pages ? t.accent : t.muted);
+  canvas.text(x + 26, pageY, `第 ${page}/${pages} 页 · ${kind === 'tasks' ? `共 ${total} 条` : `约 ${total} 条`} · 本页 ${rows.length} 条`, t.muted);
+  if (page > 1) app.hits.push({ x, y: pageY, w: textWidth(prev), h: 1, action: 'list-page', data: { kind, delta: -1 } });
+  if (page < pages) app.hits.push({ x: x + 13, y: pageY, w: textWidth(next), h: 1, action: 'list-page', data: { kind, delta: 1 } });
+}
+
+// 作业卡片：状态、分享范围、线上/纸质、接收方式、完成情况（含催交）、发布时间、截止时间。
+function renderTaskCard(app, canvas, t, cx, cy, w, h, row, idx, active) {
+  const border = active ? t.accent : t.border;
+  canvas.fill(cx, cy, w, h, active ? t.select : t.bg);
+  canvas.text(cx, cy, `╭${'─'.repeat(Math.max(0, w - 2))}╮`, border);
+  for (let r = 1; r < h - 1; r++) {
+    canvas.text(cx, cy + r, '│', border);
+    canvas.text(cx + w - 1, cy + r, '│', border);
+  }
+  canvas.text(cx, cy + h - 1, `╰${'─'.repeat(Math.max(0, w - 2))}╯`, border);
+  const inner = w - 4;
+  const line = (r, text, fg, bold) => canvas.text(cx + 2, cy + r, clip(text, inner), fg, null, bold, inner);
+  const publish = { '-1': '未开始', 0: '未发布', 1: '进行中', 2: '已截止' }[String(row.publish_status)] || '状态未知';
+  const sent = Number(row.send_status) === 1;
+  const share = { 1: '个人使用', 2: '本校共享' }[Number(row.share_type)] || '';
+  const mode = Number(row.task_type) === 2 ? '纸质' : '线上';
+  const receive = Number(row.receive_type) === 1 ? (row.class_name || (row.cls_list || []).map(c => c.name).join('、') || '按班级')
+    : Number(row.receive_type) === 2 ? '按小组' : '按学生';
+  // 整卡命中先登记，后续“催交/按钮”命中后登记，反向查找时按钮优先。
+  app.hits.push({ x: cx, y: cy + 1, w: w, h: 6, action: 'browse-row', data: idx });
+  line(1, row.name || `作业 ${row.id ?? ''}`, active ? t.accent : t.fg, true);
+  line(2, `${publish}${share ? ` · ${share}` : ''} · ${mode}`, Number(row.publish_status) === 2 ? t.muted : sent ? t.good : t.dim);
+  line(3, `班级：${receive}`, t.dim);
+  const complete = `完成情况：${row.stu_num ?? 0}/${row.total_num ?? 0}`;
+  line(4, complete, t.fg);
+  const urge = sent && Number(row.stu_num) < Number(row.total_num);
+  if (urge) {
+    const urgeX = cx + 2 + textWidth(complete) + 2, label = '[催交]';
+    if (urgeX + textWidth(label) <= cx + w - 2) {
+      canvas.text(urgeX, cy + 4, label, t.accent);
+      app.hits.push({ x: urgeX, y: cy + 4, w: textWidth(label), h: 1, action: 'task-urge', data: idx });
+    }
+  }
+  line(5, `发布：${row.start_time || '-'}`, t.dim);
+  line(6, `截止：${row.end_time || '-'}`, t.muted);
+  // 按钮对应网页卡片：查看结果/发布、分享、修改或查看、再次发布、移动、批改、删除。
+  const buttons = [];
+  buttons.push(sent ? ['结果', 'result'] : ['发布', 'publish']);
+  if (Number(row.send_status) !== 1 || Number(row.task_type) !== 2) buttons.push(['分享', 'share']);
+  buttons.push(['移动', 'move']);
+  buttons.push(Number(row.correction_status) === 1 ? ['批改', 'correct'] : Number(row.correction_status) === 2 ? ['批改完成', 'correct'] : ['批改', 'correct']);
+  buttons.push(['再次发布', 'republish']);
+  buttons.push(['删除', 'delete']);
+  let bx = cx + 2, by = cy + 7;
+  const maxY = cy + h - 2;
+  for (const [label, action] of buttons) {
+    const shown = `[${label}]`, bw = textWidth(shown);
+    if (bx + bw > cx + w - 2) {
+      bx = cx + 2;
+      by += 1;
+      if (by > maxY) break;
+    }
+    canvas.text(bx, by, shown, action === 'delete' ? t.amber : t.accent);
+    app.hits.push({ x: bx, y: by, w: bw, h: 1, action: 'task-action', data: { index: idx, action } });
+    bx += bw + 1;
+  }
+}
+
+// 考试卡片：班级与阅卷老师、考试时间、完成情况、待批/完成标记、操作按钮。
+function renderExamCard(app, canvas, t, cx, cy, w, h, row, idx, active) {
+  const border = active ? t.accent : t.border;
+  canvas.fill(cx, cy, w, h, active ? t.select : t.bg);
+  canvas.text(cx, cy, `╭${'─'.repeat(Math.max(0, w - 2))}╮`, border);
+  for (let r = 1; r < h - 1; r++) {
+    canvas.text(cx, cy + r, '│', border);
+    canvas.text(cx + w - 1, cy + r, '│', border);
+  }
+  canvas.text(cx, cy + h - 1, `╰${'─'.repeat(Math.max(0, w - 2))}╯`, border);
+  const inner = w - 4;
+  const line = (r, text, fg, bold) => canvas.text(cx + 2, cy + r, clip(text, inner), fg, null, bold, inner);
+  const status = { 0: '未发布', 1: '已发布', 2: '已结束' }[Number(row.send_status)] || (Number(row.send_status) === 3 ? '待批' : '状态未知');
+  const correctInfo = row.correct_info || [];
+  const classNames = correctInfo.map(c => c.cls_name).filter(Boolean).join('、') || row.class_name || '-';
+  const teachers = Number(row.correct_type) === 2 ? '组长批改' : Number(row.correct_type) === 3 ? '学生自批'
+    : [...new Set(correctInfo.flatMap(c => c.teachers || []))].join('、') || '-';
+  const complete = row.complete_info ? `${row.complete_info.complete_num ?? 0}/${row.complete_info.all_num ?? 0}` : '-';
+  // 同作业卡片：整卡命中先登记，按钮命中优先。
+  app.hits.push({ x: cx, y: cy + 1, w: w, h: 5, action: 'browse-row', data: idx });
+  line(1, row.name || `考试 ${row.id ?? ''}`, active ? t.accent : t.fg, true);
+  line(2, `${status} · ${row.subject_name || '考试'}${row.book_info ? ` · ${row.book_info}` : ''}`, Number(row.send_status) === 1 ? t.good : t.dim);
+  line(3, `班级：${classNames}`, t.dim);
+  line(4, `阅卷：${teachers}`, t.dim);
+  const examTime = `考试时间：${row.exam_time || '-'}`;
+  line(5, textWidth(examTime) <= inner ? examTime : `时间：${row.exam_time || '-'}`, t.muted);
+  line(6, `完成情况：${complete}${Number(row.correct_status) === 2 ? ' · 已完成' : Number(row.correct_status) === 1 ? ' · 待批' : ''}`, t.fg);
+  const buttons = [];
+  if (Number(row.send_status) === 0) buttons.push(['发布', 'publish']);
+  if (Number(row.send_status) === 1) buttons.push(['结果', 'result']);
+  buttons.push(['分享', 'share'], ['移动', 'move']);
+  buttons.push(Number(row.correct_status) === 2 ? ['批改完成', 'correct'] : ['批改', 'correct']);
+  if (Number(row.correct_status) === 2) buttons.push([Number(row.display_notice) === 0 ? '通知' : '已通知', 'notice']);
+  buttons.push([Number(row.is_collection) === 1 ? '取消收藏' : '收藏', 'collect']);
+  buttons.push(['删除', 'delete']);
+  let bx = cx + 2, by = cy + 7;
+  const maxY = cy + h - 2;
+  for (const [label, action] of buttons) {
+    const shown = `[${label}]`, bw = textWidth(shown);
+    if (bx + bw > cx + w - 2) {
+      bx = cx + 2;
+      by += 1;
+      if (by > maxY) break;
+    }
+    canvas.text(bx, by, shown, action === 'delete' ? t.amber : t.accent);
+    app.hits.push({ x: bx, y: by, w: bw, h: 1, action: 'exam-action', data: { index: idx, action } });
+    bx += bw + 1;
+  }
+}
+
+// 发布弹窗：对应网页 publish-remind，展示时间窗与服务端发布状态，选择定时/立即。
+function renderPublishPicker(app, canvas, t, x, width, height) {
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const picker = app.publishPicker;
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
+  const kindLabel = picker.kind === 'task' ? '作业' : '考试';
+  const status = { 0: '未开始', 1: '进行中', 2: '已结束' }[picker.status] || '状态未知';
+  put(1, `5G 高效课堂 / 发布${kindLabel}`, t.accent, true);
+  put(2, clip(`「${picker.name}」· ${status} · ${picker.begin || '-'} ~ ${picker.end || '-'}`, width - x - 2), t.dim);
+  put(4, `${kindLabel === '作业' ? '发布时间' : '考试开始'}：${picker.begin || '-'}`, t.fg);
+  put(5, `${kindLabel === '作业' ? '截止时间' : '考试结束'}：${picker.end || '-'}`, t.fg);
+  put(6, picker.kind === 'exam' ? '按网页 publish-remind：未开始为定时发布，否则立即发布' : '作业未开始可选定时发布；已开始或截止仅可立即发布', t.muted);
+  picker.options.forEach((option, i) => {
+    const active = i === picker.index;
+    const shown = `${active ? '›' : ' '} [${option.label}]`;
+    put(8 + i, shown, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: 8 + i, w: textWidth(shown), h: 1, action: 'publish-option', data: i });
+  });
+  put(height - 3, app.message, t.good);
+  put(height - 2, '接口：/tea/test/common/send/teaching/object/info/ · object_type 1 作业 / 2 考试 · send_type 1 定时 / 2 立即', t.muted);
+  put(height - 1, `Coral ${app.theme} · 发布${kindLabel}`, t.muted);
+  return canvas.output();
+}
+
+// 作业/考试结果：班级横向切换，学生模式列出分数与提交，题目模式列出正确率。
+function renderObjectResult(app, canvas, t, x, width, height) {
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const view = app.objectResultView;
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
+  put(1, `5G 高效课堂 / ${view.kind === 'task' ? '作业' : '考试'}结果${view.mode === 'questions' ? ' · 题目正确率' : ''}`, t.accent, true);
+  const cls = view.classes[view.classIndex];
+  put(2, clip(`「${view.name}」· ${cls?.name || '-'} · Tab 切换班级 · q ${view.mode === 'questions' ? '回学生' : '看题目'} · r 刷新 · Esc 返回`, width - x - 2), t.dim);
+  let cx = x;
+  view.classes.forEach((item, i) => {
+    const shown = `${i === view.classIndex ? '›' : ' '}${clip(item.name, 14)}`;
+    canvas.text(cx, 4, shown, i === view.classIndex ? t.accent : t.dim, null, i === view.classIndex);
+    app.hits.push({ x: cx, y: 4, w: textWidth(shown), h: 1, action: 'object-result-class', data: i });
+    cx += textWidth(shown) + 2;
+  });
+  if (view.mode === 'questions') {
+    const questions = view.questions?.q_list || [];
+    put(6, `共 ${questions.length} 题 · 平均 ${view.questions?.average_score ?? '-'} 分 · 平均用时 ${view.questions?.average_time ?? '-'} 分钟`, t.good);
+    put(7, ' 题号  题型        正确率   答对   答错   半对', t.muted);
+    const visible = Math.max(1, height - 12);
+    const start = Math.max(0, Math.min(view.index - Math.floor(visible / 2), Math.max(0, questions.length - visible)));
+    questions.slice(start, start + visible).forEach((q, i) => {
+      const idx = start + i, active = idx === view.index;
+      const ask = q.ask_list?.[0] || {};
+      const line = `${active ? '›' : ' '} ${String(q.q_no ?? '-').padEnd(6)}${clip(q.q_type_name || ask.display_name || '-', 10).padEnd(12)}${String(ask.rate === -1 || q.rate === -1 ? '/' : `${ask.rate ?? q.rate ?? '-'}%`).padEnd(9)}${String(ask.stu_num ?? '-').padEnd(7)}${String(ask.stu_error_num ?? '-').padEnd(7)}${ask.stu_half_num ?? '-'}`;
+      put(8 + i, line, active ? t.accent : t.fg, active);
+      app.hits.push({ x, y: 8 + i, w: width - x - 2, h: 1, action: 'object-result-row', data: idx });
+    });
+    if (!questions.length) put(8, app.busy ? '正在读取…' : '该班级暂无题目统计', t.dim);
+  } else {
+    const students = view.result?.stu_list || [];
+    put(6, view.empty ? '该班级暂无答题记录' : `共 ${students.length} 人 · 平均 ${view.result?.average_score ?? '-'} 分 · 平均用时 ${view.result?.average_time ?? '-'} 分钟`, view.empty ? t.dim : t.good);
+    put(7, ' 学生                状态     分数    提交时间', t.muted);
+    const visible = Math.max(1, height - 12);
+    const start = Math.max(0, Math.min(view.index - Math.floor(visible / 2), Math.max(0, students.length - visible)));
+    students.slice(start, start + visible).forEach((stu, i) => {
+      const idx = start + i, active = idx === view.index;
+      const done = Number(stu.status) === 2;
+      const submit = stu.submit_time ? new Date(Number(stu.submit_time) * 1000).toISOString().slice(5, 16).replace('T', ' ') : '-';
+      const line = `${active ? '›' : ' '} ${clip(stu.stu_name || String(stu.stu_id || ''), 16).padEnd(18)}${(done ? '已提交' : '未提交').padEnd(8)}${String(stu.score ?? '-').padEnd(8)}${submit}`;
+      put(8 + i, line, active ? t.accent : done ? t.fg : t.muted, active);
+      app.hits.push({ x, y: 8 + i, w: width - x - 2, h: 1, action: 'object-result-row', data: idx });
+    });
+    if (!students.length) put(8, app.busy ? '正在读取…' : '该班级暂无作答记录', t.dim);
+  }
+  put(height - 3, app.message, t.good);
+  put(height - 2, '接口：/tea/test/teaching/object/class/list/ · /object/result/ · /object/question/list/', t.muted);
+  put(height - 1, `Coral ${app.theme} · 结果`, t.muted);
+  return canvas.output();
+}
+
+// 作业/考试移动：只列当前教材章节节点，确认后 POST move/object/info。
+function renderMoveChapterPicker(app, canvas, t, x, width, height) {
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const picker = app.moveChapterPicker;
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
+  put(1, `5G 高效课堂 / 移动${picker.kind === 'task' ? '作业' : '考试'}`, t.accent, true);
+  put(2, clip(`「${picker.name}」· 教材：${picker.bookName} · 章节 ${picker.items.length} 个`, width - x - 2), t.dim);
+  put(3, '↑↓ 移动 · Enter 确认 · Esc 取消', t.dim);
+  const visible = Math.max(1, height - 8);
+  const start = Math.max(0, Math.min(picker.index - Math.floor(visible / 2), Math.max(0, picker.items.length - visible)));
+  picker.items.slice(start, start + visible).forEach((item, i) => {
+    const idx = start + i, active = idx === picker.index;
+    put(5 + i, `${active ? '›' : ' '} ${item.name || `章节 ${item.id}`} (#${item.id})`, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: 5 + i, w: width - x - 2, h: 1, action: 'move-chapter', data: idx });
+  });
+  if (!picker.items.length) put(5, '该教材暂无章节节点', t.dim);
+  put(height - 3, app.message, t.good);
+  put(height - 2, '接口：POST /tea/test/common/move/object/info/ · object_type 2 作业 / 3 考试', t.muted);
+  put(height - 1, `Coral ${app.theme} · 移动`, t.muted);
+  return canvas.output();
+}
+
+// 作业章节选择：与讲义一致的当前教材章节树。
+function renderTaskChapterPicker(app, canvas, t, x, width, height) {
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const picker = app.taskChapterPicker;
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
+  put(1, '5G 高效课堂 / 作业章节', t.accent, true);
+  put(2, `教材：${app.features?.currentCatalog?.book_name || '-'} · ${picker.items.length} 个章节节点`, t.dim);
+  put(3, '↑↓ 移动 · Enter 应用并刷新作业 · Esc 取消', t.dim);
+  const visible = Math.max(1, height - 8);
+  const start = Math.max(0, Math.min(picker.index - Math.floor(visible / 2), Math.max(0, picker.items.length - visible)));
+  picker.items.slice(start, start + visible).forEach((item, i) => {
+    const idx = start + i, active = idx === picker.index;
+    const mark = Number(item.id) === Number(app.taskCatalogId) ? '●' : ' ';
+    put(5 + i, `${active ? '›' : ' '} ${mark} ${item.name || `章节 ${item.id}`}${item.id ? ` (#${item.id})` : ''}`, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: 5 + i, w: width - x - 2, h: 1, action: 'task-chapter', data: idx });
+  });
+  put(height - 3, app.message, t.good);
+  put(height - 2, '接口：/tea/test/teaching/book/catalog/?book_id=…', t.muted);
+  put(height - 1, `Coral ${app.theme} · 章节选择`, t.muted);
+  return canvas.output();
+}
+
+// 作业详情：读取 /tea/test/common/task/info/，展示时间、收件方式、批改规则与题目内容。
+function renderTaskDetail(app, canvas, t, x, width, height) {
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const view = app.taskDetail;
+  const detail = view.detail || {};
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
+  put(1, '5G 高效课堂 / 作业详情', t.accent, true);
+  put(2, '只读视图 · p 发布 · x 结果 · k 批改 · Esc 或 b 返回作业列表', t.dim);
+  put(4, `名称：${detail.name || view.row?.name || '-'}`, t.fg, true);
+  const receive = { 1: '按班级', 2: '按小组', 3: '按学生' }[Number(detail.receive_type)] || '按班级';
+  const correction = { 1: '老师批改', 2: '组长批改', 3: '学生互批' }[Number(detail.correction_type)] || '-';
+  const share = { 1: '个人使用', 2: '本校共享' }[Number(detail.share_type)] || '未设置';
+  const classes = Object.values(detail.class_dict || {}).map(c => c.name || c.class_name).filter(Boolean);
+  put(5, `任务 ID：${detail.tea_task_id ?? detail.id ?? '-'}  分享：${share}  收件：${receive}  批改：${correction}`, t.muted);
+  put(6, `发布：${detail.start_time || '-'}  截止：${detail.end_time || '-'}`, t.fg);
+  put(7, `班级：${classes.length ? classes.join('、') : (view.row?.class_name || '-')}`, t.fg);
+  const resources = detail.resource_list || [];
+  put(9, `内容 ${resources.length} 项：`, t.fg, true);
+  const visible = Math.max(1, height - 13);
+  resources.slice(0, visible).forEach((item, i) => {
+    const label = (item.content || item.display_name || item.name || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, Math.max(8, width - x - 16));
+    put(10 + i, `  ${i + 1}. ${label || `资源 ${item.resource_id}`}`, t.fg);
+  });
+  if (!resources.length) put(10, '该作业没有题目内容', t.dim);
+  put(height - 3, app.message, t.good);
+  put(height - 2, '接口：/tea/test/common/task/info/?tea_task_id=&class_id=&is_filter=0', t.muted);
+  put(height - 1, `Coral ${app.theme} · 作业详情`, t.muted);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+// 考试详情：读取 /tea/test/common/exam/info/new/，展示班级、阅卷老师、考试时间与目录。
+function renderExamDetail(app, canvas, t, x, width, height) {
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const view = app.examDetail;
+  const detail = view.detail || {};
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
+  put(1, '5G 高效课堂 / 考试详情', t.accent, true);
+  put(2, '只读视图 · p 发布 · x 结果 · k 批改 · Esc 或 b 返回考试列表', t.dim);
+  put(4, `名称：${detail.name || view.row?.name || '-'}`, t.fg, true);
+  const receive = (detail.receive_class || detail.correct_info || []).map(c => c.name || c.cls_name).filter(Boolean);
+  const date = detail.exam_date || '-', begin = detail.begin_time || '', end = detail.end_time || '';
+  put(5, `考试 ID：${view.row?.id ?? detail.id ?? '-'}  日期：${date}  时间：${begin || '-'} ~ ${end || '-'}${detail.duration ? `  时长 ${detail.duration} 分钟` : ''}`, t.fg);
+  put(6, `班级：${receive.length ? receive.join('、') : (view.row?.class_name || '-')}`, t.fg);
+  const catalogs = detail.select_catalog_list || [];
+  put(7, `目录：${catalogs.length ? catalogs.map(c => c.name).filter(Boolean).slice(0, 6).join('、') : (detail.book_info || '-')}`, t.dim);
+  const groups = detail.group_list || [];
+  put(9, `题组 ${groups.length}：`, t.fg, true);
+  const visible = Math.max(1, height - 14);
+  groups.slice(0, visible).forEach((group, i) => {
+    const qs = group.q_list || [];
+    put(10 + i, `  ${group.group_name || `题组 ${i + 1}`} · ${qs.length} 题`, t.fg);
+  });
+  if (!groups.length) put(10, '详情未返回题组，可在网页版查看完整试卷', t.dim);
+  put(height - 3, app.message, t.good);
+  put(height - 2, '接口：/tea/test/common/exam/info/new/?tea_exam_id=', t.muted);
+  put(height - 1, `Coral ${app.theme} · 考试详情`, t.muted);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+// 阅卷列表：网页 correct_list 只读视图，按班级列出题目与作答情况。
+function renderCorrection(app, canvas, t, x, width, height) {
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const view = app.correctionView;
+  const put = (row, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, row, width - x - 1, 1, t.bg);
+    canvas.text(x, row, text, fg, null, bold, width - x - 2);
+  };
+  put(1, `5G 高效课堂 / ${view.kind === 'task' ? '作业' : '考试'}阅卷`, t.accent, true);
+  const cls = view.classes[view.classIndex];
+  put(2, clip(`「${view.name}」· ${cls?.name || '-'} · Tab 切换班级 · r 刷新 · Esc 返回`, width - x - 2), t.dim);
+  let cx = x;
+  view.classes.forEach((item, i) => {
+    const shown = `${i === view.classIndex ? '›' : ' '}${clip(item.name, 14)}`;
+    canvas.text(cx, 4, shown, i === view.classIndex ? t.accent : t.dim, null, i === view.classIndex);
+    app.hits.push({ x: cx, y: 4, w: textWidth(shown), h: 1, action: 'correction-class', data: i });
+    cx += textWidth(shown) + 2;
+  });
+  put(6, `题目 ${view.questions.length} 道 · 批改状态 ${view.data?.correct_status ?? '-'} · 待批 ${view.data?.wait_num ?? '-'} 人`, t.good);
+  put(7, ' 题号  题型         题组  阶段', t.muted);
+  const visible = Math.max(1, height - 12);
+  const start = Math.max(0, Math.min(view.index - Math.floor(visible / 2), Math.max(0, view.questions.length - visible)));
+  view.questions.slice(start, start + visible).forEach((q, i) => {
+    const idx = start + i, active = idx === view.index;
+    const ask = q.ask_list?.[0] || {};
+    const line = `${active ? '›' : ' '} ${String(q.q_no ?? '-').padEnd(6)}${clip(q.q_type_name || ask.display_name || '-', 11).padEnd(13)}${String(q.group_no ?? '-').padEnd(6)}${ask.correct_type ?? q.correct_type ?? '-'}`;
+    put(8 + i, line, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: 8 + i, w: width - x - 2, h: 1, action: 'correction-row', data: idx });
+  });
+  if (!view.questions.length) put(8, app.busy ? '正在读取…' : '该班级暂无待阅卷题目（批改数据在网页端完成）', t.dim);
+  put(height - 3, app.message, t.good);
+  put(height - 2, '接口：/tea/test/teaching/task/correction/ · /tea/test/teaching/exam/correction/', t.muted);
+  put(height - 1, `Coral ${app.theme} · 阅卷列表 · 只读`, t.muted);
   return canvas.output();
 }
 
