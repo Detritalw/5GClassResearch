@@ -41,6 +41,7 @@ class FeatureStore {
     this.lessonAnalyses = [];
     this.lessonAnalysisDetail = null;
     this.moralEvaluations = [];
+    this.moralMeta = null;
     this.moralTemplates = [];
     this.moralPraiseWarn = [];
     this.moralSettings = null;
@@ -790,6 +791,13 @@ class FeatureStore {
     if (!teaId) throw new ApiError('缺少教师 ID，无法查询德育考评');
     const data = await this.client.request('/moral/evaluate/list/', { params: { type, tea_id: teaId, begin_time: beginTime, end_time: endTime, cur_page: curPage, per_page: perPage } });
     this.moralEvaluations = checkedArray(data, 'evaluate_list', '德育考评列表');
+    // 网页列表返回 total_num/cur_page；缺省时按当前页条数估算，避免分页控件失效。
+    const count = Number(data?.total_num) || 0;
+    this.moralMeta = {
+      count, curPage: Number(data?.cur_page) || curPage, perPage,
+      numPages: count ? Math.max(1, Math.ceil(count / perPage)) : 1,
+      type, beginTime, endTime,
+    };
     return this.moralEvaluations;
   }
 

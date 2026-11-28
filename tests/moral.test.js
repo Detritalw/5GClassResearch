@@ -236,7 +236,7 @@ function moralEvaluateApp() {
         target_list: [{ target_id: 100, target_name: '课堂', target_score: 0, is_node: 0, children: [{ target_id: 101, target_name: '发言', target_score: 5, is_node: 1, score: 2, target_desc: '积极', children: [] }] }],
       }; break;
       case '/moral/evaluate/save/': data = {}; break;
-      case '/tea/test/teaching/tea/info/': data = { tea_id: 71 }; break;
+      case '/tea/test/teaching/tea/info/': data = { id: 71, tea_id: 71 }; break;
       default: throw new Error(`unknown request ${url.pathname}`);
     }
     return { ok: true, json: async () => ({ response: 'ok', data }) };
@@ -303,6 +303,24 @@ test('cleared evaluate cell posts zero and untouched cells stay out of the body'
   const save = requests.find(item => item.url.pathname === '/moral/evaluate/save/');
   const body = JSON.parse(save.options.body);
   assert.deepEqual(body.e_detail_list, [{ cls_id: 20, target_id: 101, score: 0, desc: '' }]);
+});
+
+test('moral evaluate list cycles type filter and pages with server totals', async () => {
+  const { app, requests } = moralEvaluateApp();
+  const listCalls = () => requests.filter(item => item.url.pathname === '/moral/evaluate/list/');
+  await app.handle('5');
+  assert.equal(app.browsePage, 'moral');
+  assert.equal(listCalls().length, 1);
+  assert.equal(listCalls()[0].url.searchParams.get('type'), '0');
+  assert.equal(app.features.moralMeta.numPages, 1);
+  await app.handle('T');
+  assert.equal(app.moralType, 1);
+  assert.equal(listCalls()[1].url.searchParams.get('type'), '1');
+  assert.equal(app.browseIndex, 0);
+  await app.handle('T');
+  await app.handle('T');
+  await app.handle('T');
+  assert.equal(app.moralType, 0, 'cycles back to all');
 });
 
 test('moral evaluate detail drills into class tree with cls_detail and Esc steps back', async () => {

@@ -695,10 +695,12 @@ function renderBrowse(app, width = 100, height = 30) {
   const title = app.rosterTool ? '班级与学生' : ({ handouts: '讲义', tasks: '作业', exams: '考试', 'lesson-analysis': '课堂分析', moral: '德育考评', 'moral-templates': '德育模板', 'moral-praise': '表扬警示', 'moral-settings': '德育设置' }[app.browsePage] || '教学资源');
   canvas.text(x, 1, `5G 高效课堂 / ${title}`, t.accent, null, true);
   canvas.text(x, 2, app.live ? '生产数据来自教师账号授权 API · 删除与保存操作需逐项确认' : '测试数据模式 · 不连接生产业务 API', t.dim);
-  let tabX = x;
+  let tabX = x, tabY = 4;
   for (const [id, label] of tabs) {
-    canvas.text(tabX, 4, label, id === app.browsePage ? t.accent : t.dim, null, id === app.browsePage);
-    app.hits.push({ x: tabX, y: 4, w: textWidth(label), h: 1, action: 'browse-tab', data: id });
+    // 页签超过内容宽度时折到下一行，避免窄终端把后面几个模块裁掉。
+    if (tabX > x && tabX + textWidth(label) > x + contentWidth) { tabX = x; tabY += 1; }
+    canvas.text(tabX, tabY, label, id === app.browsePage ? t.accent : t.dim, null, id === app.browsePage);
+    app.hits.push({ x: tabX, y: tabY, w: textWidth(label), h: 1, action: 'browse-tab', data: id });
     tabX += textWidth(label) + 2;
   }
   // 刷新/返回放在标题行右侧，避免与底部 tabs 在窄屏重叠。
@@ -772,10 +774,12 @@ function renderBrowse(app, width = 100, height = 30) {
     drawConfirmDialog(app, canvas, t, width);
     return canvas.output();
   } else {
-    canvas.text(x, 6, 'r 刷新 · ↑↓ 选择 · 1-7 切换页面', t.dim);
+    canvas.text(x, 6, 'r 刷新 · ↑↓ 选择 · 1-8 切换页面', t.dim);
   }
   const rows = app.browseRows || [];
-  const visibleRows = Math.max(1, height - 12);
+  // 德育考评多一行筛选提示（height-4），列表让出一行，避免与学生行重叠。
+  const footerReserve = app.browsePage === 'moral' ? 13 : 12;
+  const visibleRows = Math.max(1, height - footerReserve);
   const start = Math.max(0, Math.min(app.browseIndex - Math.floor(visibleRows / 2), Math.max(0, rows.length - visibleRows)));
   rows.slice(start, start + visibleRows).forEach((row, i) => {
     const idx = start + i, active = idx === app.browseIndex;
@@ -783,7 +787,13 @@ function renderBrowse(app, width = 100, height = 30) {
     if (app.browsePage === 'tasks') text = `${row.name || ''}  状态 ${row.publish_status ?? row.send_status ?? '-'}`;
     else if (app.browsePage === 'exams') text = `${row.name || ''}  考试ID ${row.id ?? row.tea_exam_id ?? '-'}`;
     else if (app.browsePage === 'lesson-analysis') text = `${row.class_name || row.cls_name || ''}  ${row.lesson_date || row.lesson_start_date || ''}  分析ID ${row.lesson_analysis_id ?? '-'}`;
-    else if (app.browsePage === 'moral') text = `${row.e_name || ''}  ${row.date || ''}  考评ID ${row.eid ?? '-'}`;
+    else if (app.browsePage === 'moral') {
+      const typeLabel = { 1: '日考评', 2: '周汇总', 3: '月汇总' }[Number(row.type)] || '-';
+      const teaLabel = Number(row.type) === 1 && Array.isArray(row.tea_list) && row.tea_list.length
+        ? row.tea_list.map(item => item.tea_name).filter(Boolean).join('|')
+        : '系统自动生成';
+      text = `${row.e_name || ''}  ${row.date || ''}  ${typeLabel}  ${teaLabel}  ${row.update_time || ''}  编号 ${row.eid ?? '-'}`;
+    }
     else if (app.browsePage === 'moral-templates') text = `${row.tmp_name || ''}  状态 ${row.status ?? '-'}  模板ID ${row.tmp_id ?? '-'}`;
     else if (app.browsePage === 'moral-praise') text = `${row.cls_name || ''}  类型 ${row.pw_type ?? '-'}  ${row.date || ''}  ${row.desc || ''}`;
     else text = JSON.stringify(row);
@@ -796,7 +806,13 @@ function renderBrowse(app, width = 100, height = 30) {
   }
   if (app.browsePage === 'moral-templates') canvas.text(x, height - 3, `n 新建 · e 编辑 · m 删除（需确认） · ${app.message}`, t.good);
   else if (app.browsePage === 'moral-praise') canvas.text(x, height - 3, `n 新建 · e 编辑 · d 删除（需确认） · ${app.message}`, t.good);
-  else if (app.browsePage === 'moral') canvas.text(x, height - 3, `n 新建录入 · e 编辑 · Enter/v 详情 · ${app.message}`, t.good);
+  else if (app.browsePage === 'moral') {
+    const typeLabel = { 0: '全部', 1: '日考评', 2: '周汇总', 3: '月汇总' }[app.moralType] || '全部';
+    const meta = app.features?.moralMeta;
+    const pages = Math.max(1, meta?.numPages || 1);
+    canvas.text(x, height - 4, `类型 ${typeLabel} · 第 ${app.moralPage}/${pages} 页 · T 切类型 · [ ] 翻页`, t.dim, null, false, contentWidth);
+    canvas.text(x, height - 3, `n 新建录入 · e 编辑 · Enter/v 详情 · ${app.message}`, t.good);
+  }
   else if (app.browsePage === 'moral-settings') canvas.text(x, height - 3, `e/Enter 编辑设置 · ${app.message}`, t.good);
   else canvas.text(x, height - 3, app.message, t.good);
   canvas.text(x, height - 2, '来源：静态抓包研究的讲义/作业/考试/课堂分析/德育接口', t.muted);

@@ -126,6 +126,12 @@ class App {
     this.moralEvaluateEdit = null;
     // 德育考评班级明细：从详情页的班级行下钻，只读。
     this.moralEvaluateClassDetail = null;
+    // 德育考评列表筛选：类型 0 全部 / 1 日 / 2 周 / 3 月；日期默认近六个月（网页行为）。
+    this.moralType = 0;
+    this.moralPage = 1;
+    this.moralPerPage = 10;
+    this.moralBeginTime = '';
+    this.moralEndTime = '';
     // 账号切换：本机保存的多个登录账号，U 打开；添加账号会进入登录界面。
     this.accountPicker = null;
     this.exitOutcome = null;
@@ -1096,6 +1102,16 @@ class App {
   }
 
   // 通用翻页：作业/考试按各自的服务端分页元数据移动。
+  changeMoralPage(delta) {
+    const meta = this.features?.moralMeta;
+    const pages = Math.max(1, meta?.numPages || 1);
+    const next = Math.max(1, Math.min(pages, this.moralPage + delta));
+    if (next === this.moralPage) { this.message = delta < 0 ? '已是第一页' : '已是最后一页'; return true; }
+    this.moralPage = next;
+    this.browseIndex = 0;
+    return this.loadBrowsePage();
+  }
+
   async changeListPage(kind, delta) {
     const meta = kind === 'tasks' ? this.features?.taskMeta : this.features?.examMeta;
     const pageKey = kind === 'tasks' ? 'taskPage' : 'examPage';
@@ -1347,8 +1363,10 @@ class App {
         this.message = `课堂分析 ${f.lessonAnalyses.length} 条`;
       } else if (this.browsePage === 'moral') {
         const teaId = await f.loadTeacherId();
-        await f.loadMoralEvaluations({ teaId });
-        this.message = `德育考评 ${f.moralEvaluations.length} 条`;
+        await f.loadMoralEvaluations({ type: this.moralType, teaId, beginTime: this.moralBeginTime, endTime: this.moralEndTime, curPage: this.moralPage, perPage: this.moralPerPage });
+        const meta = f.moralMeta || {};
+        const typeLabel = { 0: '全部', 1: '日考评', 2: '周汇总', 3: '月汇总' }[this.moralType] || '全部';
+        this.message = `德育考评 ${meta.count ?? f.moralEvaluations.length} 条 · ${typeLabel} · 第 ${meta.curPage || this.moralPage}/${meta.numPages || 1} 页`;
       } else if (this.browsePage === 'moral-templates') { await f.loadMoralTemplates(); this.message = `德育模板 ${f.moralTemplates.length} 项`; }
       else if (this.browsePage === 'moral-praise') { await f.loadMoralPraiseWarn(); this.message = `表扬警示 ${f.moralPraiseWarn.length} 条`; }
       else if (this.browsePage === 'moral-settings') { await f.loadMoralSettings(); this.message = '德育设置已读取'; }
@@ -1459,6 +1477,15 @@ class App {
       if (str === 'n') return this.openMoralEvaluateEditor(null);
       if (str === 'e') return this.openMoralEvaluateEditor(row);
       if (str === 'v' || key.name === 'return' || key.name === 'enter') return this.openMoralEvaluateDetail(row);
+      // 小写 t 是全局主题切换，这里用大写 T 循环考评类型筛选。
+      if (str === 'T') {
+        this.moralType = this.moralType >= 3 ? 0 : this.moralType + 1;
+        this.moralPage = 1;
+        this.browseIndex = 0;
+        return this.loadBrowsePage();
+      }
+      if (key.name === 'left' || str === '[') return this.changeMoralPage(-1);
+      if (key.name === 'right' || str === ']') return this.changeMoralPage(1);
     }
     else if (this.browsePage === 'moral-templates') {
       const row = rows[this.browseIndex];
