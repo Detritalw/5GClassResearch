@@ -464,7 +464,7 @@ class App {
       if (hit?.action === 'handout-page') return this.changeHandoutPage(hit.data);
       if (hit?.action === 'account-open') return this.openAccountPicker();
       if (hit?.action === 'main-tab') return this.openMainTab(hit.data);
-      if (hit?.action === 'browse-row') { if (this.rosterTool) this.rosterTool.index = hit.data; else this.browseIndex = hit.data; }
+      if (hit?.action === 'browse-row') { if (this.rosterTool) { if (this.rosterTool.importPicker) this.rosterTool.importPicker[this.rosterTool.importPicker.field === 'grade' ? 'gradeIndex' : 'classIndex'] = hit.data; else this.rosterTool.index = hit.data; } else this.browseIndex = hit.data; }
       if (hit?.action === 'browse-back') { this.page = 'score'; this.message = '返回学生评分'; }
       if (hit?.action === 'browse-key') return this.handle(hit.data, {});
       return true;
@@ -597,6 +597,16 @@ class App {
         const action = this.confirmAction; this.confirmAction = null;
         return this.operation(async () => { const result = await this.features.createVirtualClass({ gradeId: state.gradeId, name: state.name, subjectIds: [...state.subjectIds] }); if (!Number(result?.id)) throw new Error('服务端未返回有效班级 ID'); state.form = null; await this.features.loadClasses(); state.classes = this.features.classes; this.message = `虚拟班「${state.name}」已创建，ID ${result.id}`; });
       }
+      if ((str === 'y' || str === 'Y') && this.confirmAction.type === 'roster-class-delete') {
+        const action = this.confirmAction; this.confirmAction = null;
+        return this.operation(async () => {
+          await this.features.deleteVirtualClass(action.classId);
+          await this.features.loadClasses();
+          this.rosterTool.classes = this.features.classes;
+          this.rosterTool.index = 0;
+          this.message = `虚拟班「${action.name}」已删除`;
+        });
+      }
       if ((str === 'y' || str === 'Y') && this.confirmAction.type === 'roster-group-delete') {
         const groupId = this.confirmAction.groupId; this.confirmAction = null;
         return this.operation(async () => { await this.features.deleteGroup(groupId); this.rosterTool.groups = await this.features.loadGroups(this.rosterTool.classId); this.message = '小组已删除'; });
@@ -617,6 +627,56 @@ class App {
           this.rosterTool.labels = await this.features.loadClassLabels(action.classId, action.subjectId);
           this.rosterTool.form = null; this.rosterTool.label = null;
           this.message = `标签「${action.name}」已保存`;
+        });
+      }
+      if ((str === 'y' || str === 'Y') && this.confirmAction.type === 'roster-student-add') {
+        const action = this.confirmAction; this.confirmAction = null;
+        return this.operation(async () => {
+          const result = await this.features.addStudent({ classId: action.classId, name: action.name, username: action.username, force: action.force });
+          if (result.status === 2 && !action.force) {
+            this.message = `该学生已在${result.clsName || '其他班级'}，按 y 确认强制转入本班 / n 取消`;
+            this.confirmAction = { ...action, force: true };
+            return;
+          }
+          this.rosterTool.form = null;
+          this.rosterTool.students = await this.features.loadStudents(action.classId);
+          this.message = `学生「${action.name}」已加入班级`;
+        });
+      }
+      if ((str === 'y' || str === 'Y') && this.confirmAction.type === 'roster-students-import') {
+        const action = this.confirmAction; this.confirmAction = null;
+        return this.operation(async () => {
+          const notice = await this.features.addStudentsFromClass({ classId: action.classId, studentIds: action.studentIds });
+          this.rosterTool.importPicker = null;
+          this.rosterTool.selected.clear();
+          this.rosterTool.mode = 'students';
+          this.rosterTool.index = 0;
+          this.rosterTool.students = await this.features.loadStudents(action.classId);
+          this.message = notice || `已加入 ${action.studentIds.length} 名学生`;
+        });
+      }
+      if ((str === 'y' || str === 'Y') && this.confirmAction.type === 'roster-students-remove') {
+        const action = this.confirmAction; this.confirmAction = null;
+        return this.operation(async () => {
+          await this.features.removeStudents({ classId: action.classId, studentIds: action.studentIds });
+          this.rosterTool.selected.clear();
+          this.rosterTool.students = await this.features.loadStudents(action.classId);
+          this.message = `已从班级移出 ${action.studentIds.length} 名学生`;
+        });
+      }
+      if ((str === 'y' || str === 'Y') && this.confirmAction.type === 'roster-student-labels') {
+        const action = this.confirmAction; this.confirmAction = null;
+        return this.operation(async () => {
+          await this.features.saveStudentLabels({ classId: action.classId, studentId: action.studentId, labelIds: action.labelIds });
+          this.rosterTool.studentLabel = null;
+          this.message = `学生「${action.name}」的个人标签已保存`;
+        });
+      }
+      if ((str === 'y' || str === 'Y') && this.confirmAction.type === 'roster-student-reset') {
+        const action = this.confirmAction; this.confirmAction = null;
+        return this.operation(async () => {
+          await this.features.resetStudentPassword(action.username);
+          this.message = `学生「${action.name}」密码已重置为默认密码，请提醒其登录后修改`;
         });
       }
       if ((str === 'y' || str === 'Y') && this.confirmAction.type === 'roster-label-delete') {
@@ -1433,10 +1493,31 @@ class App {
   async handleRosterTool(str, key = {}) {
     const state = this.rosterTool;
     const rows = this.rosterRows();
-    if (key.name === 'escape') return this.closeRosterTool();
     if (state.mode === 'group-edit') return this.handleGroupEdit(str, key);
     if (state.form === 'label-edit') return this.handleLabelEdit(str, key);
+    if (state.form === 'student-label') return this.handleStudentLabel(str, key);
+    if (state.importPicker) return this.handleRosterImport(str, key);
+    if (state.form === 'add-student') {
+      if (key.name === 'escape') { state.form = null; this.message = '已取消添加学生'; return true; }
+      if (key.name === 'backspace') {
+        if (state.studentField === 'name') state.studentName = state.studentName.slice(0, -1);
+        else state.studentUsername = state.studentUsername.slice(0, -1);
+      } else if (key.name === 'tab') state.studentField = state.studentField === 'name' ? 'username' : 'name';
+      else if (state.studentField === 'name' && str && str.length === 1 && [...state.studentName].length < 5) state.studentName += str;
+      else if (state.studentField === 'username' && /^[0-9a-zA-Z]$/.test(str) && state.studentUsername.length < 11) state.studentUsername += str;
+      else if (key.name === 'return' || key.name === 'enter') {
+        if (state.studentField === 'name') {
+          if ([...state.studentName].length < 2) { this.message = '学生姓名需 2～5 个字符'; return true; }
+          state.studentField = 'username';
+          return true;
+        }
+        this.confirmAction = { type: 'roster-student-add', classId: state.classId, name: state.studentName, username: state.studentUsername, force: false };
+        this.message = `确认添加学生「${state.studentName}」到本班？按 y 确认 / n 取消`;
+      }
+      return true;
+    }
     if (state.form === 'create-class') {
+      if (key.name === 'escape') { state.form = null; this.message = '已取消创建虚拟班'; return true; }
       if (key.name === 'backspace') state.name = state.name.slice(0, -1);
       else if (key.name === 'tab') state.field = state.field === 'name' ? 'grade' : state.field === 'grade' ? 'subjects' : 'name';
       else if (state.field === 'name' && str && str.length === 1 && state.name.length < 10) state.name += str;
@@ -1445,6 +1526,7 @@ class App {
       else if ((key.name === 'return' || key.name === 'enter') && state.field === 'subjects') { this.confirmAction = { type: 'roster-class-create' }; this.message = `确认创建虚拟班「${state.name}」？按 y 确认 / n 取消`; }
       return true;
     }
+    if (key.name === 'escape') return this.closeRosterTool();
     if (str === 'b') { if (state.mode === 'classes') return this.closeRosterTool(); state.mode = 'classes'; state.index = 0; return true; }
     if (key.name === 'up' || str === 'k') state.index = Math.max(0, state.index - 1);
     else if (key.name === 'down' || str === 'j') state.index = Math.min(Math.max(0, rows.length - 1), state.index + 1);
@@ -1453,9 +1535,62 @@ class App {
     else if ((str === 's' || key.name === 'return' || key.name === 'enter') && state.mode === 'classes') {
       const row = rows[state.index]; if (!row) return true;
       state.classId = Number(row.id); state.selected.clear(); state.index = 0;
-      return this.operation(async () => { state.students = await this.features.loadStudents(state.classId); state.mode = 'students'; this.message = `${row.name} · ${state.students.length} 名学生 · g 小组 / l 标签`; });
+      state.gradeId = Number(row.grade_id) || 0;
+      state.className = row.name || '';
+      return this.operation(async () => { state.students = await this.features.loadStudents(state.classId); state.mode = 'students'; this.message = `${row.name} · ${state.students.length} 名学生 · a 添加 / i 从班级加入 / p 重置密码`; });
+    }
+    else if (str === 'd' && state.mode === 'classes') {
+      const row = rows[state.index];
+      if (!row) return true;
+      if (Number(row.class_type) !== 2) { this.message = '网页端只对虚拟班级开放删除；实体班请到管理后台处理'; return true; }
+      this.confirmAction = { type: 'roster-class-delete', classId: Number(row.id), name: row.name || '' };
+      this.message = `确认删除虚拟班「${row.name}」？将级联影响学生关系、小组、标签与历史评价，按 y 确认 / n 取消`;
     }
     else if (str === 'g' && state.mode === 'students') return this.operation(async () => { state.groups = await this.features.loadGroups(state.classId); state.mode = 'groups'; state.index = 0; });
+    else if (str === 'a' && state.mode === 'students') {
+      state.form = 'add-student'; state.studentName = ''; state.studentUsername = ''; state.studentField = 'name';
+      this.message = '添加学生 · 姓名 2～5 字 · Tab 到账号（11 位）· Enter 确认';
+    }
+    else if (str === 'i' && state.mode === 'students') return this.operation(async () => {
+      const targetGrade = state.grades.find(row => Number(row.id) === Number(state.gradeId));
+      const stageId = Number(targetGrade?.stage_id) || 0;
+      const grades = stageId ? state.grades.filter(row => Number(row.stage_id) === stageId) : state.grades;
+      const options = grades.length ? grades : state.grades;
+      const gradeId = Number(options.find(row => Number(row.id) === Number(state.gradeId))?.id) || Number(options[0]?.id) || 0;
+      const classes = gradeId ? await this.features.loadSchoolClasses({ gradeId, classType: 1 }) : [];
+      state.importPicker = { grades: options, gradeIndex: 0, gradeId, classes: classes.filter(row => Number(row.id) !== Number(state.classId)), classIndex: 0, students: [], selected: new Set(), classId: 0, field: 'grade' };
+      this.message = '从其他班级加入 · Enter 选年级 · Esc 取消';
+    });
+    else if (str === 't' && state.mode === 'students') {
+      const student = rows[state.index];
+      if (!student) return true;
+      const studentId = Number(student.stu_id ?? student.id);
+      return this.operation(async () => {
+        const subjects = await this.features.loadStudentLabels(state.classId, studentId);
+        const labels = subjects.flatMap(subject => (subject.label_list || []).map(label => ({
+          id: Number(label.id), name: label.name || '', subjectName: subject.subject_name || '',
+          selected: Number(label.status) === 1, original: Number(label.status) === 1,
+        })));
+        state.studentLabel = { studentId, studentName: student.stu_name || '', labels, index: 0 };
+        state.form = 'student-label';
+        state.index = 0;
+        this.message = `设置「${student.stu_name}」的个人标签 · 空格切换 · Enter 保存`;
+      });
+    }
+    else if (str === 'p' && state.mode === 'students') {
+      const student = rows[state.index];
+      if (!student) return true;
+      const username = student.username || '';
+      if (!username) { this.message = '该学生缺少登录账号，无法重置密码'; return true; }
+      this.confirmAction = { type: 'roster-student-reset', name: student.stu_name || '', username };
+      this.message = `确认重置「${student.stu_name}」的密码为默认密码？按 y 确认 / n 取消`;
+    }
+    else if (str === 'd' && state.mode === 'students') {
+      const ids = [...state.selected];
+      if (!ids.length) { this.message = '请先用空格选择要移出的学生'; return true; }
+      this.confirmAction = { type: 'roster-students-remove', classId: state.classId, studentIds: ids };
+      this.message = `确认将选中的 ${ids.length} 名学生移出班级？按 y 确认 / n 取消`;
+    }
     else if (str === 'l' && state.mode === 'students') return this.operation(async () => { const subjects = await this.features.loadClassSubjects(state.classId); state.subjectId = Number(subjects[0]?.id) || 0; if (!state.subjectId) { this.message = '当前班级没有可查询标签的学科'; return; } state.labels = await this.features.loadClassLabels(state.classId, state.subjectId); state.mode = 'labels'; state.index = 0; this.message = `班级标签 · 学科 ${subjects[0]?.name || state.subjectId} · 只读`; });
     else if (str === 'd' && state.mode === 'groups') { const group = rows[state.index]; if (group) { this.confirmAction = { type: 'roster-group-delete', groupId: group.id }; this.message = `确认删除小组「${group.name}」？按 y 确认 / n 取消`; } }
     else if (str === 'e' && state.mode === 'groups') { const group = rows[state.index]; if (group) { state.group = { groupId: Number(group.id) || 0, name: group.name || '', students: (group.stu_list || []).map(stu => ({ id: Number(stu.id), role: Number(stu.role) || 1 })), field: 'name', cursor: 0 }; state.mode = 'group-edit'; this.message = '编辑小组 · Tab 切换名称/成员 · 空格设组长/组员 · Enter 保存'; } }
@@ -1465,6 +1600,75 @@ class App {
       if (str === 'n') { state.form = 'label-edit'; state.label = { labelId: 0, name: '', studentIds: new Set(state.selected) }; state.field = 'name'; this.message = '新建标签 · 输入名称（最多 10 字）· Tab 到学生 · 空格选择 · Enter 保存'; }
       if (str === 'e') { const label = rows[state.index]; if (label) { state.form = 'label-edit'; state.label = { labelId: Number(label.id) || 0, name: label.name || '', studentIds: new Set((label.stu_list || []).map(stu => Number(stu.stu_id ?? stu.id)).filter(id => id > 0)) }; state.field = 'name'; this.message = '编辑标签 · 名称/成员修改后 Enter 保存'; } }
       if (str === 'd') { const label = rows[state.index]; if (label) { this.confirmAction = { type: 'roster-label-delete', labelId: Number(label.id), name: label.name || '' }; this.message = `确认删除标签「${label.name}」？按 y 确认 / n 取消`; } }
+    }
+    return true;
+  }
+
+  handleRosterImport(str, key = {}) {
+    const state = this.rosterTool, picker = state.importPicker;
+    if (key.name === 'escape') { state.importPicker = null; this.message = '已取消从其他班级加入'; return true; }
+    if (picker.field === 'grade') {
+      if (key.name === 'up' || str === 'k') picker.gradeIndex = Math.max(0, picker.gradeIndex - 1);
+      else if (key.name === 'down' || str === 'j') picker.gradeIndex = Math.min(Math.max(0, picker.grades.length - 1), picker.gradeIndex + 1);
+      else if (key.name === 'return' || key.name === 'enter') {
+        const grade = picker.grades[picker.gradeIndex];
+        if (!grade) return true;
+        picker.gradeId = Number(grade.id);
+        return this.operation(async () => {
+          const classes = await this.features.loadSchoolClasses({ gradeId: picker.gradeId, classType: 1 });
+          picker.classes = classes.filter(row => Number(row.id) !== Number(state.classId));
+          picker.classIndex = 0;
+          picker.field = 'class';
+          this.message = `${grade.name} · ${picker.classes.length} 个班级 · Enter 查看学生`;
+        });
+      }
+      return true;
+    }
+    if (picker.field === 'class') {
+      if (key.name === 'up' || str === 'k') picker.classIndex = Math.max(0, picker.classIndex - 1);
+      else if (key.name === 'down' || str === 'j') picker.classIndex = Math.min(Math.max(0, picker.classes.length - 1), picker.classIndex + 1);
+      else if (str === 'b' || key.name === 'backspace') { picker.field = 'grade'; picker.gradeIndex = 0; }
+      else if (key.name === 'return' || key.name === 'enter') {
+        const target = picker.classes[picker.classIndex];
+        if (!target) return true;
+        picker.classId = Number(target.id);
+        return this.operation(async () => {
+          picker.students = await this.features.loadStudents(picker.classId);
+          picker.selected.clear();
+          picker.classIndex = 0;
+          picker.field = 'students';
+          this.message = `${target.name} · ${picker.students.length} 名学生 · 空格选择 · Enter 确认加入`;
+        });
+      }
+      return true;
+    }
+    if (key.name === 'up' || str === 'k') picker.classIndex = Math.max(0, picker.classIndex - 1);
+    else if (key.name === 'down' || str === 'j') picker.classIndex = Math.min(Math.max(0, picker.students.length - 1), picker.classIndex + 1);
+    else if (str === ' ') {
+      const id = Number(picker.students[picker.classIndex]?.stu_id ?? picker.students[picker.classIndex]?.id);
+      if (id) picker.selected.has(id) ? picker.selected.delete(id) : picker.selected.add(id);
+    } else if (str === 'b' || key.name === 'backspace') { picker.field = 'class'; picker.classIndex = 0; }
+    else if (key.name === 'return' || key.name === 'enter') {
+      if (!picker.selected.size) { this.message = '请先选择要加入的学生'; return true; }
+      this.confirmAction = { type: 'roster-students-import', classId: state.classId, studentIds: [...picker.selected] };
+      this.message = `确认将 ${picker.selected.size} 名学生加入本班？按 y 确认 / n 取消`;
+    }
+    return true;
+  }
+
+  handleStudentLabel(str, key = {}) {
+    const state = this.rosterTool, view = state.studentLabel;
+    if (key.name === 'escape') { state.form = null; state.studentLabel = null; this.message = '已取消个人标签编辑'; return true; }
+    const labels = view.labels;
+    if (key.name === 'up' || str === 'k') state.index = Math.max(0, state.index - 1);
+    else if (key.name === 'down' || str === 'j') state.index = Math.min(Math.max(0, labels.length - 1), state.index + 1);
+    else if (str === ' ') { const label = labels[state.index]; if (label) label.selected = !label.selected; }
+    else if (key.name === 'return' || key.name === 'enter' || str === 's') {
+      const ids = labels.filter(label => label.selected).map(label => label.id);
+      const removed = labels.filter(label => label.original && !label.selected).length;
+      const added = labels.filter(label => label.selected && !label.original).length;
+      this.confirmAction = { type: 'roster-student-labels', classId: state.classId, studentId: view.studentId, name: view.studentName, labelIds: ids };
+      this.message = `确认保存「${view.studentName}」标签：新增 ${added}、移除 ${removed}、共 ${ids.length} 个？按 y 确认 / n 取消`;
     }
     return true;
   }
@@ -3412,7 +3616,11 @@ async function bootstrapSession({ forceLogin = false } = {}) {
     client.schoolId = info.id;
   }
   client.sessionInvalidHandler = () => clearSession().catch(() => {});
-  const account = { uid: String(client.uid), sessionid: client.sessionid, uuid: client.uuid, name: info?.tea_name || '', schoolName: info?.name || '' };
+  const account = {
+    uid: String(client.uid), sessionid: client.sessionid, uuid: client.uuid,
+    username: client.username || '', password: client.password || '',
+    name: info?.tea_name || '', schoolName: info?.name || '',
+  };
   await saveAccount(account);
   const store = new RealStore(client);
   await store.initialize();

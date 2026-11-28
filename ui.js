@@ -449,19 +449,75 @@ function renderRosterTool(app, canvas, t, x, contentWidth, height) {
     drawConfirmDialog(app, canvas, t, canvas.width);
     return canvas.output();
   }
-  canvas.text(x, 6, state.form === 'create-class' ? `创建虚拟班 · 年级 ${state.gradeId} · 名称 ${state.name || '（输入）'} · Tab 切换字段` : `班级与学生 · ${state.mode} · 班级 ${state.classId || '-'}`, t.accent);
+  if (state.form === 'student-label') {
+    const view = state.studentLabel;
+    const marks = view.labels.filter(label => label.selected);
+    canvas.text(x, 6, `个人标签 · ${view.studentName} · 已选 ${marks.length} 个 · 空格切换 · Enter 保存`, t.accent);
+    view.labels.slice(0, Math.max(1, height - 12)).forEach((label, i) => {
+      canvas.text(x, 8 + i, clip(`${i === state.index ? '›' : ' '} ${label.selected ? '[x]' : '[ ]'} ${label.subjectName} · ${label.name}${label.original ? ' · 原有' : ''}`, contentWidth), i === state.index ? t.accent : t.dim);
+      app.hits.push({ x, y: 8 + i, w: contentWidth, h: 1, action: 'roster-row', data: i });
+    });
+    if (!view.labels.length) canvas.text(x, 8, '当前班级学科下暂无可用标签', t.dim);
+    canvas.text(x, height - 5, '↑↓ 选择 · 空格勾选 · Enter 保存（需确认）· Esc 取消', t.dim);
+    canvas.text(x, height - 3, app.message, t.good);
+    drawConfirmDialog(app, canvas, t, canvas.width);
+    return canvas.output();
+  }
+  if (state.form === 'add-student') {
+    const field = state.studentField === 'name' ? '← 姓名' : '→ 账号';
+    canvas.text(x, 6, `添加学生 · 姓名 ${state.studentName || '（输入）'} · 账号 ${state.studentUsername || '（输入）'} · ${field}`, t.accent);
+    canvas.text(x, 8, '姓名 2～5 个字符；账号 11 位数字或字母；Tab 切换；Enter 提交。', t.dim);
+    canvas.text(x, height - 5, 'Esc 取消 · Enter 确认（需二次确认）', t.dim);
+    canvas.text(x, height - 3, app.message, t.good);
+    drawConfirmDialog(app, canvas, t, canvas.width);
+    return canvas.output();
+  }
+  if (state.importPicker) {
+    const picker = state.importPicker;
+    if (picker.field === 'grade') {
+      canvas.text(x, 6, '从其他班级加入 · 选择来源年级（Enter 查看班级）', t.accent);
+      picker.grades.slice(0, Math.max(1, height - 12)).forEach((row, i) => {
+        canvas.text(x, 8 + i, clip(`${i === picker.gradeIndex ? '›' : ' '} ${row.name || ''} · ID ${row.id}`, contentWidth), i === picker.gradeIndex ? t.accent : t.dim);
+        app.hits.push({ x, y: 8 + i, w: contentWidth, h: 1, action: 'roster-row', data: i });
+      });
+      if (!picker.grades.length) canvas.text(x, 8, '没有可用年级', t.dim);
+    } else if (picker.field === 'class') {
+      canvas.text(x, 6, '从其他班级加入 · 选择来源班级（Enter 查看学生）', t.accent);
+      picker.classes.slice(0, Math.max(1, height - 12)).forEach((row, i) => {
+        canvas.text(x, 8 + i, clip(`${i === picker.classIndex ? '›' : ' '} ${row.name || ''} · ID ${row.id}`, contentWidth), i === picker.classIndex ? t.accent : t.dim);
+        app.hits.push({ x, y: 8 + i, w: contentWidth, h: 1, action: 'roster-row', data: i });
+      });
+      if (!picker.classes.length) canvas.text(x, 8, '该年级没有可加入的其他班级', t.dim);
+    } else {
+      const source = picker.classes.find(row => Number(row.id) === Number(picker.classId));
+      canvas.text(x, 6, `从 ${source?.name || picker.classId} 加入 · 已选 ${picker.selected.size} 人 · 空格选择 · b 换班级`, t.accent);
+      picker.students.slice(0, Math.max(1, height - 12)).forEach((row, i) => {
+        const id = Number(row.stu_id ?? row.id);
+        canvas.text(x, 8 + i, clip(`${i === picker.classIndex ? '›' : ' '} ${picker.selected.has(id) ? '[x]' : '[ ]'} ${row.stu_name || ''} · ID ${id}`, contentWidth), i === picker.classIndex ? t.accent : t.dim);
+        app.hits.push({ x, y: 8 + i, w: contentWidth, h: 1, action: 'roster-row', data: i });
+      });
+      if (!picker.students.length) canvas.text(x, 8, '来源班级暂无学生', t.dim);
+    }
+    canvas.text(x, height - 5, picker.field === 'students' ? '↑↓ 选择 · 空格勾选 · Enter 加入（需确认）· b 换班级 · Esc 取消' : '↑↓ 选择 · Enter 下一步 · b 上一步 · Esc 取消', t.dim);
+    canvas.text(x, height - 3, app.message, t.good);
+    drawConfirmDialog(app, canvas, t, canvas.width);
+    return canvas.output();
+  }
+  const modeLabel = { classes: '班级列表', students: '学生名册', groups: '小组', labels: '标签' }[state.mode] || state.mode;
+  const classRow = state.mode === 'classes' ? null : state.classes.find(row => Number(row.id) === Number(state.classId));
+  canvas.text(x, 6, state.form === 'create-class' ? `创建虚拟班 · 年级 ${state.gradeId} · 名称 ${state.name || '（输入）'} · Tab 切换字段` : `班级与学生 · ${modeLabel}${classRow ? ` · ${classRow.name}` : ''} · 班级 ${state.classId || '-'}`, t.accent);
   if (state.form === 'create-class') {
     canvas.text(x, 8, '学科（空格切换）：', t.dim);
     state.subjects.slice(0, Math.max(1, height - 15)).forEach((subject, i) => canvas.text(x, 9 + i, `${state.subjectIds.has(Number(subject.id)) ? '[x]' : '[ ]'} ${subject.name}`, i === state.index ? t.accent : t.dim));
   } else {
     rows.slice(0, Math.max(1, height - 14)).forEach((row, i) => {
       const selected = state.selected?.has(Number(row.stu_id ?? row.id));
-      const text = state.mode === 'classes' ? `${row.name} · ${row.grade_name || ''} · ${row.stu_num ?? '-'} 人 · ID ${row.id}` : state.mode === 'students' ? `${selected ? '[x]' : '[ ]'} ${row.stu_name} · ID ${row.stu_id}` : state.mode === 'groups' ? `${row.name} · ${row.stu_list?.length || 0} 人 · ID ${row.id}` : `${row.name} · ${row.stu_list?.length || 0} 人 · ID ${row.id}`;
+      const text = state.mode === 'classes' ? `${row.name} · ${row.grade_name || ''} · ${row.stu_num ?? '-'} 人 · ID ${row.id}` : state.mode === 'students' ? `${selected ? '[x]' : '[ ]'} ${row.stu_name} · ${row.username || '无账号'} · ID ${row.stu_id}` : state.mode === 'groups' ? `${row.name} · ${row.stu_list?.length || 0} 人 · ID ${row.id}` : `${row.name} · ${row.stu_list?.length || 0} 人 · ID ${row.id}`;
       canvas.text(x, 8 + i, clip(text, contentWidth), i === state.index ? t.accent : t.dim);
       app.hits.push({ x, y: 8 + i, w: contentWidth, h: 1, action: 'roster-row', data: i });
     });
     if (!rows.length) canvas.text(x, 8, '暂无数据', t.dim);
-    canvas.text(x, height - 5, state.mode === 'classes' ? 'c 创建虚拟班 · Enter/s 查看名册 · G 打开 · Esc 返回' : state.mode === 'students' ? '空格选择学生 · g 小组 · l 标签 · b 返回' : state.mode === 'groups' ? 'e 编辑 · d 删除（确认）· n 新建 · b 返回' : 'n 新建 · e 编辑 · d 删除（确认）· v 换学科 · b 返回', t.dim);
+    canvas.text(x, height - 5, state.mode === 'classes' ? 'c 创建虚拟班 · Enter/s 查看名册 · d 删除虚拟班（确认）· G 打开 · Esc 返回' : state.mode === 'students' ? '空格选择 · a 添加 · i 从班级加入 · t 个人标签 · p 重置密码 · d 移出 · g 小组 · l 标签 · b 返回' : state.mode === 'groups' ? 'e 编辑 · d 删除（确认）· n 新建 · b 返回' : 'n 新建 · e 编辑 · d 删除（确认）· v 换学科 · b 返回', t.dim);
   }
   canvas.text(x, height - 3, app.message, t.good);
   drawConfirmDialog(app, canvas, t, canvas.width);

@@ -87,6 +87,46 @@ class FeatureStore {
     return this.students;
   }
 
+  async loadSchoolClasses({ gradeId = 0, classType = 0 } = {}) {
+    const data = await this.client.request('/tea/test/common/school/class/list/', { params: { grade_id: Number(gradeId) || 0, class_type: Number(classType) || 0 } });
+    return checkedArray(data, 'class_list', '班级列表');
+  }
+
+  async addStudent({ classId, name, username, force = false } = {}) {
+    const studentName = String(name || '').trim();
+    const account = String(username || '').trim();
+    if (!Number(classId)) throw new ApiError('请选择班级');
+    if ([...studentName].length < 2 || [...studentName].length > 5) throw new ApiError('学生姓名需 2～5 个字符');
+    if (account.length !== 11) throw new ApiError('学生账号需 11 个字符');
+    const body = { class_id: Number(classId), stu_list: [{ id: 0, name: studentName, username: account }] };
+    if (force) body.is_force = 1;
+    const data = await this.client.request('/tea/test/common/stu/dlg/', { body });
+    return { status: Number(data?.status) || 0, clsName: data?.cls_name || '' };
+  }
+
+  async addStudentsFromClass({ classId, studentIds = [] } = {}) {
+    if (!Number(classId)) throw new ApiError('请选择班级');
+    const ids = studentIds.map(Number).filter(id => id > 0);
+    if (!ids.length) throw new ApiError('请选择要加入的学生');
+    const data = await this.client.request('/tea/test/common/stu/dlg/', { body: { class_id: Number(classId), stu_list: ids.map(id => ({ id })) } });
+    return data?.message || '';
+  }
+
+  async removeStudents({ classId, studentIds = [] } = {}) {
+    if (!Number(classId)) throw new ApiError('请选择班级');
+    const ids = studentIds.map(Number).filter(id => id > 0);
+    if (!ids.length) throw new ApiError('请选择要移出的学生');
+    return this.client.request('/tea/test/common/stu/remove/', { body: { class_id: Number(classId), stu_ids: ids } });
+  }
+
+  async resetStudentPassword(username) {
+    const account = String(username || '').trim();
+    if (!account) throw new ApiError('该学生缺少登录账号');
+    const data = await this.client.request('/base/account/reset_psw/', { publicApi: true, body: { username: account, password: '123456', code: 'jiaohuketang' } });
+    if (Number(data?.status) !== 1) throw new ApiError('密码重置未成功，请稍后重试');
+    return true;
+  }
+
   async loadSchoolGrades() {
     const data = await this.client.request('/tea/test/common/school/grade/list/');
     return checkedArray(data, 'grade_list', '年级列表');
@@ -105,11 +145,27 @@ class FeatureStore {
     return this.client.request('/tea/test/common/class/create/', { body: { grade_id: Number(gradeId), name: className, subject_ids: subjects } });
   }
 
+  async deleteVirtualClass(classId) {
+    if (!Number(classId)) throw new ApiError('请选择有效班级');
+    return this.client.request('/tea/test/common/class/remove/', { body: { class_id: Number(classId) } });
+  }
+
   async loadClassSubjects(classId) {
     if (!Number(classId)) throw new ApiError('请选择班级');
     const data = await this.client.request('/tea/test/common/get_class_subject/', { params: { class_id: Number(classId) } });
     if (!Array.isArray(data)) throw new ApiError('班级学科响应格式不符合预期');
     return data.map(item => ({ id: Number(item.subject_id), name: item.subject_name || '' })).filter(item => item.id > 0);
+  }
+
+  async loadStudentLabels(classId, studentId) {
+    if (!Number(classId) || !Number(studentId)) throw new ApiError('请选择班级和学生');
+    const data = await this.client.request('/tea/test/common/label/get_stu_label_list/', { params: { cls_id: Number(classId), stu_id: Number(studentId) } });
+    return checkedArray(data, 'subject_list', '学生标签列表');
+  }
+
+  async saveStudentLabels({ classId, studentId, labelIds = [] } = {}) {
+    if (!Number(classId) || !Number(studentId)) throw new ApiError('请选择班级和学生');
+    return this.client.request('/tea/test/common/label/save_stu_label/', { body: { stu_id: Number(studentId), cls_id: Number(classId), label_id_list: labelIds.map(Number).filter(id => id > 0) } });
   }
 
   async loadGroups(classId) {
