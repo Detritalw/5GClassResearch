@@ -19,6 +19,20 @@ test('session file persists only session credentials with private permissions', 
   assert.equal(await loadSession(file), null);
 });
 
+test('password credentials round-trip in private session and account files', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), '5g-credentials-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'session.json');
+  const account = { uid: '71', sessionid: 'opaque', uuid: 'device', username: '13800000000', password: 'secret' };
+  await saveSession(account, file);
+  assert.deepEqual(await loadSession(file), account);
+  await saveAccount(account, file);
+  const state = await loadAccounts(file);
+  assert.equal(state.accounts[0].username, account.username);
+  assert.equal(state.accounts[0].password, account.password);
+  assert.equal((await fs.stat(accountsPath(file))).mode & 0o777, 0o600);
+});
+
 test('invalid session files are removed and default path follows XDG config', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), '5g-session-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));

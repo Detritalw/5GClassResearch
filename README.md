@@ -22,7 +22,7 @@ npm start
 
 登录页最低 64 列 × 24 行。二维码通常需要约 37 行，空间不足时明确提示放大窗口，避免显示被裁切的二维码。终端字符须保持等宽；扫码支持需要教师 APP 实际授权。
 
-也可由安全启动环境注入 `FIVEG_UID`、`FIVEG_SESSIONID`，可选 `FIVEG_UUID`；同时存在 UID 和 sessionid 时预填“业务会话”表单，点击继续后验证。不要把秘密写入 shell 历史、源码或 Git。登录成功后，程序将 UID、sessionid 和设备 UUID 保存到 `${XDG_CONFIG_HOME:-~/.config}/5g-class-tui/session.json`，目录权限为 0700、文件权限为 0600；密码不会保存。启动时先验证本机会话，有效时直接进入评分页，服务端判定会话失效时清除文件并进入登录界面。`FIVEG_UID` 与 `FIVEG_SESSIONID` 环境变量仍优先使用。退出不会调用服务端注销接口。此文件持有可复用的认证凭据，请勿复制或分享。
+也可由安全启动环境注入 `FIVEG_UID`、`FIVEG_SESSIONID`，可选 `FIVEG_UUID`；同时存在 UID 和 sessionid 时预填“业务会话”表单，点击继续后验证。不要把秘密写入 shell 历史、源码或 Git。登录成功后，程序将 UID、sessionid 和设备 UUID 保存到 `${XDG_CONFIG_HOME:-~/.config}/5g-class-tui/session.json`，目录权限为 0700、文件权限为 0600；手机号密码登录还会保存手机号和密码，用于会话失效后自动重新认证。密码以明文保存在仅当前用户可读写的本机配置文件中，请确保本机账户安全。启动时先验证本机会话；服务端判定失效时，会先尝试保存的手机号密码，重新登录成功后恢复评分页，失败时进入登录界面。`FIVEG_UID` 与 `FIVEG_SESSIONID` 环境变量仍优先使用。退出不会调用服务端注销接口。此文件持有可复用的认证凭据，请勿复制或分享。
 
 ### 多账号
 

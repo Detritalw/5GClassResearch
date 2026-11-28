@@ -37,6 +37,8 @@ function normalizeAccount(entry) {
     name: typeof entry.name === 'string' ? entry.name : '',
     schoolName: typeof entry.schoolName === 'string' ? entry.schoolName : '',
     updatedAt: Number(entry.updatedAt) || 0,
+    username: typeof entry.username === 'string' ? entry.username : '',
+    password: typeof entry.password === 'string' ? entry.password : '',
   };
 }
 
@@ -120,12 +122,22 @@ async function loadSession(file = sessionPath()) {
     await clearSession(file);
     return null;
   }
-  return { uid: data.uid, sessionid: data.sessionid, uuid: typeof data.uuid === 'string' && data.uuid ? data.uuid : randomUUID() };
+  return {
+    uid: data.uid,
+    sessionid: data.sessionid,
+    uuid: typeof data.uuid === 'string' && data.uuid ? data.uuid : randomUUID(),
+    ...(typeof data.username === 'string' && data.username ? { username: data.username } : {}),
+    ...(typeof data.password === 'string' && data.password ? { password: data.password } : {}),
+  };
 }
 
-async function saveSession({ uid, sessionid, uuid }, file = sessionPath()) {
+async function saveSession({ uid, sessionid, uuid, username = '', password = '' }, file = sessionPath()) {
   if (!uid || !sessionid) throw new Error('无法保存不完整的登录会话');
-  await writePrivateJson(file, { uid: String(uid), sessionid: String(sessionid), uuid: uuid || randomUUID() });
+  await writePrivateJson(file, {
+    uid: String(uid), sessionid: String(sessionid), uuid: uuid || randomUUID(),
+    ...(username ? { username: String(username) } : {}),
+    ...(password ? { password: String(password) } : {}),
+  });
 }
 
 async function clearSession(file = sessionPath()) {

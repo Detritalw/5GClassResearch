@@ -108,9 +108,9 @@ class App {
     // 账号切换：本机保存的多个登录账号，U 打开；添加账号会进入登录界面。
     this.accountPicker = null;
     this.exitOutcome = null;
-    this.clientFactory = account => new ApiClient({
+    this.clientFactory = account => Object.assign(new ApiClient({
       uid: account.uid, sessionid: account.sessionid, uuid: account.uuid,
-    });
+    }), { username: account.username || '', password: account.password || '' });
     this.accountsApi = { loadAccounts, saveAccount, activateAccount, removeAccount };
     this.currentAccountUid = store.client?.uid ? String(store.client.uid) : '';
   }
@@ -3012,9 +3012,26 @@ async function bootstrapSession({ forceLogin = false } = {}) {
       client.schoolId = info.id;
     } catch (error) {
       if (!client.expired) throw error;
+      const savedCredentials = session.username && session.password
+        ? { username: session.username, password: session.password }
+        : null;
       await clearSession();
       client = new ApiClient({ uuid: process.env.FIVEG_UUID, sessionInvalidHandler: () => clearSession().catch(() => {}) });
       session = null;
+      if (savedCredentials) {
+        try {
+          await client.login(savedCredentials);
+          info = await client.request('/tea/test/teaching/tea/info/');
+          if (!info?.id) throw new Error('教师信息缺少学校 ID');
+          client.schoolId = info.id;
+          Object.assign(client, savedCredentials);
+          session = { uid: client.uid, sessionid: client.sessionid, uuid: client.uuid, ...savedCredentials };
+        } catch {
+          session = null;
+          client = new ApiClient({ uuid: process.env.FIVEG_UUID, sessionInvalidHandler: () => clearSession().catch(() => {}) });
+          Object.assign(client, savedCredentials);
+        }
+      }
     }
   }
   if (!session) {
@@ -3033,7 +3050,9 @@ async function bootstrapSession({ forceLogin = false } = {}) {
 
 // 用已保存的账号重建会话：添加账号被取消时恢复原账号，不退出程序。
 async function restoreSession(account) {
-  const client = new ApiClient({ uid: account.uid, sessionid: account.sessionid, uuid: account.uuid });
+  const client = Object.assign(new ApiClient({ uid: account.uid, sessionid: account.sessionid, uuid: account.uuid }), {
+    username: account.username || '', password: account.password || '',
+  });
   const info = await client.request('/tea/test/teaching/tea/info/');
   if (!info?.id) throw new Error('教师信息缺少学校 ID');
   client.schoolId = info.id;

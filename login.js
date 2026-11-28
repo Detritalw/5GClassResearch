@@ -20,7 +20,7 @@ class LoginApp {
     this.now = now;
     this.mode = 0;
     this.focus = 0;
-    this.values = { username: '', password: '', link: '', uid: client.uid || '', sessionid: client.sessionid || '' };
+    this.values = { username: client.username || '', password: client.password || '', link: '', uid: client.uid || '', sessionid: client.sessionid || '' };
     if (client.uid && client.sessionid) this.mode = 2;
     this.theme = 'dark';
     this.message = '需要登录或重新授权；成功后本机会记住安全令牌。';
@@ -107,7 +107,11 @@ class LoginApp {
       } else if (this.mode === 1) {
         this.client.uid = credentials.uid;
         await this.client.login({ sessionid: credentials.sessionid });
-      } else await this.client.login(credentials);
+      } else {
+        await this.client.login(credentials);
+        this.client.username = credentials.username;
+        this.client.password = credentials.password;
+      }
       const info = await this.client.request('/tea/test/teaching/tea/info/');
       if (!info?.id) throw new Error('教师信息缺少学校 ID');
       this.client.schoolId = info.id;

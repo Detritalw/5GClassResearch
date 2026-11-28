@@ -33,6 +33,8 @@ test('password form is masked and authentication requires explicit approval', as
   await click(app, 'confirm');
   assert.deepEqual(calls, [{ username: '13800000000', password: 'private-password' }]);
   assert.equal(app.done, true);
+  assert.equal(app.client.username, '13800000000');
+  assert.equal(app.client.password, 'private-password');
   assert.deepEqual(app.values, {});
 });
 
