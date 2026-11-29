@@ -181,7 +181,7 @@ test('AI host requests use captured path and exclude teacher session query field
 });
 
 test('classroom analysis tabs and page navigation select separate data lists', async () => {
-  const report = { participation_list: [{ stu_name: '参与学生', value: 99 }], score_list: Array.from({ length: 12 }, (_, i) => ({ stu_name: `得分${i}`, score: i })), question_list: [{ stu_name: '答题学生', all_num: 8, wrong_num: 1, half_num: 2 }] };
+  const report = { participation_list: [{ stu_name: '参与学生', value: 99 }], kt_score_list: Array.from({ length: 12 }, (_, i) => ({ stu_name: `得分${i}`, value: i })), question_rate_list: [{ stu_name: '答题学生', value: 75, all_num: 8, wrong_num: 1, half_num: 2 }] };
   const { app } = liveApp(() => report);
   app.features.classroomLive.analysis = report;
   app.lessonAnalysisDetail = report;

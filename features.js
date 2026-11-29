@@ -39,7 +39,14 @@ class FeatureStore {
     this.exams = [];
     this.examMeta = null;
     this.lessonAnalyses = [];
+    this.lessonAnalysisMeta = null;
     this.lessonAnalysisDetail = null;
+    this.lessonAnalysisClasses = [];
+    this.lessonAnalysisDuty = 0;
+    this.lessonAnalysisTeachers = [];
+    this.lessonAnalysisToolUse = null;
+    this.lessonAnalysisRanks = [];
+    this.lessonAnalysisScoreDetail = [];
     this.moralEvaluations = [];
     this.moralMeta = null;
     this.msgUnread = [];
@@ -75,12 +82,17 @@ class FeatureStore {
     this.classroomContext = null;
   }
 
+  // 网页 classAnalysis 用 localStorage.user_id 作为 tea_id 查本校教师，
+  // HAR 里 tea/info 的 id 是 school_id，不含 tea_id，所以教师 ID 取登录会话 uid。
   async loadTeacherId() {
     if (this.teaId) return this.teaId;
+    const uid = Number(this.client?.uid);
+    if (Number.isFinite(uid) && uid > 0) { this.teaId = uid; return uid; }
     const info = await this.client.request('/tea/test/teaching/tea/info/');
-    if (!info?.id) throw new ApiError('教师信息缺少教师 ID');
-    this.teaId = info.id;
-    return this.teaId;
+    const fallback = Number(info?.tea_id);
+    if (!fallback) throw new ApiError('无法确定教师 ID：登录会话缺少 uid');
+    this.teaId = fallback;
+    return fallback;
   }
 
   async loadClasses() {
@@ -781,18 +793,78 @@ class FeatureStore {
     return data && typeof data === 'object' ? data : {};
   }
 
-  async loadLessonAnalyses({ gradeId = 0, clsId = 0, subjectId = 0, teaId, lessonType = -1, startDate = '', endDate = '', curPage = 1, perPage = 10, stageId = 0 }) {
+  // 列表：网页 classAnalysis 的筛选表单。cls_id 由 UI 的 class_id 映射而来，
+  // 默认 per_page 20、近 30 天，响应带回 count/num_pages 供分页控件使用。
+  async loadLessonAnalyses({ gradeId = 0, clsId = 0, subjectId = 0, teaId, lessonType = -1, startDate = '', endDate = '', curPage = 1, perPage = 20, stageId } = {}) {
     if (!teaId) throw new ApiError('缺少教师 ID，无法查询课堂分析');
-    const data = await this.client.request('/tea/lesson_analysis/list/', { body: { grade_id: gradeId, cls_id: clsId, subject_id: subjectId, tea_id: teaId, lesson_type: lessonType, lesson_start_date: startDate, lesson_end_date: endDate, per_page: perPage, cur_page: curPage, stage_id: stageId } });
+    const stage = stageId ?? await this.loadStage();
+    const data = await this.client.request('/tea/lesson_analysis/list/', { body: { grade_id: gradeId, cls_id: clsId, subject_id: subjectId, tea_id: teaId, lesson_type: lessonType, lesson_start_date: startDate, lesson_end_date: endDate, per_page: perPage, cur_page: curPage, stage_id: stage } });
     this.lessonAnalyses = checkedArray(data, 'lesson_list', '课堂分析列表');
+    const count = Number(data?.count) || 0;
+    const pageSize = Number(data?.per_page) || perPage;
+    this.lessonAnalysisMeta = {
+      count, curPage: Number(data?.cur_page) || curPage, perPage: pageSize,
+      numPages: Number(data?.num_pages) || (count ? Math.max(1, Math.ceil(count / pageSize)) : 1),
+      gradeId, clsId, subjectId, teaId, lessonType, startDate, endDate, stageId: stage,
+    };
     return this.lessonAnalyses;
+  }
+
+  // 筛选数据源：班级来自 study/new/class/list/v2（role 1 教师视角），含 duty 用于“全部教师”选项。
+  async loadLessonAnalysisClasses() {
+    const data = await this.client.request('/tea/study/new/class/list/v2/', { params: { role: 1, query_book: 1 } });
+    this.lessonAnalysisClasses = checkedArray(data, 'class_list', '课堂分析班级');
+    this.lessonAnalysisDuty = Number(data?.duty) || 0;
+    return this.lessonAnalysisClasses;
+  }
+
+  // 本校教师列表：网页 getLessonTea(user_id) → GET /tea/lesson_analysis/get_school_tea/?tea_id=<uid>。
+  async loadLessonAnalysisTeachers(teaId) {
+    const data = await this.client.request('/tea/lesson_analysis/get_school_tea/', { params: { tea_id: teaId } });
+    this.lessonAnalysisTeachers = checkedArray(data, 'tea_list', '本校教师');
+    return this.lessonAnalysisTeachers;
   }
 
   async loadLessonAnalysisDetail(analysisId) {
     if (!analysisId) throw new ApiError('请选择课堂分析记录');
-    this.lessonAnalysisDetail = await this.client.request('/tea/lesson_analysis/detail/', { params: { lesson_analysis_id: analysisId } });
-    if (!this.lessonAnalysisDetail || typeof this.lessonAnalysisDetail !== 'object') throw new ApiError('课堂分析详情响应格式不符合预期');
+    const data = await this.client.request('/tea/lesson_analysis/detail/', { params: { lesson_analysis_id: analysisId } });
+    if (!data || typeof data !== 'object') throw new ApiError('课堂分析详情响应格式不符合预期');
+    this.lessonAnalysisDetail = {
+      base: data.base_data && typeof data.base_data === 'object' ? data.base_data : {},
+      participation: Array.isArray(data.participation_list) ? data.participation_list : [],
+      scores: Array.isArray(data.kt_score_list) ? data.kt_score_list : [],
+      questions: Array.isArray(data.question_rate_list) ? data.question_rate_list : [],
+      raw: data,
+    };
     return this.lessonAnalysisDetail;
+  }
+
+  // 工具使用：GET tool_use，读取 all_times 与 tool_list（name/num/tool_type）。
+  async loadLessonAnalysisToolUse(analysisId) {
+    if (!analysisId) throw new ApiError('请选择课堂分析记录');
+    const data = await this.client.request('/tea/lesson_analysis/tool_use/', { params: { lesson_analysis_id: analysisId } });
+    this.lessonAnalysisToolUse = {
+      allTimes: Number(data?.all_times) || 0,
+      tools: Array.isArray(data?.tool_list) ? data.tool_list : [],
+    };
+    return this.lessonAnalysisToolUse;
+  }
+
+  // 评分详情：学生 rank_type 3、小组 rank_type 4，读取 rank_list。
+  async loadLessonAnalysisRanks({ classId, subjectId, lessonId, type = 1 }) {
+    if (!classId || !lessonId) throw new ApiError('评分详情缺少班级或课堂 ID');
+    const rankType = Number(type) === 2 ? 4 : 3;
+    const data = await this.client.request('/tea/test/common/rank/list/', { params: { class_id: classId, subject_id: subjectId || 0, rank_type: rankType, lesson_id: lessonId, start_date: '', end_date: '', _from_l_a: 1 } });
+    this.lessonAnalysisRanks = checkedArray(data, 'rank_list', '评分详情');
+    return this.lessonAnalysisRanks;
+  }
+
+  // 得分明细：GET score_detail，读取 kt_score_list（time/name/value）。
+  async loadLessonAnalysisScoreDetail({ lessonId, objectId, type = 1 }) {
+    if (!lessonId || !objectId) throw new ApiError('得分明细缺少课堂或对象 ID');
+    const data = await this.client.request('/tea/lesson_analysis/score_detail/', { params: { lesson_id: lessonId, obj_id: objectId, type: Number(type) === 2 ? 2 : 1 } });
+    this.lessonAnalysisScoreDetail = Array.isArray(data?.kt_score_list) ? data.kt_score_list : [];
+    return this.lessonAnalysisScoreDetail;
   }
 
   async loadMoralEvaluations({ type = 0, teaId, beginTime = '', endTime = '', curPage = 1, perPage = 10 } = {}) {

@@ -129,6 +129,22 @@ class App {
     this.moralEvaluateClassDetail = null;
     // 导出表格：网页 export_table 返回 JSON 预览数据，不是 XLSX 文件。
     this.moralEvaluateExport = null;
+    // 课堂分析：网页 classAnalysis 的筛选（年级/班级/学科/教师/课堂类型/授课时间）+ 报告三件套。
+    this.lessonAnalysisGradeId = 0;
+    this.lessonAnalysisClassId = 0;
+    this.lessonAnalysisSubjectId = 0;
+    this.lessonAnalysisTeacherId = 0;
+    this.lessonAnalysisType = -1;
+    this.lessonAnalysisRange = '30';
+    this.lessonAnalysisStart = '';
+    this.lessonAnalysisEnd = '';
+    this.lessonAnalysisPage = 1;
+    this.lessonAnalysisPerPage = 20;
+    this.lessonAnalysisFilters = null;
+    this.lessonAnalysisReport = null;
+    this.lessonAnalysisScorePicker = null;
+    this.lessonAnalysisScoreDetailView = null;
+    this.lessonAnalysisToolView = null;
     // 课堂录播：网页 ClassroomRecording，scope public/mine 两档，mine 另带评课与转码筛选。
     this.recordedPage = 1;
     this.recordedPerPage = 20;
@@ -533,6 +549,7 @@ class App {
       }
       if (hit?.action === 'handout-page') return this.changeHandoutPage(hit.data);
       if (hit?.action === 'recorded-page') return this.changeRecordedPage(hit.data);
+      if (hit?.action === 'lesson-analysis-page') return this.changeLessonAnalysisPage(hit.data);
       // 上传表单与任务面板的鼠标命中：字段聚焦、提交、暂停/继续/取消。
       if (hit?.action === 'recorded-upload-field' && this.recordedUploadForm) {
         this.recordedUploadForm.field = hit.data;
@@ -556,7 +573,7 @@ class App {
       if (hit?.action === 'moral-eval-row') { if (this.moralEvaluateEdit) this.moralEvaluateEdit.classIndex = hit.data; }
       if (hit?.action === 'moral-eval-class-row' && this.moralEvaluateDetail) { this.moralEvaluateDetail.index = hit.data; return true; }
       if (hit?.action === 'moral-export-row' && this.moralEvaluateExport) { this.moralEvaluateExport.index = hit.data; return true; }
-      if (hit?.action === 'browse-row') { if (this.rosterTool) { if (this.rosterTool.importPicker) this.rosterTool.importPicker[this.rosterTool.importPicker.field === 'grade' ? 'gradeIndex' : 'classIndex'] = hit.data; else this.rosterTool.index = hit.data; } else this.browseIndex = hit.data; }
+      if (hit?.action === 'browse-row') { if (this.rosterTool) { if (this.rosterTool.importPicker) this.rosterTool.importPicker[this.rosterTool.importPicker.field === 'grade' ? 'gradeIndex' : 'classIndex'] = hit.data; else this.rosterTool.index = hit.data; } else this.browseIndex = hit.data; if (!this.rosterTool && this.browsePage === 'lesson-analysis' && !this.browseOverlayOpen) return this.openLessonAnalysisReport(this.browseRows[hit.data]); }
       if (hit?.action === 'browse-back') { this.page = 'score'; this.message = '返回学生评分'; }
       if (hit?.action === 'browse-key') return this.handle(hit.data, {});
       return true;
@@ -893,6 +910,11 @@ class App {
     if (this.page === 'browse' && (this.recordedDetail || this.recordedFilterPicker || this.recordedUploadForm || this.recordedUploadPanel || this.recordedKeywordInput !== null || this.recordedTagInput !== null || this.recordedUploadFileInput !== null)) {
       const typing = this.recordedUploadForm || this.recordedKeywordInput !== null || this.recordedTagInput !== null || this.recordedUploadFileInput !== null;
       if (!typing && (str === 'q' || str === 'Q')) { this.stopClassroomPolling(); return false; }
+      return this.handleBrowse(str, key);
+    }
+    // 课堂分析覆盖层同样独占键盘：w 查看讲义、b/Esc 逐层返回，避免被全局 b/w 抢走。
+    if (this.page === 'browse' && (this.lessonAnalysisFilters || this.lessonAnalysisReport || this.lessonAnalysisToolView || this.lessonAnalysisScorePicker || this.lessonAnalysisScoreDetailView)) {
+      if (str === 'q' || str === 'Q') { this.stopClassroomPolling(); return false; }
       return this.handleBrowse(str, key);
     }
     if (this.pending) {
@@ -1408,6 +1430,330 @@ class App {
       return true;
     }
     return true;
+  }
+
+  // ===== 课堂分析（网页 classAnalysis）：筛选 + 报告 + 评分详情 + 工具使用 =====
+  // 网页默认授课时间为近 30 天，这里保留 7/30/90 天三档并支持筛选面板内切换。
+  lessonAnalysisDates() {
+    const end = new Date();
+    const start = new Date(end.getTime() - (Number(this.lessonAnalysisRange) || 30) * 86400000 + 86400000);
+    const fmt = date => date.toISOString().slice(0, 10);
+    return { startDate: fmt(start), endDate: fmt(end) };
+  }
+
+  lessonAnalysisTypeLabel(type = this.lessonAnalysisType) {
+    return { '-1': '全部', 1: '交互课堂', 2: '普通课堂' }[String(type)] || '全部';
+  }
+
+  // 网页筛选联动：换年级清空班级/学科/教师，换班级清空学科/教师，换学科重置教师。
+  async openLessonAnalysisFilters() {
+    if (!this.live) { this.message = '测试模式不能查询课堂分析'; return true; }
+    if (this.lessonAnalysisFilters) { this.lessonAnalysisFilters = null; return true; }
+    return this.operation(async () => {
+      const f = this.features;
+      if (!f.lessonAnalysisClasses.length) await f.loadLessonAnalysisClasses();
+      if (!f.lessonAnalysisTeachers.length) await f.loadLessonAnalysisTeachers(await f.loadTeacherId());
+      const picker = this.buildLessonAnalysisPicker();
+      this.lessonAnalysisFilters = picker;
+      this.message = '筛选课堂分析 · Tab/←→ 切字段 · ↑↓ 选选项 · Enter 应用 · Esc 取消';
+    });
+  }
+
+  buildLessonAnalysisPicker(state = {}) {
+    const f = this.features;
+    const classes = f.lessonAnalysisClasses || [];
+    const unique = list => [...new Map(list.map(item => [String(item.id), item])).values()];
+    const gradeId = Number(state.gradeId ?? this.lessonAnalysisGradeId) || 0;
+    const classId = Number(state.classId ?? this.lessonAnalysisClassId) || 0;
+    const subjectId = Number(state.subjectId ?? this.lessonAnalysisSubjectId) || 0;
+    const grades = unique(classes.map(cls => ({ id: Number(cls.grade_id) || 0, name: cls.grade_name || '未分年级' })));
+    const classOptions = unique(classes
+      .filter(cls => !gradeId || Number(cls.grade_id) === gradeId)
+      .map(cls => ({ id: Number(cls.class_id ?? cls.id), name: cls.class_name || cls.name || `班级 ${cls.class_id}` })));
+    const subjectOptions = unique(classes
+      .filter(cls => (!gradeId || Number(cls.grade_id) === gradeId) && (!classId || Number(cls.class_id ?? cls.id) === classId))
+      .map(cls => ({ id: Number(cls.subject_id) || 0, name: cls.subject_name || '未命名学科' })));
+    const teachers = f.lessonAnalysisTeachers || [];
+    let pool = teachers;
+    if (gradeId) { const hit = teachers.filter(t => Number(t.grade_id) === gradeId); if (hit.length) pool = hit; }
+    if (classId) { const hit = (pool.length ? pool : teachers).filter(t => Number(t.cls_id) === classId); if (hit.length) pool = hit; }
+    if (subjectId) { const hit = (pool.length ? pool : teachers).filter(t => Number(t.subject_id) === subjectId); if (hit.length) pool = hit; }
+    const teacherOptions = unique((pool.length ? pool : teachers).map(t => ({ id: Number(t.tea_id), name: t.tea_name || `教师 ${t.tea_id}` })));
+    if (Number(f.lessonAnalysisDuty) !== 0) teacherOptions.unshift({ id: 0, name: '全部教师' });
+    const fields = [
+      { field: 'grade', label: '年级', options: [{ id: 0, name: '全部年级' }, ...grades] },
+      { field: 'class', label: '班级', options: [{ id: 0, name: '全部班级' }, ...classOptions] },
+      { field: 'subject', label: '学科', options: [{ id: 0, name: '全部学科' }, ...subjectOptions] },
+      { field: 'teacher', label: '教师', options: teacherOptions.length ? teacherOptions : [{ id: 0, name: '全部教师' }] },
+      { field: 'type', label: '课堂类型', options: [{ id: -1, name: '全部' }, { id: 1, name: '交互课堂' }, { id: 2, name: '普通课堂' }] },
+      { field: 'range', label: '授课时间', options: [{ id: 7, name: '最近 7 天' }, { id: 30, name: '最近 30 天' }, { id: 90, name: '最近 90 天' }] },
+    ];
+    const picker = {
+      fields, fieldIndex: 0, optionIndex: 0,
+      gradeId, classId, subjectId,
+      teacherId: Number(state.teacherId ?? this.lessonAnalysisTeacherId) || 0,
+      lessonType: Number(state.lessonType ?? this.lessonAnalysisType) ?? -1,
+      range: Number(state.range ?? this.lessonAnalysisRange) || 30,
+    };
+    picker.optionIndex = this.lessonAnalysisOptionIndex(picker, fields[0]);
+    return picker;
+  }
+
+  lessonAnalysisOptionIndex(picker, field) {
+    const selected = { grade: picker.gradeId, class: picker.classId, subject: picker.subjectId, teacher: picker.teacherId, type: picker.lessonType, range: picker.range }[field.field];
+    const index = field.options.findIndex(option => String(option.id) === String(selected ?? ''));
+    return index > 0 ? index : 0;
+  }
+
+  handleLessonAnalysisFilters(str, key = {}) {
+    const picker = this.lessonAnalysisFilters;
+    if (!picker) return true;
+    const current = picker.fields[picker.fieldIndex];
+    if (key.name === 'escape') { this.lessonAnalysisFilters = null; this.message = '已取消筛选'; return true; }
+    if (key.name === 'tab' || key.name === 'left' || key.name === 'right' || str === '[' || str === ']') {
+      const backwards = key.name === 'left' || str === '[' || (key.name === 'tab' && key.shift);
+      const step = backwards ? picker.fields.length - 1 : 1;
+      picker.fieldIndex = (picker.fieldIndex + step) % picker.fields.length;
+      picker.optionIndex = this.lessonAnalysisOptionIndex(picker, picker.fields[picker.fieldIndex]);
+      return true;
+    }
+    if (key.name === 'up' || str === 'k') picker.optionIndex = (picker.optionIndex + current.options.length - 1) % current.options.length;
+    else if (key.name === 'down' || str === 'j') picker.optionIndex = (picker.optionIndex + 1) % current.options.length;
+    else if (str === ' ') {
+      const value = current.options[picker.optionIndex].id;
+      if (current.field === 'grade') { picker.gradeId = Number(value); picker.classId = 0; picker.subjectId = 0; }
+      else if (current.field === 'class') { picker.classId = Number(value); picker.subjectId = 0; }
+      else if (current.field === 'subject') picker.subjectId = Number(value);
+      else if (current.field === 'teacher') picker.teacherId = Number(value);
+      else if (current.field === 'type') picker.lessonType = Number(value);
+      else if (current.field === 'range') picker.range = Number(value);
+      this.rebuildLessonAnalysisPicker(picker);
+    } else if (key.name === 'return' || key.name === 'enter') {
+      this.lessonAnalysisGradeId = picker.gradeId;
+      this.lessonAnalysisClassId = picker.classId;
+      this.lessonAnalysisSubjectId = picker.subjectId;
+      this.lessonAnalysisTeacherId = picker.teacherId;
+      this.lessonAnalysisType = picker.lessonType;
+      this.lessonAnalysisRange = picker.range;
+      this.lessonAnalysisFilters = null;
+      this.lessonAnalysisPage = 1;
+      this.browseIndex = 0;
+      return this.operation(async () => {
+        await this.loadBrowsePage();
+        this.message = `筛选已应用：${picker.gradeId || '全部年级'} · ${picker.classId || '全部班级'} · ${picker.subjectId || '全部学科'} · ${this.lessonAnalysisTypeLabel()} · 最近 ${picker.range} 天`;
+      });
+    }
+    return true;
+  }
+
+  // 年级/班级/学科变化后重建选项，保持与网页 handleGrade/handleClass/handleSubject 的级联一致。
+  rebuildLessonAnalysisPicker(previous) {
+    const next = this.buildLessonAnalysisPicker(previous);
+    next.fieldIndex = previous.fieldIndex;
+    const field = next.fields[next.fieldIndex];
+    const value = this.lessonAnalysisOptionValue(next, field);
+    const index = field.options.findIndex(option => String(option.id) === String(value ?? ''));
+    // 重建后的选项若已不含当前值，回落到“全部”，避免选中一个已失效的教师/班级。
+    if (index < 0) {
+      const fallback = field.options[0].id;
+      if (field.field === 'class') next.classId = Number(fallback);
+      else if (field.field === 'subject') next.subjectId = Number(fallback);
+      else if (field.field === 'teacher') next.teacherId = Number(fallback);
+      next.optionIndex = 0;
+    } else next.optionIndex = index;
+    this.lessonAnalysisFilters = next;
+  }
+
+  lessonAnalysisOptionValue(picker, field) {
+    return { grade: picker.gradeId, class: picker.classId, subject: picker.subjectId, teacher: picker.teacherId, type: picker.lessonType, range: picker.range }[field.field];
+  }
+
+  async changeLessonAnalysisPage(delta) {
+    const meta = this.features?.lessonAnalysisMeta || {};
+    const pages = Math.max(1, Number(meta.numPages) || 1);
+    const next = Math.max(1, Math.min(pages, (Number(meta.curPage) || this.lessonAnalysisPage || 1) + delta));
+    if (next === (Number(meta.curPage) || this.lessonAnalysisPage)) { this.message = delta < 0 ? '已是第一页' : '已是最后一页'; return true; }
+    this.lessonAnalysisPage = next;
+    this.browseIndex = 0;
+    return this.loadBrowsePage();
+  }
+
+  // 报告抽屉：基础数据 + 参与度/得分/试题正确率 TOP5，数据来自 detail 接口。
+  async openLessonAnalysisReport(row = this.browseRows[this.browseIndex]) {
+    if (!row) { this.message = '请先选择课堂分析记录'; return true; }
+    const id = row.lesson_analysis_id ?? row.id;
+    if (!id) { this.message = '该行缺少课堂分析 ID'; return true; }
+    return this.operation(async () => {
+      const detail = await this.features.loadLessonAnalysisDetail(id);
+      this.lessonAnalysisReport = { row, id, tab: 'base', index: 0, detail };
+      this.message = `课堂分析报告 · ${detail.base.class_name || row.class_name || ''} · h/l 切换页签 · s 评分详情 · t 工具使用 · Esc 返回`;
+    });
+  }
+
+  handleLessonAnalysisReport(str, key = {}) {
+    const view = this.lessonAnalysisReport;
+    if (!view) return true;
+    const handouts = Array.isArray(view.detail?.base?.handout_info) ? view.detail.base.handout_info : [];
+    // 多份讲义时先在选择态里挑一份，再走讲义结果。
+    if (view.handoutMode) {
+      if (key.name === 'escape' || str === 'b') { view.handoutMode = false; this.message = '已取消选择讲义'; return true; }
+      if (key.name === 'up' || str === 'k') { view.handoutIndex = Math.max(0, (view.handoutIndex || 0) - 1); return true; }
+      if (key.name === 'down' || str === 'j') { view.handoutIndex = Math.min(handouts.length - 1, (view.handoutIndex || 0) + 1); return true; }
+      if (key.name === 'return' || key.name === 'enter') { view.handoutMode = false; return this.openLessonHandoutResult(view, handouts[view.handoutIndex || 0]); }
+      return true;
+    }
+    if (key.name === 'escape' || str === 'b') { this.lessonAnalysisReport = null; this.message = '返回课堂分析列表'; return true; }
+    const tabs = ['base', 'participation', 'scores', 'questions'];
+    if (str === 'h' || str === 'l' || key.name === 'left' || key.name === 'right') {
+      const direction = str === 'h' || key.name === 'left' ? -1 : 1;
+      const index = tabs.indexOf(view.tab);
+      view.tab = tabs[(index + direction + tabs.length) % tabs.length];
+      view.index = 0;
+      view.page = 0;
+      return true;
+    }
+    if (str === 's') { return this.openLessonAnalysisScores(view.row, view.detail?.base); }
+    if (str === 't') { this.lessonAnalysisReport = null; return this.openLessonAnalysisToolUse(view.row); }
+    if (str === 'w') return this.openLessonAnalysisHandout(view);
+    if (str === '[' || key.name === 'pageup') { view.page = Math.max(0, (view.page || 0) - 1); view.index = 0; return true; }
+    if (str === ']' || key.name === 'pagedown') { view.page = (view.page || 0) + 1; view.index = 0; return true; }
+    return true;
+  }
+
+  handleLessonAnalysisToolUse(str, key = {}) {
+    const view = this.lessonAnalysisToolView;
+    if (!view) return true;
+    if (key.name === 'escape' || str === 'b') { this.lessonAnalysisToolView = null; this.message = '返回课堂分析列表'; return true; }
+    if (str === 'r') return this.openLessonAnalysisToolUse(view.row);
+    return true;
+  }
+
+  handleLessonAnalysisScores(str, key = {}) {
+    const view = this.lessonAnalysisScorePicker;
+    if (!view) return true;
+    if (key.name === 'escape' || str === 'b') { this.lessonAnalysisScorePicker = null; this.message = '返回课堂分析列表'; return true; }
+    if (key.name === 'tab') {
+      const type = view.type === 1 ? 2 : 1;
+      return this.loadLessonAnalysisRankType(view, type);
+    }
+    if (str === '1') return view.type === 1 ? true : this.loadLessonAnalysisRankType(view, 1);
+    if (str === '2') return view.type === 2 ? true : this.loadLessonAnalysisRankType(view, 2);
+    if (key.name === 'up' || str === 'k') { view.index = Math.max(0, view.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { view.index = Math.min(Math.max(0, view.rows.length - 1), view.index + 1); return true; }
+    if (key.name === 'return' || key.name === 'enter') return this.openLessonAnalysisScoreDetail(view);
+    return true;
+  }
+
+  loadLessonAnalysisRankType(view, type) {
+    return this.operation(async () => {
+      const rows = await this.features.loadLessonAnalysisRanks({ classId: view.classId, subjectId: view.subjectId, lessonId: view.lessonId, type });
+      view.type = type;
+      view.rows = rows;
+      view.index = 0;
+      this.message = `评分详情 · ${type === 1 ? '学生' : '小组'} ${rows.length} 项 · Tab 切换 · Enter 查看得分明细`;
+    });
+  }
+
+  handleLessonAnalysisScoreDetail(str, key = {}) {
+    const view = this.lessonAnalysisScoreDetailView;
+    if (!view) return true;
+    if (key.name === 'escape' || str === 'b') { this.lessonAnalysisScoreDetailView = null; this.message = '返回评分详情'; return true; }
+    if (key.name === 'up' || str === 'k') { view.index = Math.max(0, view.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { view.index = Math.min(Math.max(0, view.entries.length - 1), view.index + 1); return true; }
+    return true;
+  }
+
+  // 讲义跳转：报告 base_data.handout_info 可能多条；单条直接打开结果，多条先列选择。
+  async openLessonAnalysisHandout(view) {
+    const handouts = Array.isArray(view.detail?.base?.handout_info) ? view.detail.base.handout_info : [];
+    if (!handouts.length) { this.message = '该课堂没有关联讲义'; return true; }
+    if (handouts.length > 1) {
+      view.handoutMode = true;
+      view.handoutIndex = Math.min(view.handoutIndex || 0, handouts.length - 1);
+      this.message = `关联讲义 ${handouts.length} 份 · ↑↓ 选择 · Enter 打开结果 · Esc 取消`;
+      return true;
+    }
+    return this.openLessonHandoutResult(view, handouts[0]);
+  }
+
+  // 网页 toHandoutResult({ tea_handout_id, class_id: base_data.class_id, h_type: 2 })。
+  async openLessonHandoutResult(view, handout) {
+    if (!handout?.tea_handout_id) { this.message = '讲义条目缺少 tea_handout_id'; return true; }
+    const classId = Number(view.detail?.base?.class_id) || 0;
+    if (!classId) { this.message = '报告缺少班级 ID，无法打开讲义结果'; return true; }
+    if (!this.live) { this.message = '测试模式不能查看讲义结果'; return true; }
+    this.lessonAnalysisReport = null;
+    return this.operation(async () => {
+      const classes = await this.features.loadHandoutResultClasses(handout.tea_handout_id);
+      const target = classes.find(cls => Number(cls.id) === classId) || classes[0];
+      if (!target) { this.message = '该讲义还未发送到班级'; return true; }
+      const name = target.grade_name && !String(target.name || '').startsWith(target.grade_name)
+        ? `${target.grade_name}${target.name || ''}` : (target.name || `班级 ${target.id}`);
+      this.handoutResultView = {
+        teaHandoutsId: handout.tea_handout_id, handoutName: handout.handout_name || '',
+        classes: [{ id: Number(target.id), name }], classIndex: 0, result: null, index: 0, hType: 2,
+      };
+      const empty = await this.fetchHandoutResult(this.handoutResultView, this.handoutResultView.classes[0]);
+      const students = this.handoutResultView.result.stu_list || [];
+      this.message = `「${handout.handout_name || '讲义'}」· ${name} · ${empty ? '无答题记录' : `${students.length} 名学生`} · Esc 返回`;
+    });
+  }
+
+  async openLessonAnalysisToolUse(row) {
+    const id = row?.lesson_analysis_id ?? row?.id;
+    if (!id) { this.message = '该行缺少课堂分析 ID'; return true; }
+    return this.operation(async () => {
+      const info = await this.features.loadLessonAnalysisToolUse(id);
+      this.lessonAnalysisToolView = { row, id, allTimes: info.allTimes, tools: info.tools };
+      this.message = `工具使用 · 共用 ${info.allTimes} 次 · ${info.tools.length} 类工具 · Esc 返回`;
+    });
+  }
+
+  async openLessonAnalysisScores(row, base = null) {
+    // 网页 showPage(2) 把列表行直接交给 DialogScoreDetail，排行榜只读行内 ID。
+    const source = row || {};
+    const classId = Number(source.class_id) || Number(base?.class_id);
+    const lessonId = Number(source.lesson_id) || Number(base?.lesson_id);
+    const subjectId = Number(source.subject_id) || Number(base?.subject_id) || 0;
+    if (!classId || !lessonId) {
+      // 列表行未带 ID 时按 lesson_analysis_id 取一次详情，避免直接失败。
+      const id = source.lesson_analysis_id ?? source.id;
+      if (!id) { this.message = '该记录缺少班级或课堂 ID，无法查看评分详情'; return true; }
+      this.message = '正在读取课堂分析详情…';
+      return this.operation(async () => {
+        const detail = await this.features.loadLessonAnalysisDetail(id);
+        this.lessonAnalysisReport = null;
+        const view = this.buildLessonAnalysisScoreView(source, detail.base);
+        if (!view) { this.message = '该记录缺少班级或课堂 ID，无法查看评分详情'; return true; }
+        return this.loadLessonAnalysisRankType(view, 1).then(() => {
+          this.lessonAnalysisScorePicker = view;
+          this.message = `评分详情 · 学生 ${view.rows.length} 项 · Tab/1/2 切换学生/小组 · Enter 查看得分明细 · Esc 返回`;
+        });
+      });
+    }
+    this.lessonAnalysisReport = null;
+    const view = { row: source, classId, subjectId, lessonId, type: 1, rows: [], index: 0 };
+    return this.loadLessonAnalysisRankType(view, 1).then(() => {
+      this.lessonAnalysisScorePicker = view;
+      this.message = `评分详情 · 学生 ${view.rows.length} 项 · Tab/1/2 切换学生/小组 · Enter 查看得分明细 · Esc 返回`;
+    });
+  }
+
+  buildLessonAnalysisScoreView(row, base) {
+    const classId = Number(row?.class_id) || Number(base?.class_id);
+    const lessonId = Number(row?.lesson_id) || Number(base?.lesson_id);
+    if (!classId || !lessonId) return null;
+    return { row, classId, subjectId: Number(row?.subject_id) || Number(base?.subject_id) || 0, lessonId, type: 1, rows: [], index: 0 };
+  }
+
+  async openLessonAnalysisScoreDetail(view) {
+    const row = view.rows[view.index];
+    if (!row) { this.message = '请先选择学生或小组'; return true; }
+    return this.operation(async () => {
+      const entries = await this.features.loadLessonAnalysisScoreDetail({ lessonId: view.lessonId, objectId: row.id, type: view.type });
+      this.lessonAnalysisScoreDetailView = { row, type: view.type, entries, index: 0 };
+      this.message = `得分明细 · ${row.name || row.id} · ${entries.length} 条 · Esc 返回`;
+    });
   }
 
   // ===== 上传录播：网页 upload-recording 弹窗 + RecordedUploadTask =====
@@ -1950,8 +2296,18 @@ class App {
       }
       else if (this.browsePage === 'lesson-analysis') {
         const teaId = await f.loadTeacherId();
-        await f.loadLessonAnalyses({ teaId });
-        this.message = `课堂分析 ${f.lessonAnalyses.length} 条`;
+        if (!f.lessonAnalysisClasses.length) await f.loadLessonAnalysisClasses();
+        if (!f.lessonAnalysisTeachers.length) await f.loadLessonAnalysisTeachers(teaId);
+        if (!this.lessonAnalysisTeacherId) this.lessonAnalysisTeacherId = teaId;
+        const { startDate, endDate } = this.lessonAnalysisDates();
+        const rows = await f.loadLessonAnalyses({
+          gradeId: this.lessonAnalysisGradeId, clsId: this.lessonAnalysisClassId,
+          subjectId: this.lessonAnalysisSubjectId, teaId: this.lessonAnalysisTeacherId || teaId,
+          lessonType: this.lessonAnalysisType, startDate, endDate,
+          curPage: this.lessonAnalysisPage, perPage: this.lessonAnalysisPerPage,
+        });
+        const meta = f.lessonAnalysisMeta || {};
+        this.message = `课堂分析 ${meta.count ?? rows.length} 条 · 第 ${meta.curPage || this.lessonAnalysisPage}/${meta.numPages || 1} 页 · Enter 报告 · s 评分 · t 工具使用`;
       } else if (this.browsePage === 'moral') {
         const teaId = await f.loadTeacherId();
         await f.loadMoralEvaluations({ type: this.moralType, teaId, beginTime: this.moralBeginTime, endTime: this.moralEndTime, curPage: this.moralPage, perPage: this.moralPerPage });
@@ -2000,6 +2356,11 @@ class App {
     }
     if (this.recordedFilterPicker) return this.handleRecordedFilters(str, key);
     if (this.recordedDetail) return this.handleRecordedDetail(str, key);
+    if (this.lessonAnalysisScoreDetailView) return this.handleLessonAnalysisScoreDetail(str, key);
+    if (this.lessonAnalysisScorePicker) return this.handleLessonAnalysisScores(str, key);
+    if (this.lessonAnalysisToolView) return this.handleLessonAnalysisToolUse(str, key);
+    if (this.lessonAnalysisReport) return this.handleLessonAnalysisReport(str, key);
+    if (this.lessonAnalysisFilters) return this.handleLessonAnalysisFilters(str, key);
     if (this.recordedUploadForm) return this.handleRecordedUploadForm(str, key);
     if (this.recordedUploadPanel) return this.handleRecordedUploadPanel(str, key);
     if (this.moralEvaluateExport) {
@@ -2125,6 +2486,26 @@ class App {
       this.handoutStatus = ({ 2: 1, 1: 0, 0: 2 })[this.handoutStatus] ?? 2;
       this.handoutPage = 1;
       return this.loadBrowsePage();
+    }
+    else if (this.browsePage === 'lesson-analysis') {
+      const row = rows[this.browseIndex];
+      if (str === 'F') return this.openLessonAnalysisFilters();
+      if (key.name === 'return' || key.name === 'enter') return this.openLessonAnalysisReport(row);
+      if (str === 's') {
+        if (!row) { this.message = '请先选择课堂分析记录'; return true; }
+        return this.openLessonAnalysisScores(row);
+      }
+      if (str === 't') {
+        if (!row) { this.message = '请先选择课堂分析记录'; return true; }
+        return this.openLessonAnalysisToolUse(row);
+      }
+      if (str === 'v' || str === 'T') {
+        this.lessonAnalysisType = this.lessonAnalysisType === 1 ? 2 : this.lessonAnalysisType === 2 ? -1 : 1;
+        this.lessonAnalysisPage = 1; this.browseIndex = 0;
+        return this.loadBrowsePage();
+      }
+      if (key.name === 'left' || str === '[') return this.changeLessonAnalysisPage(-1);
+      if (key.name === 'right' || str === ']') return this.changeLessonAnalysisPage(1);
     }
     else if (this.browsePage === 'moral') {
       const row = rows[this.browseIndex];
@@ -3715,7 +4096,9 @@ class App {
       || this.moralEdit || this.moralTemplateEdit || this.moralSettingsEdit
       || this.moralEvaluateEdit || this.moralEvaluateDetail || this.moralEvaluateClassDetail
       || this.moralEvaluateExport || this.recordedDetail || this.recordedFilterPicker
-      || this.recordedUploadForm || this.recordedUploadPanel);
+      || this.recordedUploadForm || this.recordedUploadPanel
+      || this.lessonAnalysisFilters || this.lessonAnalysisReport || this.lessonAnalysisToolView
+      || this.lessonAnalysisScorePicker || this.lessonAnalysisScoreDetailView);
   }
 
   // 讲义发送对话框：网页 send_dialog 的三档收件（1 班级 / 2 小组 / 3 学生）。
@@ -4535,7 +4918,7 @@ class App {
     if (str === 'a' && this.classroomView !== 'live' && this.classroomView !== 'analysis') { this.confirmAction = { type: 'classroom-analysis' }; this.message = '确认生成当前课堂分析？按 y 确认 / n 取消'; return true; }
     if (this.classroomView === 'analysis') {
       const analysis = this.lessonAnalysisDetail || this.features.classroomLive.analysis || {};
-      const tabs = [['participation', '参与度', 'participation_list'], ['score', '课堂得分', 'score_list'], ['accuracy', '答题正确率', 'question_list']];
+      const tabs = [['participation', '参与度', 'participation_list'], ['score', '课堂得分', 'kt_score_list'], ['accuracy', '答题正确率', 'question_rate_list']];
       if (str === 'a') { this.confirmAction = { type: 'classroom-analysis' }; this.message = '确认重新生成当前课堂分析？按 y 确认 / n 取消'; return true; }
       if (str === 'h' || str === 'l' || key.name === 'right' || key.name === 'left') {
         const direction = str === 'h' || key.name === 'left' ? -1 : 1;

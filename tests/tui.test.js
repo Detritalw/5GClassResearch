@@ -157,7 +157,7 @@ test('business tabs navigate classroom selection and load online students read-o
 test('classroom start follows HAR semantics for fresh lessons (lesson_id 0)', async () => {
   const calls = [];
   const store = new DemoStore();
-  store.client = { request: async (path, options = {}) => {
+  store.client = { uid: '74112', request: async (path, options = {}) => {
     calls.push({ path, options });
     if (path.endsWith('/tea/info/')) return { id: 74112 };
     if (path.endsWith('/classroom/class/list/')) return { class_list: [{ class_id: 39834, class_name: '高二17班', subject_id: 20, subject_name: '思想政治' }] };

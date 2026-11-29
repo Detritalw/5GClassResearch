@@ -420,7 +420,8 @@ function renderFeatures(app, width = 100, height = 30) {
           canvas.text(x, 8, `${a.grade_name || ''}${a.class_name || ''} · ${a.subject_name || ''} · 教师 ${a.tea_name || ''}`, t.good);
           canvas.text(x, 9, `时长 ${a.lesson_long_obj?.H ?? 0}时${a.lesson_long_obj?.M ?? 0}分${a.lesson_long_obj?.S ?? 0}秒 · 人数 ${a.stu_num ?? '-'} · 在线 ${a.online_stu_num ?? '-'}`, t.dim);
           canvas.text(x, 10, `参与度 ${a.participation_score ?? '-'} · 答题率 ${a.question_rate ?? '-'} · 知识点掌握率 ${a.knowledge_rate ?? '-'}`, t.dim);
-          const analysisTabs = [['participation', '参与度', 'participation_list'], ['score', '课堂得分', 'score_list'], ['accuracy', '答题正确率', 'question_list']];
+          // 字段名与 make_lesson_analysis 的响应一致：kt_score_list / question_rate_list。
+          const analysisTabs = [['participation', '参与度', 'participation_list'], ['score', '课堂得分', 'kt_score_list'], ['accuracy', '答题正确率', 'question_rate_list']];
           const [tabId, tabName, field] = analysisTabs.find(([id]) => id === (app.classroomAnalysisTab || 'participation')) || analysisTabs[0];
           const list = Array.isArray(a[field]) ? a[field] : [];
           const pageSize = 10, pageCount = Math.max(1, Math.ceil(list.length / pageSize));
@@ -822,6 +823,11 @@ function renderBrowse(app, width = 100, height = 30) {
   // 账号面板打开时压在最上层，覆盖层暂时让位，关闭后回到原状态。
   if (!app.accountPicker) {
     if (app.recordedDetail) return renderRecordedDetail(app, canvas, t, x, width, height);
+    if (app.lessonAnalysisFilters) return renderLessonAnalysisFilters(app, canvas, t, x, width, height);
+    if (app.lessonAnalysisReport) return renderLessonAnalysisReport(app, canvas, t, x, width, height);
+    if (app.lessonAnalysisToolView) return renderLessonAnalysisToolUse(app, canvas, t, x, width, height);
+    if (app.lessonAnalysisScoreDetailView) return renderLessonAnalysisScoreDetail(app, canvas, t, x, width, height);
+    if (app.lessonAnalysisScorePicker) return renderLessonAnalysisScores(app, canvas, t, x, width, height);
     if (app.recordedFilterPicker) return renderRecordedFilters(app, canvas, t, x, width, height);
     if (app.recordedUploadForm) return renderRecordedUploadForm(app, canvas, t, x, width, height);
     if (app.recordedUploadPanel) return renderRecordedUploadPanel(app, canvas, t, x, width, height);
@@ -837,6 +843,8 @@ function renderBrowse(app, width = 100, height = 30) {
     if (app.browsePage === 'handouts' && app.handoutPicker) return renderHandoutPicker(app, canvas, t, x, width, height);
     // 讲义结果 / 分享 / 复制移动 / 发送 / 章节 / 编辑 / 详情覆盖列表区
     if (app.browsePage === 'handouts' && app.handoutResultView) return renderHandoutResult(app, canvas, t, x, width, height);
+    // 课堂分析报告跳讲义结果时复合同一个结果视图。
+    if (app.browsePage === 'lesson-analysis' && app.handoutResultView) return renderHandoutResult(app, canvas, t, x, width, height);
     if (app.browsePage === 'handouts' && app.handoutSharePicker) return renderHandoutShare(app, canvas, t, x, width, height);
     if (app.browsePage === 'handouts' && app.handoutCatalogDialog) return renderHandoutCatalogDialog(app, canvas, t, x, width, height);
     if (app.browsePage === 'handouts' && app.handoutSendPicker) return renderHandoutSendPicker(app, canvas, t, x, width, height);
@@ -886,6 +894,11 @@ function renderBrowse(app, width = 100, height = 30) {
       ? '作业卡片对应网页 task_index：完成情况、催交、发布/再次发布、移动、批改、删除 · [ ] 翻页'
       : '考试卡片对应网页 exam_index：班级、阅卷老师、考试时间、完成情况 · [ ] 翻页', t.muted, null, false, width - x - 2);
     canvas.text(x, height - 1, `Coral ${app.theme} · ${kind === 'tasks' ? '作业' : '考试'}卡片 · U 切换账号`, t.muted);
+    drawAccountPicker(app, canvas, t, width);
+    drawConfirmDialog(app, canvas, t, width);
+    return canvas.output();
+  } else if (app.browsePage === 'lesson-analysis') {
+    renderLessonAnalysisList(app, canvas, t, x, width, height);
     drawAccountPicker(app, canvas, t, width);
     drawConfirmDialog(app, canvas, t, width);
     return canvas.output();
@@ -952,6 +965,252 @@ function renderBrowse(app, width = 100, height = 30) {
   canvas.text(x, height - 1, `Coral ${app.theme} · 教学资源浏览`, t.muted);
   drawAccountPicker(app, canvas, t, width);
   drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+// ===== 课堂分析（网页 classAnalysis）=====
+// 列表列与网页一致：年级/班级、学科、教师、课堂类型、在线/人数、
+// 参与度、试题正确率、知识点掌握率、授课时间；比率空值显示 --，绝不写成 0%。
+function lessonRate(value, suffix = '%') {
+  if (value === null || value === undefined || value === '' || Number.isNaN(Number(value))) return '--';
+  return `${value}${suffix}`;
+}
+
+// 比率颜色沿用网页 getRateColor：#FD4810 ≤60、#FE9000 ≤75、#ACFC77 ≤90、#068E7C 其余。
+function lessonRateColor(t, value) {
+  if (value === null || value === undefined || value === '' || Number.isNaN(Number(value))) return t.muted;
+  const rate = Number(value);
+  return rate <= 60 ? 'fd4810' : rate <= 75 ? 'fe9000' : rate <= 90 ? 'acfc77' : '068e7c';
+}
+
+function lessonTimeText(row) {
+  const start = String(row.lesson_start_time || row.lesson_date || '');
+  const end = String(row.lesson_end_time || '');
+  if (!start) return '';
+  // 网页显示完整起止时间；终端里压成“日期 时:分~时:分”，避免同一行被裁掉。
+  const date = start.slice(0, 10);
+  const startClock = start.length > 10 ? start.slice(11, 16) : '';
+  const endClock = end.length > 10 ? end.slice(11, 16) : '';
+  if (startClock && endClock) return `${date} ${startClock}~${endClock}`;
+  return end ? `${start}~${end}` : start;
+}
+
+function renderLessonAnalysisList(app, canvas, t, x, width, height) {
+  const meta = app.features?.lessonAnalysisMeta || {};
+  const rows = app.browseRows || [];
+  const contentWidth = canvas.width - x - 2;
+  const f = app.features || {};
+  const className = (() => {
+    const cls = (f.lessonAnalysisClasses || []).find(item => Number(item.class_id ?? item.id) === Number(app.lessonAnalysisClassId));
+    return cls ? cls.class_name || cls.name : '全部班级';
+  })();
+  const gradeName = (() => {
+    const item = (f.lessonAnalysisClasses || []).find(cls => Number(cls.grade_id) === Number(app.lessonAnalysisGradeId));
+    return item ? item.grade_name : '全部年级';
+  })();
+  const teacherName = app.lessonAnalysisTeacherId
+    ? ((f.lessonAnalysisTeachers || []).find(item => Number(item.tea_id) === Number(app.lessonAnalysisTeacherId))?.tea_name || `教师 ${app.lessonAnalysisTeacherId}`)
+    : '全部教师';
+  const rangeLabel = { 7: '最近 7 天', 30: '最近 30 天', 90: '最近 90 天' }[Number(app.lessonAnalysisRange)] || '最近 30 天';
+  const filter = `${gradeName} · ${className} · 课堂类型 ${lessonTypeLabel(app.lessonAnalysisType)} · ${teacherName} · ${rangeLabel}`;
+  canvas.text(x, 6, clip(filter, contentWidth), t.dim, null, false, contentWidth);
+  canvas.text(x, 7, clip('F 筛选 · T 课堂类型 · Enter 报告 · s 评分详情 · t 工具使用 · [ ] 翻页', contentWidth), t.muted, null, false, contentWidth);
+  const top = 9, bottom = height - 4;
+  const pages = Math.max(1, Number(meta.numPages) || 1);
+  const page = Number(meta.curPage) || app.lessonAnalysisPage || 1;
+  const rowH = 2;
+  const visible = Math.max(1, Math.floor((bottom - top) / rowH));
+  if (!rows.length) {
+    canvas.text(x, top, app.busy ? '正在读取…' : '暂无符合条件的课堂分析。按 F 调整筛选或 r 重试。', t.dim, null, false, contentWidth);
+  }
+  const start = Math.max(0, Math.min(app.browseIndex - Math.floor(visible / 2), Math.max(0, rows.length - visible)));
+  rows.slice(start, start + visible).forEach((row, i) => {
+    const idx = start + i, active = idx === app.browseIndex;
+    const cls = `${row.class_type === 1 ? '【' : ''}${row.grade_name || ''}${row.class_name || row.cls_name || ''}${row.class_type === 1 ? '】' : ''}`;
+    const time = lessonTimeText(row);
+    const head = `${cls} · ${row.subject_name || ''} · ${row.tea_name || ''} · ${row.lesson_type_name || lessonTypeLabel(row.lesson_type)}`;
+    const metric = `在线 ${row.online_stu_num ?? '-'}/${row.stu_num ?? '-'}　参与 ${lessonRate(row.participation_score)}　正确 ${lessonRate(row.question_rate)}　掌握 ${lessonRate(row.knowledge_rate)}`;
+    const y = top + i * rowH;
+    canvas.text(x, y, clip(`${active ? '›' : ' '} ${head}`, contentWidth), active ? t.accent : t.fg, null, active, contentWidth);
+    canvas.text(x + 2, y + 1, clip(`${metric}　${time}`, contentWidth - 2), active ? t.good : t.dim, null, false, contentWidth - 2);
+    app.hits.push({ x, y, w: contentWidth, h: rowH, action: 'browse-row', data: idx });
+  });
+  const pageY = height - 4;
+  const prev = '[ ‹ 上一页 ]', next = '[ 下一页 › ]';
+  canvas.text(x, pageY, prev, page > 1 ? t.accent : t.muted);
+  canvas.text(x + 13, pageY, next, page < pages ? t.accent : t.muted);
+  canvas.text(x + 26, pageY, clip(`第 ${page}/${pages} 页 · 共 ${meta.count ?? rows.length} 条 · 每页 ${meta.perPage || app.lessonAnalysisPerPage} 条`, contentWidth - 26), t.muted, null, false, Math.max(0, contentWidth - 26));
+  if (page > 1) app.hits.push({ x, y: pageY, w: textWidth(prev), h: 1, action: 'lesson-analysis-page', data: -1 });
+  if (page < pages) app.hits.push({ x: x + 13, y: pageY, w: textWidth(next), h: 1, action: 'lesson-analysis-page', data: 1 });
+  canvas.text(x, height - 3, clip(app.message, contentWidth), t.good, null, false, contentWidth);
+  canvas.text(x, height - 2, '课堂分析：报告/评分/工具使用均直接读取明细接口 · 比率空值显示 --', t.muted, null, false, contentWidth);
+  canvas.text(x, height - 1, `Coral ${app.theme} · 课堂分析 · U 切换账号`, t.muted);
+}
+
+function lessonTypeLabel(type) {
+  return { '-1': '全部', 1: '交互课堂', 2: '普通课堂' }[String(type)] || '全部';
+}
+
+function lessonDuration(obj) {
+  if (!obj || typeof obj !== 'object' || !Object.keys(obj).length) return '';
+  let text = '';
+  if (obj.H) text += `${obj.H}小时`;
+  if (obj.M) text += `${obj.M}分钟`;
+  else if (obj.S) text += `${obj.S}秒`;
+  return text;
+}
+
+function renderLessonAnalysisFilters(app, canvas, t, x, width, height) {
+  const picker = app.lessonAnalysisFilters;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, y, width - x - 1, 1, t.bg);
+    canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  };
+  put(4, '课堂分析 / 筛选', t.accent, true);
+  put(5, '网页筛选表单：年级、班级、学科、教师、课堂类型、授课时间（默认近 30 天）', t.muted);
+  let cursor = 7;
+  picker.fields.forEach((field, fieldIdx) => {
+    const active = fieldIdx === picker.fieldIndex;
+    const chosen = { grade: picker.gradeId, class: picker.classId, subject: picker.subjectId, teacher: picker.teacherId, type: picker.lessonType, range: picker.range }[field.field];
+    const current = field.options.find(option => String(option.id) === String(chosen ?? ''));
+    put(cursor, `${active ? '›' : ' '} ${field.label}：${field.field === 'type' ? lessonTypeLabel(chosen) : current?.name || '全部'}`, active ? t.accent : t.fg, active);
+    cursor += 1;
+    if (active) {
+      const visible = Math.max(1, Math.min(field.options.length, height - cursor - 6));
+      const start = Math.max(0, Math.min(picker.optionIndex - Math.floor(visible / 2), field.options.length - visible));
+      field.options.slice(start, start + visible).forEach((option, i) => {
+        const idx = start + i;
+        const selected = String(option.id) === String(chosen ?? '');
+        put(cursor + i, `${idx === picker.optionIndex ? '›' : ' '} ${selected ? '●' : '○'} ${option.name}`, idx === picker.optionIndex ? t.accent : selected ? t.good : t.dim);
+      });
+      cursor += visible;
+    }
+  });
+  put(height - 3, 'Tab/←→ 切字段 · ↑↓ 选选项 · 空格选中 · Enter 应用 · Esc 取消', t.muted);
+  put(height - 2, app.message, t.good);
+  return canvas.output();
+}
+
+function renderLessonAnalysisReport(app, canvas, t, x, width, height) {
+  const view = app.lessonAnalysisReport;
+  const detail = view.detail || {};
+  const base = detail.base || {};
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, y, width - x - 1, 1, t.bg);
+    canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  };
+  put(4, `课堂分析报告 · ${base.grade_name || ''}${base.class_name || view.row?.class_name || ''} · ${base.subject_name || ''}`, t.accent, true);
+  const tabs = [['base', '基础数据'], ['participation', '参与度 TOP5'], ['scores', '课堂得分 TOP5'], ['questions', '试题正确率 TOP5']];
+  put(5, tabs.map(([id, label]) => `${id === view.tab ? '›' : ' '}${label}`).join('  '), t.dim);
+  if (view.handoutMode) {
+    const handouts = Array.isArray(base.handout_info) ? base.handout_info : [];
+    put(7, `关联讲义（${handouts.length}）· ↑↓ 选择 · Enter 打开结果 · Esc 取消`, t.accent);
+    handouts.slice(0, Math.max(1, height - 12)).forEach((handout, i) => put(9 + i, `${i === (view.handoutIndex || 0) ? '›' : ' '} ${handout.handout_name || handout.tea_handout_id}`, i === (view.handoutIndex || 0) ? t.accent : t.fg));
+    put(height - 3, app.message, t.good);
+    return canvas.output();
+  }
+  if (view.tab === 'base') {
+    put(7, `教师：${base.tea_name || '-'} · 课堂类型：${base.lesson_type_name || lessonTypeLabel(base.lesson_type)}`, t.fg);
+    put(8, `授课时间：${base.lesson_start_time || '-'}${base.lesson_end_time ? ` ~ ${base.lesson_end_time}` : ''}${lessonDuration(base.lesson_obj) ? `（${lessonDuration(base.lesson_obj)}）` : ''}`, t.dim);
+    put(9, `在线/人数：${base.online_stu_num ?? '-'}/${base.stu_num ?? '-'} · 班级 ID ${base.class_id ?? '-'} · 课堂 ID ${base.lesson_id ?? '-'}`, t.dim);
+    put(11, `课堂参与度：${lessonRate(base.participation_score)}`, lessonRateColor(t, base.participation_score), true);
+    put(12, `试题正确率：${lessonRate(base.question_rate)}`, lessonRateColor(t, base.question_rate), true);
+    put(13, `知识点掌握率：${lessonRate(base.knowledge_rate)}`, lessonRateColor(t, base.knowledge_rate), true);
+    const handouts = Array.isArray(base.handout_info) ? base.handout_info : [];
+    put(15, handouts.length ? `关联讲义 ${handouts.length} 份 · w 查看讲义 ${handouts[0].handout_name || ''}` : '关联讲义：无', handouts.length ? t.accent : t.dim);
+  } else {
+    const list = view.tab === 'participation' ? detail.participation : view.tab === 'scores' ? detail.scores : detail.questions;
+    const pageSize = Math.max(1, height - 12);
+    const page = view.page || 0;
+    const pages = Math.max(1, Math.ceil(list.length / pageSize));
+    const current = Math.max(0, Math.min(pages - 1, page));
+    view.page = current;
+    if (!list.length) put(7, '暂无该维度数据', t.dim);
+    list.slice(current * pageSize, (current + 1) * pageSize).forEach((item, i) => {
+      const rank = current * pageSize + i + 1;
+      let text;
+      if (view.tab === 'participation') text = `NO.${rank} ${item.stu_name || ''} ${item.value ?? '-'}%`;
+      else if (view.tab === 'scores') text = `NO.${rank} ${item.stu_name || ''} ${item.value ?? '-'}分`;
+      else text = `NO.${rank} ${item.stu_name || ''} 正确率 ${lessonRate(item.value)} · 答题 ${item.all_num ?? '-'} · 错题 ${item.wrong_num ?? 0}（半对 ${item.half_num ?? 0}）`;
+      put(7 + i, text, i === view.index ? t.accent : t.fg);
+    });
+    if (list.length) put(height - 5, `第 ${current + 1}/${pages} 页 · 共 ${list.length} 条 · h/l 切换页签 · [ ] 翻页`, t.muted);
+  }
+  put(height - 3, app.message, t.good);
+  put(height - 2, 's 评分详情 · t 工具使用 · w 查看讲义 · h/l 切换页签 · Esc 返回', t.muted);
+  return canvas.output();
+}
+
+function renderLessonAnalysisToolUse(app, canvas, t, x, width, height) {
+  const view = app.lessonAnalysisToolView;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, y, width - x - 1, 1, t.bg);
+    canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  };
+  const hints = {
+    1: '有学生提交次数+1', 2: '有学生抢到次数+1', 3: '有小组提交次数+1', 4: '使用AI助教功能次数+1',
+    5: '有学生提交次数+1', 6: '有学生提交次数+1', 7: '停止一次点击次数+1', 8: '拍照投屏一次次数+1',
+  };
+  put(4, '工具使用', t.accent, true);
+  put(6, `本节课教师共使用课堂工具 [${view.allTimes}] 次。以下为详细分类统计。`, t.good);
+  if (!view.tools.length) put(8, '暂无工具使用情况', t.dim);
+  view.tools.slice(0, Math.max(1, height - 12)).forEach((tool, i) => {
+    put(8 + i, `${tool.name || '工具'}  ${tool.num ?? 0} 次 · ${hints[Number(tool.tool_type)] || '—'}`, t.fg);
+  });
+  put(height - 3, app.message, t.good);
+  put(height - 2, 'Esc 返回 · r 重新读取', t.muted);
+  return canvas.output();
+}
+
+function renderLessonAnalysisScores(app, canvas, t, x, width, height) {
+  const view = app.lessonAnalysisScorePicker;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, y, width - x - 1, 1, t.bg);
+    canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  };
+  put(4, '评分详情', t.accent, true);
+  put(6, `${view.type === 1 ? '› 学生评分' : '  学生评分'}  ${view.type === 2 ? '› 小组评分' : '  小组评分'} · Tab/1/2 切换 · n=${view.rows.length}`, t.dim);
+  const top = 8, bottom = height - 4;
+  const visible = Math.max(1, bottom - top);
+  if (!view.rows.length) put(top, view.type === 1 ? '暂无学生评分' : '暂无小组评分', t.dim);
+  const start = Math.max(0, Math.min(view.index - Math.floor(visible / 2), Math.max(0, view.rows.length - visible)));
+  view.rows.slice(start, start + visible).forEach((row, i) => {
+    const idx = start + i, active = idx === view.index;
+    put(top + i, `${active ? '›' : ' '} NO.${idx + 1} ${row.name || ''}  ${row.score ?? '-'} 分`, active ? t.accent : t.fg);
+  });
+  put(height - 3, app.message, t.good);
+  put(height - 2, 'Enter 查看该学生/小组的得分明细 · Esc 返回', t.muted);
+  return canvas.output();
+}
+
+function renderLessonAnalysisScoreDetail(app, canvas, t, x, width, height) {
+  const view = app.lessonAnalysisScoreDetailView;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, y, width - x - 1, 1, t.bg);
+    canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  };
+  put(4, `获取分值详情 · ${view.row?.name || ''}`, t.accent, true);
+  const top = 7, bottom = height - 4;
+  const visible = Math.max(1, bottom - top);
+  if (!view.entries.length) put(top, '暂无得分详情', t.dim);
+  const start = Math.max(0, Math.min(view.index - Math.floor(visible / 2), Math.max(0, view.entries.length - visible)));
+  view.entries.slice(start, start + visible).forEach((entry, i) => {
+    const idx = start + i, active = idx === view.index;
+    const value = Number(entry.value) || 0;
+    put(top + i, `${active ? '›' : ' '} ${entry.time || ''}  ${entry.name || ''}  ${value >= 0 ? '+' : '-'}${Math.abs(value)}`, active ? t.accent : t.fg);
+  });
+  put(height - 3, app.message, t.good);
+  put(height - 2, 'Esc 返回评分详情', t.muted);
   return canvas.output();
 }
 
