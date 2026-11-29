@@ -54,6 +54,7 @@ class FeatureStore {
     this.studyKnowledge = null;
     this.studyScore = null;
     this.studyWork = null;
+    this.studyHistoryOptions = null;
     this.moralEvaluations = [];
     this.moralMeta = null;
     this.msgUnread = [];
@@ -1081,6 +1082,194 @@ class FeatureStore {
   async setStudyFollow({ classId, stuId, status = 1 }) {
     if (!classId || !stuId) throw new ApiError('设置关注缺少班级或学生 ID');
     return this.client.request('/tea/study/new/follow/set/', { body: { class_id: Number(classId), stu_id: Number(stuId), ...(status === -1 ? { status: -1 } : {}) } });
+  }
+
+  // ===== 历年学情（网页 HistoricalAnalysis step 301/302/303）=====
+  // 页签与级别：grade/class 有 总览/学习目标/知识图谱，student 另有 个性错题。
+  async loadStudyHistoryOptions() {
+    const data = await this.client.request('/tea/study/history/options/', { body: {} });
+    const info = data && typeof data === 'object' ? data : {};
+    this.studyHistoryOptions = {
+      years: Array.isArray(info.year_list) ? info.year_list : [],
+      semesters: Array.isArray(info.semester_list) ? info.semester_list : [],
+      rates: Array.isArray(info.rate_list) ? info.rate_list : [],
+      grades: Array.isArray(info.grade_list) ? info.grade_list : [],
+      sources: Array.isArray(info.object_type_list) ? info.object_type_list : [],
+      subjects: Array.isArray(info.subject_list) ? info.subject_list : [],
+      qTypes: Array.isArray(info.q_type_list) ? info.q_type_list : [],
+      defaultYear: Number(info.default_year) || 0,
+    };
+    return this.studyHistoryOptions;
+  }
+
+  // 统计范围：年级视图用所选班级类型的全部班级，班级/学生视图用单个班级。
+  studyHistoryScope(form = {}) {
+    const sourceIds = Array.isArray(form.sourceTypes) && form.sourceTypes.length
+      ? form.sourceTypes.map(Number).filter(id => id > 0) : [];
+    const scope = {
+      school_year: Number(form.schoolYear) || 0,
+      semester: Number(form.semester) || 0,
+      grade_id: Number(form.gradeId) || 0,
+      class_ids: (form.classIds || []).map(Number).filter(id => id > 0),
+      raw_object_types: sourceIds,
+    };
+    if (form.studentId) { scope.stu_id = Number(form.studentId); scope.cross_class = Boolean(form.crossClass); }
+    else scope.view_type = form.viewType || 'grade';
+    return scope;
+  }
+
+  async loadStudyHistoryOverview(form) {
+    const data = await this.client.request('/tea/study/history/overview/', { body: this.studyHistoryScope(form) });
+    this.studyHistoryOverview = this.normalizeHistoryOverview(data);
+    return this.studyHistoryOverview;
+  }
+
+  normalizeHistoryOverview(data) {
+    const info = data && typeof data === 'object' ? data : {};
+    return {
+      avgScore: info.avg_score,
+      subjectCount: info.subject_count,
+      classCount: info.class_count,
+      stuCount: info.stu_count,
+      workCount: info.work_count,
+      types: Array.isArray(info.type_list) ? info.type_list : [],
+      subjects: Array.isArray(info.subject_list) ? info.subject_list : [],
+      classes: Array.isArray(info.class_list) ? info.class_list : [],
+      students: Array.isArray(info.stu_list) ? info.stu_list : [],
+    };
+  }
+
+  // 年级视图的班级各学科概况；sort_by 由表头排序决定，默认综合得分降序。
+  async loadStudyHistoryClasses(form) {
+    const body = {
+      school_year: Number(form.schoolYear) || 0, semester: Number(form.semester) || 0,
+      grade_id: Number(form.gradeId) || 0, class_ids: (form.classIds || []).map(Number).filter(id => id > 0),
+      subject_id: Number(form.subjectId) || 0,
+      raw_object_types: (form.sourceTypes || []).map(Number).filter(id => id > 0),
+      sort_by: form.sortBy || 'comprehensive_score', sort_order: form.sortOrder || 'desc',
+    };
+    const data = await this.client.request('/tea/study/history/classes/', { body });
+    return {
+      subjects: Array.isArray(data?.subject_list) ? data.subject_list : [],
+      classes: Array.isArray(data?.class_list) ? data.class_list : [],
+    };
+  }
+
+  async loadStudyHistoryStudents(form) {
+    const body = {
+      school_year: Number(form.schoolYear) || 0, semester: Number(form.semester) || 0,
+      grade_id: Number(form.gradeId) || 0, class_ids: (form.classIds || []).map(Number).filter(id => id > 0),
+      subject_id: Number(form.subjectId) || 0,
+      raw_object_types: (form.sourceTypes || []).map(Number).filter(id => id > 0),
+      sort_by: form.sortBy || 'comprehensive_score', sort_order: form.sortOrder || 'desc',
+    };
+    const data = await this.client.request('/tea/study/history/students/', { body });
+    return {
+      subjects: Array.isArray(data?.subject_list) ? data.subject_list : [],
+      students: Array.isArray(data?.stu_list) ? data.stu_list : [],
+    };
+  }
+
+  // 学生选项：学年 + 年级 + 班级列表；学生项兼容 id/stu_id 与 name/stu_name。
+  async loadStudyHistoryStuOptions(form) {
+    const data = await this.client.request('/tea/study/history/stu/options/', { body: {
+      school_year: Number(form.schoolYear) || 0, grade_id: Number(form.gradeId) || 0,
+      class_ids: (form.classIds || []).map(Number).filter(id => id > 0),
+    } });
+    return (Array.isArray(data?.stu_list) ? data.stu_list : []).map(stu => ({
+      id: Number(stu.id || stu.stu_id) || 0,
+      name: stu.name || stu.stu_name || '',
+      classId: Number(stu.class_id || stu.cls_id) || 0,
+    })).filter(stu => stu.id);
+  }
+
+  // 教材选项：学科 → 出版社 → 教材；历史学情按学年 + 年级 + 班级范围取。
+  async loadStudyHistoryBooks(form) {
+    const data = await this.client.request('/tea/study/history/book/options/', { body: {
+      school_year: Number(form.schoolYear) || 0, grade_id: Number(form.gradeId) || 0,
+      class_ids: (form.classIds || []).map(Number).filter(id => id > 0),
+    } });
+    return (Array.isArray(data?.subject_list) ? data.subject_list : []).map(subject => ({
+      id: Number(subject.id) || 0,
+      name: subject.name || '',
+      presses: (Array.isArray(subject.press_list) ? subject.press_list : []).map(press => ({
+        id: Number(press.id) || 0,
+        name: press.name || '',
+        books: (Array.isArray(press.book_list) ? press.book_list : []).map(book => ({
+          id: Number(book.id) || 0, name: book.name || '',
+        })).filter(book => book.id),
+      })).filter(press => press.books.length),
+    })).filter(subject => subject.presses.length);
+  }
+
+  // 图谱：学习目标 graph_type=target，知识图谱 graph_type=knowledge；章节仅学习目标带 chapter_ids。
+  async loadStudyHistoryGraph(form) {
+    const scope = this.studyHistoryScope(form);
+    const body = {
+      ...scope,
+      subject_id: Number(form.subjectId) || 0,
+      book_id: Number(form.bookId) || 0,
+      chapter_ids: form.graphType === 'target' && Number(form.chapterId) ? [Number(form.chapterId)] : [],
+      graph_type: form.graphType === 'knowledge' ? 'knowledge' : 'target',
+      view_type: form.studentId ? 'student' : (form.viewType || 'grade'),
+    };
+    const data = await this.client.request('/tea/study/history/graph/', { body });
+    const info = data && typeof data === 'object' ? data : {};
+    const rates = Array.isArray(info.rate_list) ? info.rate_list : [];
+    const rawSummary = info.summary && typeof info.summary === 'object' ? info.summary : {};
+    // 网页 p()：把五档计数与得分率区间组成卡片数据；区间需要 5 个阈值。
+    const hasRates = rates.length >= 5;
+    const band = (count, range) => ({ count: Number(count) || 0, range: hasRates ? range : '' });
+    return {
+      summary: {
+        ...rawSummary,
+        weak: band(rawSummary.weak_count, `[${rates[0]}%,${rates[1]}%)`),
+        pass: band(rawSummary.pass_count, `[${rates[1]}%,${rates[2]}%)`),
+        good: band(rawSummary.good_count, `[${rates[2]}%,${rates[3]}%)`),
+        excellent: band(rawSummary.excellent_count, `[${rates[3]}%,${rates[4]}%]`),
+        unlearned: band(rawSummary.unlearned_count, ''),
+      },
+      rates,
+      tree: Array.isArray(info.tree_list) ? info.tree_list : [],
+      bad: Array.isArray(info.bad_list) ? info.bad_list : [],
+      book: info.book && typeof info.book === 'object' ? info.book : {},
+    };
+  }
+
+  // 年级视图的班级掌握情况：固定 view_type=grade。
+  async loadStudyHistoryClassKnowledge(form) {
+    const scope = this.studyHistoryScope({ ...form, viewType: 'grade', studentId: 0 });
+    const data = await this.client.request('/tea/study/history/class_knowledge/', { body: {
+      ...scope,
+      subject_id: Number(form.subjectId) || 0,
+      book_id: Number(form.bookId) || 0,
+      graph_type: form.graphType === 'knowledge' ? 'knowledge' : 'target',
+      view_type: 'grade',
+    } });
+    return Array.isArray(data?.class_list) ? data.class_list : [];
+  }
+
+  // 个性错题：数组或 {q_list,count,cur_page,per_page}；得分率区间默认 0~60。
+  async loadStudyHistoryQuestions(form) {
+    const body = this.studyHistoryScope({ ...form, studentId: form.studentId });
+    Object.assign(body, {
+      class_id: Number(form.classId) || 0,
+      class_ids: (form.classIds || []).map(Number).filter(id => id > 0),
+      subject_id: Number(form.subjectId) || 0,
+      q_type_id: Number(form.qTypeId) || 0,
+      score_rate_min: Number(form.scoreMin) || 0,
+      // 网页 wrongFilter 默认 score_rate_min=0、score_rate_max=60，缺省时补 60。
+      score_rate_max: form.scoreMax === undefined || form.scoreMax === null || form.scoreMax === '' ? 60 : Number(form.scoreMax),
+      cur_page: Number(form.curPage) || 1,
+    });
+    const data = await this.client.request('/tea/study/history/questions/', { body });
+    const rows = Array.isArray(data) ? data : (Array.isArray(data?.q_list) ? data.q_list : []);
+    return {
+      questions: rows,
+      count: Number(data?.count) || rows.length,
+      curPage: Number(data?.cur_page) || Number(form.curPage) || 1,
+      perPage: Number(data?.per_page) || 20,
+    };
   }
 
   async loadMoralEvaluations({ type = 0, teaId, beginTime = '', endTime = '', curPage = 1, perPage = 10 } = {}) {

@@ -2509,6 +2509,8 @@ function studyChartRows(list, labelKey, valueKey) {
 function renderStudy(app, canvas, t, x, width, height, tabBottom = 4) {
   const contentWidth = canvas.width - x - 2;
   const put = (y, text, fg = t.fg, bold = false) => canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  // 历年学情是学情页的子模式，覆盖层与页签都独立渲染。
+  if (app.studyHistoryMode) return renderStudyHistory(app, canvas, t, x, width, height, tabBottom);
   if (!app.accountPicker) {
     if (app.studyFilters) return renderStudyFilters(app, canvas, t, x, width, height);
     if (app.studyChapterPicker) return renderStudyChapterPicker(app, canvas, t, x, width, height);
@@ -2546,7 +2548,7 @@ function renderStudy(app, canvas, t, x, width, height, tabBottom = 4) {
   else if (app.studyView === 'score') rows = renderStudyScoreTable(app, canvas, t, x, contentWidth, height, top);
   else rows = renderStudyWorkOverview(app, canvas, t, x, contentWidth, height, top);
   if (!rows) put(top, app.busy ? '正在读取…' : '暂无数据。F 调整筛选，r 重试。', t.dim);
-  put(height - 4, '1-5/v 切换视图 · F 筛选 · c 章节 · s 选择学生 · Enter 下钻 · r 刷新 · Esc/b 返回', t.muted);
+  put(height - 4, '1-5/v 切换视图 · F 筛选 · c 章节 · s 选择学生 · Enter 下钻 · r 刷新 · H 历年学情 · Esc/b 返回', t.muted);
   put(height - 3, app.message, t.good);
   put(height - 2, '学情数据来自 /tea/study/new/*（静态前端证据，无真实抓包样本）', t.muted);
   put(height - 1, `Coral ${app.theme} · 学情分析 · U 切换账号`, t.muted);
@@ -2900,6 +2902,280 @@ function renderStudyWorkDetail(app, canvas, t, x, width, height) {
   });
   if (!rows.length) put(listTop, '暂无学科任务数据', t.muted);
   put(height - 2, app.message, t.good);
+  return canvas.output();
+}
+
+function renderStudyHistory(app, canvas, t, x, width, height, tabBottom = 4) {
+  const contentWidth = canvas.width - x - 2;
+  const put = (y, text, fg = t.fg, bold = false) => { canvas.fill(x, y, width - x - 1, 1, t.bg); canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth); };
+  if (!app.accountPicker) {
+    if (app.studyHistoryFilters) return renderStudyHistoryFilters(app, canvas, t, x, width, height);
+    if (app.studyHistoryStudentPicker) return renderStudyHistoryStudentPicker(app, canvas, t, x, width, height);
+    if (app.studyHistoryBookPicker) return renderStudyHistoryBookPicker(app, canvas, t, x, width, height);
+    if (app.studyHistoryChapterPicker) return renderStudyHistoryChapterPicker(app, canvas, t, x, width, height);
+    if (app.studyHistoryQuestion) return renderStudyHistoryQuestion(app, canvas, t, x, width, height);
+  }
+  const tabsTop = tabBottom + 1;
+  const tabs = app.studyHistoryTabs();
+  let tabX = x;
+  tabs.forEach(([id, label], i) => {
+    const text = `${i + 1} ${label}`;
+    canvas.text(tabX, tabsTop, text, id === app.studyHistoryTab ? t.accent : t.dim, null, id === app.studyHistoryTab, contentWidth - (tabX - x));
+    app.hits.push({ x: tabX, y: tabsTop, w: textWidth(text), h: 1, action: 'history-tab', data: id });
+    tabX += textWidth(text) + 2;
+  });
+  // 级别切换提示放在页签行右侧，窄屏自动让位。
+  canvas.text(Math.max(tabX + 1, x), tabsTop, clip(`L ${app.studyHistoryLabel()}`, contentWidth - (tabX + 1 - x)), t.muted);
+  const infoTop = tabsTop + 1;
+  const options = app.features?.studyHistoryOptions || {};
+  const yearName = (options.years || []).find(item => Number(item.id) === Number(app.studyHistoryYear))?.name || '未选学年';
+  const semesterName = (options.semesters || []).find(item => Number(item.id) === Number(app.studyHistorySemester))?.name || '未选学期';
+  const gradeName = (options.grades || []).find(item => Number(item.grade_id) === Number(app.studyHistoryGradeId))?.name || '未选年级';
+  const classInfo = app.studyHistoryLevel === 'grade'
+    ? `${app.studyHistoryClassTypes().find(type => type.id === Number(app.studyHistoryClassType))?.name || '班级类型'} ${app.studyHistoryClassesOfType().length} 个班`
+    : (app.studyHistoryClassList().find(cls => cls.id === Number(app.studyHistoryClassId))?.name || '未选班级');
+  const who = app.studyHistoryLevel === 'student' ? ` · 学生 ${app.studyHistoryStudentName || app.studyHistoryStudentId || '未选'}` : '';
+  const sourceIds = app.studyHistorySourceIds();
+  const sourceNames = (options.sources || []).filter(item => sourceIds.includes(Number(item.id))).map(item => item.name).join('、') || '全部';
+  put(infoTop, `${yearName} · ${semesterName} · ${gradeName} · ${classInfo}${who}`, t.dim);
+  put(infoTop + 1, `学情来源：${sourceNames}${app.studyHistoryLevel === 'student' ? ` · 跨班 ${app.studyHistoryCrossClass ? '开' : '关'}` : ''}`, t.muted);
+  const top = infoTop + 2;
+  let rows = 0;
+  if (app.studyHistoryTab === 'overview') rows = renderStudyHistoryOverview(app, canvas, t, x, contentWidth, height, top);
+  else if (app.studyHistoryTab === 'wrong') rows = renderStudyHistoryQuestions(app, canvas, t, x, contentWidth, height, top);
+  else rows = renderStudyHistoryGraph(app, canvas, t, x, contentWidth, height, top);
+  if (!rows) put(top, app.busy ? '正在读取…' : '暂无数据。F 调整筛选，r 重试。', t.dim);
+  put(height - 4, '1-4/v 切页签 · L 切级别 · F 筛选 · B 教材 · C 章节 · s 学生 · Enter 下钻 · o 排序 · Esc/b 返回', t.muted);
+  put(height - 3, app.message, t.good);
+  put(height - 2, '历年学情来自 /tea/study/history/*（静态前端证据，无真实抓包样本）', t.muted);
+  put(height - 1, `Coral ${app.theme} · 历年学情 · U 切换账号`, t.muted);
+  drawAccountPicker(app, canvas, t, width);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+function renderStudyHistoryOverview(app, canvas, t, x, contentWidth, height, top) {
+  const info = app.studyHistoryInfo || {};
+  const table = app.studyHistoryTable || {};
+  const subjects = table.subjects || [];
+  const show = value => (value === null || value === undefined || value === '' ? '--' : value);
+  const put = (y, text, fg = t.fg, bold = false) => canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  put(top, `综合平均成绩 ${show(info.avgScore)} · 有效学科 ${show(info.subjectCount)} · ${app.studyHistoryLevel === 'grade' ? '班级数' : '学生数'} ${show(app.studyHistoryLevel === 'grade' ? info.classCount : info.stuCount)} · 任务总数 ${show(info.workCount)}`, t.fg, true);
+  const typeText = (info.types || []).map(item => `${item.name} ${item.count ?? 0}`).join('  ') || '无任务分类';
+  put(top + 1, `任务分类：${typeText}`, t.dim);
+  const listTop = top + 3;
+  const isGrade = app.studyHistoryLevel === 'grade';
+  // 得分单元要容纳 "88(88.4%)"，列宽按可用宽度在 8~11 之间伸缩。
+  const cellWidth = Math.max(8, Math.min(11, Math.floor((contentWidth - 15) / Math.max(1, subjects.length))));
+  const scoreCell = value => clip(value, cellWidth - 1).padEnd(cellWidth);
+  const header = `${(isGrade ? '班级' : '学生').padEnd(13)}${subjects.map(subject => scoreCell(subject.name || '学科')).join('')}综合`;
+  put(listTop, clip(header, contentWidth), t.muted);
+  const rows = isGrade ? (table.classes || []) : (table.students || []);
+  const bottom = height - 5;
+  const visible = Math.max(1, bottom - (listTop + 1));
+  const start = Math.max(0, Math.min(app.studyHistoryIndex - Math.floor(visible / 2), Math.max(0, rows.length - visible)));
+  rows.slice(start, start + visible).forEach((row, i) => {
+    const idx = start + i, active = idx === app.studyHistoryIndex;
+    const scores = subjects.map(subject => {
+      const cell = (row.score_list || []).find(item => Number(item.subject_id) === Number(subject.id));
+      const text = cell && cell.score !== null && cell.score !== undefined && cell.score_rate !== null && cell.score_rate !== undefined
+        ? `${cell.score}(${cell.score_rate}%)` : '--';
+      return scoreCell(text);
+    }).join('');
+    const name = clip(row.name || row.class_name || row.stu_name || '—', 12).padEnd(13);
+    const line = `${active ? '›' : ' '} ${name}${scores}${show(row.comprehensive_score ?? row.total_score)}`;
+    put(listTop + 1 + i, line, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: listTop + 1 + i, w: contentWidth, h: 1, action: 'history-row', data: idx });
+  });
+  if (!rows.length) put(listTop + 1, app.busy ? '正在读取…' : '当前范围暂无成绩数据', t.muted);
+  const tail = `排序：综合得分 ${app.studyHistorySortOrder === 'desc' ? '降序' : '升序'} · 共 ${rows.length} 项${isGrade ? ' · Enter 查看班级' : ' · Enter 查看学生'}`;
+  put(height - 5, clip(tail, contentWidth), t.muted);
+  return rows.length || 1;
+}
+
+function renderStudyHistoryGraph(app, canvas, t, x, contentWidth, height, top) {
+  const put = (y, text, fg = t.fg, bold = false) => canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  const data = app.studyHistoryGraph || {};
+  const summary = data.summary || {};
+  const label = app.studyHistoryTab === 'knowledge' ? '知识图谱' : '学习目标图谱';
+  // 图谱响应自带教材名时以它为准；否则用教材选择器里已应用的名称。
+  const bookName = data.book?.name || app.studyHistoryBooks.find(book => book.id === Number(app.studyHistoryBookId))?.name || '未选教材';
+  put(top, `${label} · ${bookName}${app.studyHistoryChapterName ? ` / ${app.studyHistoryChapterName}` : ''}`, t.fg, true);
+  // summary 是 weak/pass/good/excellent/unlearned 五档计数与区间，网页用卡片展示。
+  const bands = [['薄弱', 'weak'], ['及格', 'pass'], ['良好', 'good'], ['优秀', 'excellent'], ['未学习', 'unlearned']];
+  const cards = bands.map(([name, key]) => {
+    const cell = summary[key] || {};
+    return `${name} ${cell.count ?? 0}${cell.range ? ` ${cell.range}` : ''}`;
+  }).join('  ');
+  put(top + 1, cards, t.dim);
+  const bad = (data.bad || []).slice(0, 3).map(item => `${item.name} ${item.score === null || item.score === undefined ? '--' : `${item.score}%`}`).join('  ');
+  put(top + 2, `薄弱知识点：${bad || '--'}`, t.accent);
+  const listTop = top + 4;
+  const nodes = app.studyHistoryTreeNodes();
+  const bottom = height - 5;
+  const visible = Math.max(1, bottom - listTop);
+  const start = Math.max(0, Math.min(app.studyHistoryIndex - Math.floor(visible / 2), Math.max(0, nodes.length - visible)));
+  nodes.slice(start, start + visible).forEach((entry, i) => {
+    const idx = start + i, node = entry.node, active = idx === app.studyHistoryIndex;
+    const indent = '  '.repeat(Math.max(0, entry.depth));
+    const rate = node.score === null || node.score === undefined || node.score === '' ? '--' : `${node.score}%`;
+    const line = `${active ? '›' : ' '} ${indent}${studyAreaTag(node.area)} ${node.name || '未命名'}  ${rate}`;
+    put(listTop + i, line, active ? t.accent : studyRateColor(t, node.score), active);
+    app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'history-row', data: idx });
+  });
+  if (!nodes.length) put(listTop, app.busy ? '正在读取…' : '当前范围暂无图谱数据（按 B 选择教材）', t.muted);
+  if (app.studyHistoryLevel === 'grade' && (app.studyHistoryClassKnowledge || []).length) {
+    const mastery = app.studyHistoryClassKnowledge;
+    const row = mastery[app.studyHistoryIndex] || mastery[0];
+    if (row) put(height - 5, clip(`班级掌握：${row.name || ''} 薄弱 ${row.weak_count ?? 0} 及格 ${row.pass_count ?? 0} 良好 ${row.good_count ?? 0} 优秀 ${row.excellent_count ?? 0}`, contentWidth), t.muted);
+  } else if (nodes.length) {
+    put(height - 5, clip(`节点 ${nodes.length} 个 · 数据来自 /tea/study/history/graph`, contentWidth), t.muted);
+  }
+  return nodes.length || 1;
+}
+
+function renderStudyHistoryQuestions(app, canvas, t, x, contentWidth, height, top) {
+  const put = (y, text, fg = t.fg, bold = false) => canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  const data = app.studyHistoryQuestions || {};
+  const rows = data.questions || [];
+  put(top, `个性错题 · 得分率 0~60% · 共 ${data.count ?? rows.length} 题 · 第 ${data.curPage || 1} 页`, t.fg, true);
+  const listTop = top + 2, bottom = height - 5;
+  const visible = Math.max(1, bottom - listTop);
+  const start = Math.max(0, Math.min(app.studyHistoryIndex - Math.floor(visible / 2), Math.max(0, rows.length - visible)));
+  rows.slice(start, start + visible).forEach((row, i) => {
+    const idx = start + i, active = idx === app.studyHistoryIndex;
+    const type = row.q_type_name || '题目';
+    const rate = row.score_rate === null || row.score_rate === undefined ? '--' : `${row.score_rate}%`;
+    const content = String(row.q_content || row.content || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+    const stars = '★'.repeat(Math.max(0, Math.min(5, Number(row.degree) || 0))) || '—';
+    const line = `${active ? '›' : ' '} ${clip(type, 8).padEnd(9)}${stars.padEnd(6)} ${clip(rate, 5).padEnd(6)}${content || '（无题干）'}`;
+    put(listTop + i, line, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'history-row', data: idx });
+  });
+  if (!rows.length) put(listTop, app.busy ? '正在读取…' : '当前学生暂无符合条件的错题', t.muted);
+  if (rows.length) put(height - 5, clip('Enter 展开答案/解析/知识点', contentWidth), t.muted);
+  return rows.length || 1;
+}
+
+function renderStudyHistoryQuestion(app, canvas, t, x, width, height) {
+  const row = app.studyHistoryQuestion;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => { canvas.fill(x, y, width - x - 1, 1, t.bg); canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth); };
+  put(4, '历年学情 / 错题详情', t.accent, true);
+  const strip = value => String(value || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  let y = 6;
+  const write = (label, value, fg = t.fg) => {
+    const text = `${label}${strip(value) || '—'}`;
+    // 题干/解析可能很长，按内容宽度折行，避免被裁掉。
+    for (let i = 0; i < text.length && y < height - 4; i += contentWidth) {
+      put(y, text.slice(i, i + contentWidth), fg);
+      y += 1;
+    }
+  };
+  write('题型：', row.q_type_name);
+  write('难度：', '★'.repeat(Math.max(0, Math.min(5, Number(row.degree) || 0))) || '—');
+  write('得分率：', row.score_rate === null || row.score_rate === undefined ? '--' : `${row.score_rate}%`);
+  write('题干：', row.q_content || row.content);
+  if (Array.isArray(row.option_list) && row.option_list.length) {
+    row.option_list.forEach(option => { if (y < height - 4) write('  ', `${option.option || ''}、${strip(option.content)}`); });
+  }
+  const answers = Array.isArray(row.answer) ? row.answer : [];
+  const answerText = Number(row.display) === 3
+    ? (answers[0] === 'A' ? '正确' : '错误')
+    : answers.map(item => Array.isArray(item) ? item.join('、') : item).join('；') || '--';
+  write('答案：', answerText, t.good);
+  write('解析：', row.parse || '暂无解析');
+  write('知识点：', (row.knowledge_list || []).join('；') || '暂无知识点');
+  canvas.text(x, height - 2, 'Enter/Esc/b 返回错题列表', t.muted);
+  return canvas.output();
+}
+
+function renderStudyHistoryFilters(app, canvas, t, x, width, height) {
+  const picker = app.studyHistoryFilters;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => { canvas.fill(x, y, width - x - 1, 1, t.bg); canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth); };
+  put(4, `历年学情 / 筛选 · ${app.studyHistoryLabel()}`, t.accent, true);
+  put(5, '网页 HistoricalAnalysis 筛选：学年、学期、年级、班级（年级视图为班级类型）、学情来源', t.muted);
+  let cursor = 7;
+  picker.fields.forEach((field, fieldIdx) => {
+    const active = fieldIdx === picker.fieldIndex;
+    const chosen = { year: picker.year, semester: picker.semester, grade: picker.gradeId, classType: picker.classType, class: picker.classId, sources: picker.sources }[field.field];
+    const current = field.multi
+      ? (chosen.length === field.options.length ? '全部' : `${chosen.length} 项`)
+      : field.options.find(option => String(option.id) === String(chosen ?? ''))?.name || '未选';
+    put(cursor, `${active ? '›' : ' '} ${field.label}：${current}`, active ? t.accent : t.fg, active);
+    cursor += 1;
+    if (active) {
+      const visible = Math.max(1, Math.min(field.options.length, height - cursor - 6));
+      const offset = Math.max(0, Math.min(picker.cursor - Math.floor(visible / 2), Math.max(0, field.options.length - visible)));
+      field.options.slice(offset, offset + visible).forEach((option, i) => {
+        const marked = field.multi ? (picker.sources.includes(option.id) ? '☑' : '☐') : (String(option.id) === String(chosen) ? '●' : '○');
+        const rowActive = offset + i === picker.cursor;
+        put(cursor + i, `  ${rowActive ? '›' : ' '} ${marked} ${option.name}`, rowActive ? t.accent : t.dim, rowActive);
+      });
+      cursor += visible;
+    }
+  });
+  put(height - 2, 'Tab/←→ 切字段 · ↑↓ 选值 · 空格 多选来源 · Enter 应用 · Esc 取消', t.muted);
+  return canvas.output();
+}
+
+function renderStudyHistoryStudentPicker(app, canvas, t, x, width, height) {
+  const picker = app.studyHistoryStudentPicker;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => { canvas.fill(x, y, width - x - 1, 1, t.bg); canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth); };
+  put(4, '历年学情 / 选择学生', t.accent, true);
+  put(5, `${picker.students.length} 人 · 跳转学生学情总览`, t.muted);
+  const listTop = 7, bottom = height - 4;
+  const visible = Math.max(1, bottom - listTop);
+  const start = Math.max(0, Math.min(picker.index - Math.floor(visible / 2), Math.max(0, picker.students.length - visible)));
+  picker.students.slice(start, start + visible).forEach((student, i) => {
+    const active = start + i === picker.index;
+    put(listTop + i, `${active ? '›' : ' '} ${student.name || student.id}${student.classId ? `  (班级 ${student.classId})` : ''}`, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'history-picker-row', data: start + i });
+  });
+  put(height - 2, '↑↓ 移动 · Enter 选择 · Esc 取消', t.muted);
+  return canvas.output();
+}
+
+function renderStudyHistoryBookPicker(app, canvas, t, x, width, height) {
+  const picker = app.studyHistoryBookPicker;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => { canvas.fill(x, y, width - x - 1, 1, t.bg); canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth); };
+  put(4, '历年学情 / 选择教材', t.accent, true);
+  put(5, `${picker.items.length} 本 · 来自 /tea/study/history/book/options`, t.muted);
+  const listTop = 7, bottom = height - 4;
+  const visible = Math.max(1, bottom - listTop);
+  const start = Math.max(0, Math.min(picker.index - Math.floor(visible / 2), Math.max(0, picker.items.length - visible)));
+  picker.items.slice(start, start + visible).forEach((book, i) => {
+    const active = start + i === picker.index;
+    put(listTop + i, `${active ? '›' : ' '} ${book.name}`, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'history-picker-row', data: start + i });
+  });
+  put(height - 2, '↑↓ 移动 · Enter 应用 · Esc 取消', t.muted);
+  return canvas.output();
+}
+
+function renderStudyHistoryChapterPicker(app, canvas, t, x, width, height) {
+  const picker = app.studyHistoryChapterPicker;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => { canvas.fill(x, y, width - x - 1, 1, t.bg); canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth); };
+  put(4, '历年学情 / 选择章节', t.accent, true);
+  put(5, `${picker.items.length} 项 · 学习目标图谱按章节过滤`, t.muted);
+  const listTop = 7, bottom = height - 4;
+  const visible = Math.max(1, bottom - listTop);
+  const start = Math.max(0, Math.min(picker.index - Math.floor(visible / 2), Math.max(0, picker.items.length - visible)));
+  picker.items.slice(start, start + visible).forEach((item, i) => {
+    const active = start + i === picker.index;
+    put(listTop + i, `${active ? '›' : ' '} ${'  '.repeat(item.depth || 0)}${item.name}`, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'history-picker-row', data: start + i });
+  });
+  put(height - 2, '↑↓ 移动 · Enter 应用 · Esc 取消', t.muted);
   return canvas.output();
 }
 

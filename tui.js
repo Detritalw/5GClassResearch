@@ -176,6 +176,37 @@ class App {
     this.studyStudentPicker = null;
     this.studyStudent = null;
     this.studyFollow = new Set();
+    // 历年学情：网页 HistoricalAnalysis，step 301/302/303 对应 年级/班级/学生 三个级别。
+    this.studyHistoryMode = false;
+    this.studyHistoryLevel = 'grade';
+    this.studyHistoryTab = 'overview';
+    this.studyHistoryYear = 0;
+    this.studyHistorySemester = 0;
+    this.studyHistoryGradeId = 0;
+    this.studyHistoryClassType = 1;
+    this.studyHistoryClassId = 0;
+    this.studyHistoryStudentId = 0;
+    this.studyHistoryStudentName = '';
+    this.studyHistoryCrossClass = false;
+    this.studyHistorySources = [];
+    this.studyHistorySubjectId = 0;
+    this.studyHistoryBookId = 0;
+    this.studyHistoryChapterId = 0;
+    this.studyHistoryChapterName = '';
+    this.studyHistoryIndex = 0;
+    this.studyHistorySortBy = 'comprehensive_score';
+    this.studyHistorySortOrder = 'desc';
+    this.studyHistoryFilters = null;
+    this.studyHistoryStudentPicker = null;
+    this.studyHistoryBookPicker = null;
+    this.studyHistoryChapterPicker = null;
+    this.studyHistoryQuestion = null;
+    this.studyHistoryBooks = [];
+    this.studyHistoryInfo = null;
+    this.studyHistoryTable = null;
+    this.studyHistoryGraph = null;
+    this.studyHistoryClassKnowledge = [];
+    this.studyHistoryQuestions = null;
     // 课堂录播：网页 ClassroomRecording，scope public/mine 两档，mine 另带评课与转码筛选。
     this.recordedPage = 1;
     this.recordedPerPage = 20;
@@ -607,6 +638,20 @@ class App {
         return true;
       }
       if (hit?.action === 'study-view') { this.studyView = hit.data; this.studyIndex = 0; return this.loadStudyPage(); }
+      if (hit?.action === 'history-tab') {
+        this.studyHistoryTab = hit.data;
+        this.studyHistoryIndex = 0;
+        return this.loadStudyHistoryPage();
+      }
+      if (hit?.action === 'history-row') {
+        this.studyHistoryIndex = hit.data;
+        return this.handleStudyHistory('', { name: 'return' });
+      }
+      if (hit?.action === 'history-picker-row') {
+        const picker = this.studyHistoryStudentPicker || this.studyHistoryBookPicker || this.studyHistoryChapterPicker;
+        if (picker) { picker.index = hit.data; return this.handleStudyHistory('', { name: 'return' }); }
+        return true;
+      }
       if (hit?.action === 'study-row') {
         this.studyIndex = hit.data;
         return this.handleStudy('', { name: 'return' });
@@ -771,7 +816,8 @@ class App {
       this.clearHandoutFlow();
       this.page = 'browse';
       this.browsePage = 'study';
-      this.message = '学情分析 · 1-5 切换视图 · F 筛选 · c 章节 · s 学生';
+      this.studyHistoryMode = false;
+      this.message = '学情分析 · 1-5 切换视图 · F 筛选 · c 章节 · s 学生 · H 历年学情';
       return this.loadStudyPage();
     }
     if (!this.live) { this.message = '业务查询仅能连接真实 API'; return true; }
@@ -978,7 +1024,7 @@ class App {
       return this.handleBrowse(str, key);
     }
     // 学情分析覆盖层同样独占键盘：b/Esc 逐层返回，w/f 等全局键不能抢走覆盖层按键。
-    if (this.page === 'browse' && this.browsePage === 'study' && (this.studyFilters || this.studyChapterPicker || this.studyStudentPicker || this.studyKnowledgeDetail || this.studyScoreClass || this.studyScoreObject || this.studyScoreStudent || this.studyWorkDetail)) {
+    if (this.page === 'browse' && this.browsePage === 'study' && (this.studyFilters || this.studyChapterPicker || this.studyStudentPicker || this.studyKnowledgeDetail || this.studyScoreClass || this.studyScoreObject || this.studyScoreStudent || this.studyWorkDetail || this.studyHistoryFilters || this.studyHistoryStudentPicker || this.studyHistoryBookPicker || this.studyHistoryChapterPicker || this.studyHistoryQuestion)) {
       if (str === 'q' || str === 'Q') { this.stopClassroomPolling(); return false; }
       return this.handleBrowse(str, key);
     }
@@ -2306,6 +2352,7 @@ class App {
   }
 
   handleStudy(str, key = {}) {
+    if (this.studyHistoryMode) return this.handleStudyHistory(str, key);
     if (this.studyFilters) return this.handleStudyFilters(str, key);
     if (this.studyChapterPicker) return this.handleStudyChapterPicker(str, key);
     if (this.studyStudentPicker) return this.handleStudyStudentPicker(str, key);
@@ -2332,6 +2379,13 @@ class App {
       return this.loadStudyPage();
     }
     if (str === 'r') return this.loadStudyPage();
+    // H 进入历年学情（网页 HistoricalAnalysis），本期沿用 1-5 视图键。
+    if (str === 'H') {
+      this.studyHistoryMode = true;
+      this.studyHistoryIndex = 0;
+      this.message = `历年学情 · ${this.studyHistoryLabel()} · L 切级别 · F 筛选`;
+      return this.loadStudyHistoryPage();
+    }
     if (str === 'v') {
       this.studyView = views[(views.indexOf(this.studyView) + 1) % views.length];
       this.studyIndex = 0;
@@ -2362,6 +2416,436 @@ class App {
         return this.openStudyPointDetail(row);
       }
       if (this.studyView === 'score') return this.openStudyScoreClass(row);
+    }
+    return true;
+  }
+
+  // ===== 历年学情：网页 HistoricalAnalysis（step 301/302/303 = 年级/班级/学生）=====
+  studyHistoryLabel(level = this.studyHistoryLevel) {
+    return { grade: '年级学情', class: '班级学情', student: '学生学情' }[level] || '历年学情';
+  }
+
+  studyHistoryTabs(level = this.studyHistoryLevel) {
+    const tabs = [['overview', '总览'], ['target', '学习目标'], ['knowledge', '知识图谱']];
+    if (level === 'student') tabs.push(['wrong', '个性错题']);
+    return tabs;
+  }
+
+  // 年级列表来自 options.grade_list；每项 cls_list 带 cls_id/name/sequence/class_type。
+  studyHistoryGrade() {
+    return (this.features?.studyHistoryOptions?.grades || []).find(item => Number(item.grade_id) === Number(this.studyHistoryGradeId)) || null;
+  }
+
+  studyHistoryClassList() {
+    return (this.studyHistoryGrade()?.cls_list || []).map(cls => ({
+      id: Number(cls.cls_id) || 0,
+      name: cls.name || `班级 ${cls.cls_id}`,
+      sequence: Number(cls.sequence) || 0,
+      classType: Number(cls.class_type) || 1,
+    })).filter(cls => cls.id);
+  }
+
+  // 网页 getTreeClassList：1 行政班、2 虚拟班、3 教学班，组内按 sequence 稳定排序。
+  studyHistoryClassTypes() {
+    const list = this.studyHistoryClassList();
+    return [{ id: 1, name: '行政班' }, { id: 2, name: '虚拟班' }, { id: 3, name: '教学班' }]
+      .filter(type => list.some(cls => cls.classType === type.id));
+  }
+
+  studyHistoryClassesOfType() {
+    return this.studyHistoryClassList()
+      .filter(cls => cls.classType === Number(this.studyHistoryClassType))
+      .sort((a, b) => a.sequence - b.sequence);
+  }
+
+  studyHistorySourceIds() {
+    const all = (this.features?.studyHistoryOptions?.sources || []).map(item => Number(item.id)).filter(id => id > 0);
+    const chosen = (this.studyHistorySources || []).map(Number).filter(id => id > 0);
+    return chosen.length ? chosen : all;
+  }
+
+  studyHistoryForm() {
+    const classes = this.studyHistoryLevel === 'grade'
+      ? this.studyHistoryClassesOfType().map(cls => cls.id)
+      : [Number(this.studyHistoryClassId)].filter(id => id > 0);
+    return {
+      schoolYear: this.studyHistoryYear, semester: this.studyHistorySemester,
+      gradeId: this.studyHistoryGradeId, classIds: classes,
+      viewType: this.studyHistoryLevel, studentId: this.studyHistoryLevel === 'student' ? this.studyHistoryStudentId : 0,
+      crossClass: this.studyHistoryCrossClass, sourceTypes: this.studyHistorySourceIds(),
+      subjectId: this.studyHistorySubjectId, bookId: this.studyHistoryBookId,
+      chapterId: this.studyHistoryChapterId, graphType: this.studyHistoryTab === 'knowledge' ? 'knowledge' : 'target',
+    };
+  }
+
+  async ensureStudyHistoryBase() {
+    const f = this.features;
+    if (!f.studyHistoryOptions) await f.loadStudyHistoryOptions();
+    const options = f.studyHistoryOptions || {};
+    const years = options.years || [];
+    if (!years.some(item => Number(item.id) === Number(this.studyHistoryYear))) {
+      this.studyHistoryYear = Number(options.defaultYear) || Number(years[0]?.id) || 0;
+    }
+    const semesters = options.semesters || [];
+    if (!semesters.some(item => Number(item.id) === Number(this.studyHistorySemester))) {
+      this.studyHistorySemester = Number(semesters[0]?.id) || 0;
+    }
+    const grades = options.grades || [];
+    if (!grades.some(item => Number(item.grade_id) === Number(this.studyHistoryGradeId))) {
+      // 网页默认取年级列表第一项，不按学段过滤。
+      this.studyHistoryGradeId = Number(grades[0]?.grade_id) || 0;
+      this.studyHistoryClassType = 1;
+      this.studyHistoryClassId = 0;
+    }
+    const types = this.studyHistoryClassTypes();
+    if (!types.some(type => type.id === Number(this.studyHistoryClassType))) {
+      this.studyHistoryClassType = types[0]?.id || 1;
+      this.studyHistoryClassId = 0;
+    }
+    const classes = this.studyHistoryClassesOfType();
+    if (!classes.some(cls => cls.id === Number(this.studyHistoryClassId))) {
+      this.studyHistoryClassId = classes[0]?.id || 0;
+    }
+    this.studyHistorySources = (this.studyHistorySources || []).map(Number).filter(id => (options.sources || []).some(item => Number(item.id) === id));
+    return true;
+  }
+
+  buildStudyHistoryFilters() {
+    const options = this.features?.studyHistoryOptions || {};
+    const classTypes = this.studyHistoryClassTypes();
+    const classes = this.studyHistoryClassesOfType();
+    const sources = (options.sources || []).map(item => ({ id: Number(item.id), name: item.name || `来源 ${item.id}` }));
+    const fields = [
+      { field: 'year', label: '学年', options: (options.years || []).map(item => ({ id: Number(item.id), name: item.name })) },
+      { field: 'semester', label: '学期', options: (options.semesters || []).map(item => ({ id: Number(item.id), name: item.name })) },
+      { field: 'grade', label: '年级', options: (options.grades || []).map(item => ({ id: Number(item.grade_id), name: item.name })) },
+    ];
+    if (this.studyHistoryLevel === 'grade') fields.push({ field: 'classType', label: '班级类型', options: classTypes });
+    else fields.push({ field: 'class', label: '班级', options: classes });
+    fields.push({ field: 'sources', label: '学情来源', options: sources, multi: true });
+    return {
+      year: Number(this.studyHistoryYear) || 0,
+      semester: Number(this.studyHistorySemester) || 0,
+      gradeId: Number(this.studyHistoryGradeId) || 0,
+      classType: Number(this.studyHistoryClassType) || 1,
+      classId: Number(this.studyHistoryClassId) || 0,
+      sources: this.studyHistorySources.slice(),
+      fieldIndex: 0,
+      cursor: 0,
+      fields,
+    };
+  }
+
+  async openStudyHistoryFilters() {
+    if (!this.live) { this.message = '测试模式不能查询历年学情'; return true; }
+    if (this.studyHistoryFilters) { this.studyHistoryFilters = null; return true; }
+    return this.operation(async () => {
+      await this.ensureStudyHistoryBase();
+      this.studyHistoryFilters = this.buildStudyHistoryFilters();
+      this.message = '筛选历年学情 · Tab/←→ 切字段 · ↑↓ 选选项 · 来源 空格多选 · Enter 应用 · Esc 取消';
+    });
+  }
+
+  handleStudyHistoryFilters(str, key = {}) {
+    const picker = this.studyHistoryFilters;
+    if (!picker) return true;
+    if (key.name === 'escape') { this.studyHistoryFilters = null; this.message = '已取消筛选'; return true; }
+    const field = picker.fields[picker.fieldIndex];
+    if (key.name === 'tab' || key.name === 'left' || key.name === 'right' || str === '[' || str === ']') {
+      const backwards = key.name === 'left' || str === '[' || (key.name === 'tab' && key.shift);
+      picker.fieldIndex = (picker.fieldIndex + (backwards ? picker.fields.length - 1 : 1)) % picker.fields.length;
+      picker.cursor = 0;
+      return true;
+    }
+    if (key.name === 'up' || str === 'k') { picker.cursor = (picker.cursor + field.options.length - 1) % Math.max(1, field.options.length); return true; }
+    if (key.name === 'down' || str === 'j') { picker.cursor = (picker.cursor + 1) % Math.max(1, field.options.length); return true; }
+    if (str === ' ' && field.multi) {
+      const option = field.options[picker.cursor];
+      if (!option) return true;
+      const set = new Set(picker.sources);
+      if (set.has(option.id)) set.delete(option.id); else set.add(option.id);
+      picker.sources = [...set];
+      return true;
+    }
+    if (key.name === 'return' || key.name === 'enter') {
+      const option = field.options[picker.cursor];
+      this.studyHistoryFilters = null;
+      if (field.field === 'year' && option) this.studyHistoryYear = Number(option.id);
+      else if (field.field === 'semester' && option) this.studyHistorySemester = Number(option.id);
+      else if (field.field === 'grade' && option) {
+        this.studyHistoryGradeId = Number(option.id);
+        this.studyHistoryClassType = this.studyHistoryClassTypes()[0]?.id || 1;
+        this.studyHistoryClassId = 0;
+        this.studyHistoryStudentId = 0;
+        this.studyHistoryBooks = [];
+        this.studyHistoryBookId = 0;
+        this.studyHistoryChapterId = 0;
+        this.studyHistoryChapterName = '';
+      } else if (field.field === 'classType' && option) {
+        this.studyHistoryClassType = Number(option.id);
+        this.studyHistoryClassId = this.studyHistoryClassesOfType()[0]?.id || 0;
+      } else if (field.field === 'class' && option) {
+        this.studyHistoryClassId = Number(option.id);
+        this.studyHistoryStudentId = 0;
+      }
+      if (field.field === 'sources') this.studyHistorySources = picker.sources.slice();
+      this.studyHistoryTab = this.studyHistoryTabs().some(([id]) => id === this.studyHistoryTab) ? this.studyHistoryTab : 'overview';
+      this.studyHistoryIndex = 0;
+      return this.loadStudyHistoryPage();
+    }
+    return true;
+  }
+
+  // 学生选择：网页 student 视图专用，切换学生后重取总览/图谱/错题。
+  async openStudyHistoryStudentPicker() {
+    if (!this.live) { this.message = '测试模式不能查询历年学情'; return true; }
+    if (this.studyHistoryLevel !== 'student') { this.message = '先按 L 切到“学生学情”再选择学生'; return true; }
+    if (this.studyHistoryStudentPicker) { this.studyHistoryStudentPicker = null; return true; }
+    return this.operation(async () => {
+      await this.ensureStudyHistoryBase();
+      const form = this.studyHistoryForm();
+      if (!form.classIds.length) { this.message = '请先在筛选里选择班级'; return true; }
+      const students = await this.features.loadStudyHistoryStuOptions(form);
+      if (!students.length) { this.message = '所选班级暂无学生'; return true; }
+      const index = Math.max(0, students.findIndex(item => item.id === Number(this.studyHistoryStudentId)));
+      this.studyHistoryStudentPicker = { students, index };
+      this.message = `选择学生 · ${students.length} 人 · ↑↓ 移动 · Enter 查看 · Esc 取消`;
+    });
+  }
+
+  handleStudyHistoryStudentPicker(str, key = {}) {
+    const picker = this.studyHistoryStudentPicker;
+    if (!picker) return true;
+    if (key.name === 'escape') { this.studyHistoryStudentPicker = null; this.message = '已取消选择学生'; return true; }
+    if (key.name === 'up' || str === 'k') { picker.index = Math.max(0, picker.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { picker.index = Math.min(picker.students.length - 1, picker.index + 1); return true; }
+    if (key.name === 'return' || key.name === 'enter') {
+      const student = picker.students[picker.index];
+      this.studyHistoryStudentId = Number(student.id) || 0;
+      this.studyHistoryStudentName = student.name || '';
+      // 班级筛选保持不变：网页学生列表本来就来自当前筛选班级。
+      this.studyHistoryStudentPicker = null;
+      this.studyHistoryIndex = 0;
+      this.message = `已选择学生「${student.name}」`;
+      return this.loadStudyHistoryPage();
+    }
+    return true;
+  }
+
+  // 教材：学科 → 出版社 → 教材，学生/班级/年级三个级别共用。
+  async openStudyHistoryBookPicker() {
+    if (!this.live) { this.message = '测试模式不能切换教材'; return true; }
+    if (this.studyHistoryBookPicker) { this.studyHistoryBookPicker = null; return true; }
+    return this.operation(async () => {
+      await this.ensureStudyHistoryBase();
+      const form = this.studyHistoryForm();
+      if (!form.schoolYear || !form.gradeId) { this.message = '请先在筛选里选择学年和年级'; return true; }
+      if (this.studyHistoryLevel !== 'grade' && !form.classIds.length) { this.message = '请先在筛选里选择班级'; return true; }
+      const books = await this.features.loadStudyHistoryBooks(form);
+      if (!books.length) { this.message = '当前范围暂无教材'; return true; }
+      const items = [];
+      books.forEach(subject => subject.presses.forEach(press => press.books.forEach(book => {
+        items.push({ id: book.id, name: `${subject.name} · ${press.name} · ${book.name}`, subjectId: subject.id, pressId: press.id });
+      })));
+      const index = Math.max(0, items.findIndex(item => item.id === Number(this.studyHistoryBookId)));
+      this.studyHistoryBooks = items;
+      this.studyHistoryBookPicker = { items, index };
+      this.message = `选择教材 · ${items.length} 本 · ↑↓ 移动 · Enter 应用 · Esc 取消`;
+    });
+  }
+
+  handleStudyHistoryBookPicker(str, key = {}) {
+    const picker = this.studyHistoryBookPicker;
+    if (!picker) return true;
+    if (key.name === 'escape') { this.studyHistoryBookPicker = null; this.message = '已取消选择教材'; return true; }
+    if (key.name === 'up' || str === 'k') { picker.index = Math.max(0, picker.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { picker.index = Math.min(picker.items.length - 1, picker.index + 1); return true; }
+    if (key.name === 'return' || key.name === 'enter') {
+      const book = picker.items[picker.index];
+      this.studyHistoryBookPicker = null;
+      if (book) {
+        this.studyHistoryBookId = book.id;
+        this.studyHistorySubjectId = book.subjectId;
+        this.studyHistoryChapterId = 0;
+        this.studyHistoryChapterName = '';
+        this.message = `教材已切换为「${book.name}」`;
+      }
+      return this.loadStudyHistoryPage();
+    }
+    return true;
+  }
+
+  // 章节：学习目标图谱带 chapter_ids，知识图谱不带。
+  async openStudyHistoryChapterPicker() {
+    if (!this.live) { this.message = '测试模式不能切换章节'; return true; }
+    if (this.studyHistoryChapterPicker) { this.studyHistoryChapterPicker = null; return true; }
+    if (!this.studyHistoryBookId) { this.message = '请先按 B 选择教材'; return true; }
+    return this.operation(async () => {
+      const catalog = await this.features.loadBookCatalog(this.studyHistoryBookId);
+      const items = [{ id: 0, name: '全部章节', depth: 0 }, ...this.flattenStudyCatalog(catalog)];
+      const index = Math.max(0, items.findIndex(item => item.id === Number(this.studyHistoryChapterId)));
+      this.studyHistoryChapterPicker = { items, index };
+      this.message = `选择章节 · ${items.length} 项 · ↑↓ 移动 · Enter 应用 · Esc 取消`;
+    });
+  }
+
+  handleStudyHistoryChapterPicker(str, key = {}) {
+    const picker = this.studyHistoryChapterPicker;
+    if (!picker) return true;
+    if (key.name === 'escape') { this.studyHistoryChapterPicker = null; this.message = '已取消章节选择'; return true; }
+    if (key.name === 'up' || str === 'k') { picker.index = Math.max(0, picker.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { picker.index = Math.min(picker.items.length - 1, picker.index + 1); return true; }
+    if (key.name === 'return' || key.name === 'enter') {
+      const item = picker.items[picker.index];
+      this.studyHistoryChapterId = Number(item?.id) || 0;
+      this.studyHistoryChapterName = Number(item?.id) ? item.name : '';
+      this.studyHistoryChapterPicker = null;
+      return this.loadStudyHistoryPage();
+    }
+    return true;
+  }
+
+  studyHistoryTreeNodes() {
+    const rows = [];
+    const walk = (nodes, depth) => (nodes || []).forEach(node => {
+      rows.push({ node, depth });
+      if (node.children?.length) walk(node.children, depth + 1);
+    });
+    walk(this.studyHistoryGraph?.tree, 1);
+    return rows;
+  }
+
+  studyHistoryRows() {
+    if (this.studyHistoryTab === 'overview') {
+      if (this.studyHistoryLevel === 'grade') return this.studyHistoryTable?.classes || [];
+      return this.studyHistoryTable?.students || [];
+    }
+    if (this.studyHistoryTab === 'wrong') return this.studyHistoryQuestions?.questions || [];
+    return this.studyHistoryTreeNodes();
+  }
+
+  async loadStudyHistoryPage() {
+    if (!this.live) { this.message = '测试模式不能查询历年学情'; return true; }
+    return this.operation(async () => {
+      const f = this.features;
+      await this.ensureStudyHistoryBase();
+      const form = this.studyHistoryForm();
+      this.studyHistoryQuestion = null;
+      this.studyHistoryIndex = 0;
+      if (!form.schoolYear || !form.gradeId) { this.message = '历年学情缺少学年或年级，按 F 调整筛选'; return true; }
+      // 网页只在 班级/学生 视图校验 class_ids 非空；年级视图允许某类班级为空。
+      if (this.studyHistoryLevel !== 'grade' && !form.classIds.length) { this.message = '历年学情缺少班级，按 F 调整筛选'; return true; }
+      if (this.studyHistoryLevel === 'student' && !form.studentId) { this.message = '学生学情需要先按 s 选择学生'; return true; }
+      if (this.studyHistoryTab === 'overview') {
+        this.studyHistoryInfo = await f.loadStudyHistoryOverview(form);
+        if (this.studyHistoryLevel === 'grade') this.studyHistoryTable = await f.loadStudyHistoryClasses(form);
+        else this.studyHistoryTable = await f.loadStudyHistoryStudents(form);
+      } else if (this.studyHistoryTab === 'wrong') {
+        this.studyHistoryQuestions = await f.loadStudyHistoryQuestions({ ...form, classId: this.studyHistoryClassId, curPage: 1 });
+      } else {
+        if (!form.bookId) {
+          if (!this.studyHistoryBooks.length) {
+            const books = await f.loadStudyHistoryBooks(form);
+            const flat = [];
+            books.forEach(subject => subject.presses.forEach(press => press.books.forEach(book => flat.push({ id: book.id, name: `${subject.name} · ${press.name} · ${book.name}`, subjectId: subject.id }))));
+            this.studyHistoryBooks = flat;
+          }
+          this.studyHistoryBookId = this.studyHistoryBooks[0]?.id || 0;
+          this.studyHistorySubjectId = this.studyHistoryBooks[0]?.subjectId || 0;
+          form.bookId = this.studyHistoryBookId;
+          form.subjectId = this.studyHistorySubjectId;
+        }
+        this.studyHistoryGraph = await f.loadStudyHistoryGraph(form);
+        this.studyHistoryClassKnowledge = this.studyHistoryLevel === 'grade' ? await f.loadStudyHistoryClassKnowledge(form) : [];
+      }
+      this.message = `${this.studyHistoryLabel()} · ${this.studyHistoryTabs().find(([id]) => id === this.studyHistoryTab)?.[1]}已加载 · 1-${this.studyHistoryTabs().length} 切换页签`;
+    });
+  }
+
+  handleStudyHistory(str, key = {}) {
+    if (this.studyHistoryFilters) return this.handleStudyHistoryFilters(str, key);
+    if (this.studyHistoryStudentPicker) return this.handleStudyHistoryStudentPicker(str, key);
+    if (this.studyHistoryBookPicker) return this.handleStudyHistoryBookPicker(str, key);
+    if (this.studyHistoryChapterPicker) return this.handleStudyHistoryChapterPicker(str, key);
+    if (this.studyHistoryQuestion) {
+      if (key.name === 'escape' || str === 'b' || key.name === 'return' || key.name === 'enter') { this.studyHistoryQuestion = null; this.message = '返回错题列表'; }
+      return true;
+    }
+    if (str === 'H') { this.studyHistoryMode = false; this.message = '返回本期学情'; return this.loadStudyPage(); }
+    if (str === 'F') return this.openStudyHistoryFilters();
+    if (str === 's') return this.openStudyHistoryStudentPicker();
+    if (str === 'B') return this.openStudyHistoryBookPicker();
+    if (str === 'C') return this.openStudyHistoryChapterPicker();
+    if (str === 'L') {
+      const levels = ['grade', 'class', 'student'];
+      this.studyHistoryLevel = levels[(levels.indexOf(this.studyHistoryLevel) + 1) % levels.length];
+      if (this.studyHistoryLevel !== 'grade' && !this.studyHistoryClassId) this.studyHistoryClassId = this.studyHistoryClassesOfType()[0]?.id || 0;
+      this.studyHistoryTab = this.studyHistoryTabs().some(([id]) => id === this.studyHistoryTab) ? this.studyHistoryTab : 'overview';
+      this.studyHistoryIndex = 0;
+      this.message = `切换到${this.studyHistoryLabel()}`;
+      return this.loadStudyHistoryPage();
+    }
+    const tabs = this.studyHistoryTabs();
+    if (str === 'v') {
+      const ids = tabs.map(([id]) => id);
+      this.studyHistoryTab = ids[(ids.indexOf(this.studyHistoryTab) + 1) % ids.length];
+      this.studyHistoryIndex = 0;
+      return this.loadStudyHistoryPage();
+    }
+    if (/^[1-4]$/.test(str || '') && Number(str) <= tabs.length) {
+      this.studyHistoryTab = tabs[Number(str) - 1][0];
+      this.studyHistoryIndex = 0;
+      return this.loadStudyHistoryPage();
+    }
+    if (key.name === 'escape') {
+      if (this.studyHistoryLevel === 'student') { this.studyHistoryLevel = 'class'; this.studyHistoryStudentId = 0; return this.loadStudyHistoryPage(); }
+      if (this.studyHistoryLevel === 'class') { this.studyHistoryLevel = 'grade'; return this.loadStudyHistoryPage(); }
+      this.studyHistoryMode = false;
+      this.message = '返回本期学情';
+      return this.loadStudyPage();
+    }
+    if (str === 'b') {
+      if (this.studyHistoryLevel === 'student') { this.studyHistoryLevel = 'class'; this.studyHistoryStudentId = 0; return this.loadStudyHistoryPage(); }
+      if (this.studyHistoryLevel === 'class') { this.studyHistoryLevel = 'grade'; return this.loadStudyHistoryPage(); }
+      this.studyHistoryMode = false;
+      this.message = '返回本期学情';
+      return this.loadStudyPage();
+    }
+    if (str === 'r') return this.loadStudyHistoryPage();
+    if (str === 'o') {
+      this.studyHistorySortOrder = this.studyHistorySortOrder === 'desc' ? 'asc' : 'desc';
+      this.message = `排序：综合得分 ${this.studyHistorySortOrder === 'desc' ? '降序' : '升序'}`;
+      return this.loadStudyHistoryPage();
+    }
+    const rows = this.studyHistoryRows();
+    if (key.name === 'up' || str === 'k') { this.studyHistoryIndex = Math.max(0, this.studyHistoryIndex - 1); return true; }
+    if (key.name === 'down' || str === 'j') { this.studyHistoryIndex = Math.min(Math.max(0, rows.length - 1), this.studyHistoryIndex + 1); return true; }
+    if (key.name === 'return' || key.name === 'enter') {
+      const row = rows[this.studyHistoryIndex];
+      if (!row) { this.message = '当前列表为空'; return true; }
+      if (this.studyHistoryTab === 'wrong') {
+        this.studyHistoryQuestion = row;
+        this.message = '错题详情 · Enter/Esc/b 返回列表';
+        return true;
+      }
+      if (this.studyHistoryTab === 'overview') {
+        if (this.studyHistoryLevel === 'grade') {
+          this.studyHistoryLevel = 'class';
+          this.studyHistoryClassId = Number(row.class_id ?? row.cls_id) || this.studyHistoryClassId;
+          this.studyHistoryTab = 'overview';
+          this.message = `查看班级「${row.name || row.class_name || ''}」学情`;
+          return this.loadStudyHistoryPage();
+        }
+        if (this.studyHistoryLevel === 'class') {
+          this.studyHistoryLevel = 'student';
+          this.studyHistoryStudentId = Number(row.stu_id ?? row.id) || 0;
+          this.studyHistoryStudentName = row.name || row.stu_name || '';
+          this.studyHistoryTab = 'overview';
+          this.message = `查看学生「${row.name || row.stu_name || ''}」学情`;
+          return this.loadStudyHistoryPage();
+        }
+      }
+      return true;
     }
     return true;
   }
@@ -4717,7 +5201,9 @@ class App {
       || this.lessonAnalysisFilters || this.lessonAnalysisReport || this.lessonAnalysisToolView
       || this.lessonAnalysisScorePicker || this.lessonAnalysisScoreDetailView
       || this.studyFilters || this.studyChapterPicker || this.studyStudentPicker || this.studyKnowledgeDetail
-      || this.studyScoreClass || this.studyScoreObject || this.studyScoreStudent || this.studyWorkDetail);
+      || this.studyScoreClass || this.studyScoreObject || this.studyScoreStudent || this.studyWorkDetail
+      || this.studyHistoryFilters || this.studyHistoryStudentPicker || this.studyHistoryBookPicker
+      || this.studyHistoryChapterPicker || this.studyHistoryQuestion);
   }
 
   // 讲义发送对话框：网页 send_dialog 的三档收件（1 班级 / 2 小组 / 3 学生）。
