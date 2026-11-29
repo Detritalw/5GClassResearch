@@ -57,6 +57,11 @@ class FeatureStore {
     this.studyHistoryOptions = null;
     this.moralEvaluations = [];
     this.moralMeta = null;
+    this.pushClasses = [];
+    this.pushKnowledge = null;
+    this.pushRecords = [];
+    this.pushHistory = null;
+    this.pushHistoryMeta = null;
     this.msgUnread = [];
     this.msgUnreadTotal = 0;
     this.msgList = [];
@@ -1270,6 +1275,189 @@ class FeatureStore {
       curPage: Number(data?.cur_page) || Number(form.curPage) || 1,
       perPage: Number(data?.per_page) || 20,
     };
+  }
+
+  // ===== 智能推送（网页 SmartPush，证据等级：静态前端证据，无真实抓包样本）=====
+  // 班级下拉：STUDY_CLASS_LIST_NEW_V2(1,1) 同时带年级与教材信息，用于组织创建页。
+  async loadPushClasses() {
+    const data = await this.client.request('/tea/study/new/class/list/v2/', { params: { role: 1, query_book: 1 } });
+    this.pushClasses = checkedArray(data, 'class_list', '智能推送班级');
+    return this.pushClasses;
+  }
+
+  // 知识点 × 班级得分率矩阵：网页 RS_GET_BOOK_KNOWLEDGE_SCORE(book_id, stage 3 时带 grade_id)。
+  // k_list 项带 level/type/checked/score_list；cls_list 项带 id/name/grade_name/type/is_select。
+  async loadBookKnowledgeScore({ bookId, gradeId = 0 } = {}) {
+    if (!bookId) throw new ApiError('请先选择教材');
+    const params = { book_id: Number(bookId) };
+    if (Number(gradeId)) params.grade_id = Number(gradeId);
+    const data = await this.client.request('/rs/get_book_knowledge_score/', { params });
+    const info = data && typeof data === 'object' ? data : {};
+    // 网页表格列：知识点 + 每个班级得分率 + 年级得分率。score_list 比 cls_list 多一项，
+    // 多出的末项没有 class_id，就是年级列；只有数量吻合时才这样取，避免把班级列当成年级。
+    const classCount = Array.isArray(info.cls_list) ? info.cls_list.length : 0;
+    this.pushKnowledge = {
+      bookId: Number(bookId),
+      knowledge: (Array.isArray(info.k_list) ? info.k_list : []).map(item => {
+        const cells = (Array.isArray(item.score_list) ? item.score_list : []).map(cell => ({
+          classId: Number(cell.class_id) || 0,
+          score: cell.score === null || cell.score === undefined ? '' : cell.score,
+        }));
+        const gradeCell = classCount > 0 && cells.length === classCount + 1 ? cells[cells.length - 1] : null;
+        return {
+          id: Number(item.id) || 0,
+          name: item.name || '',
+          level: Number(item.level) || 1,
+          type: Number(item.type) || 0,
+          scoreList: gradeCell ? cells.slice(0, classCount) : cells,
+          gradeScore: gradeCell ? gradeCell.score : '',
+        };
+      }).filter(item => item.id),
+      classes: (Array.isArray(info.cls_list) ? info.cls_list : []).map(cls => ({
+        id: Number(cls.id) || 0,
+        name: cls.name || '',
+        gradeName: cls.grade_name || '',
+        type: Number(cls.type) || 0,
+        // 网页把行政班（type 1）默认勾选，其余班级默认不选。
+        selected: Number(cls.type) === 1,
+      })).filter(cls => cls.id),
+    };
+    return this.pushKnowledge;
+  }
+
+  // 立即推送：网页 goPush 只提交已勾选的叶子知识点与已选班级。
+  // 服务端仍会按学生掌握情况生成个性作业，因此这里保持 kids/cls_ids 原顺序。
+  async submitIntelPush({ bookId, kids = [], clsIds = [] } = {}) {
+    if (!Number(bookId)) throw new ApiError('请先选择教材');
+    const knowledgeIds = (kids || []).map(Number).filter(id => id > 0);
+    const classIds = (clsIds || []).map(Number).filter(id => id > 0);
+    if (!knowledgeIds.length) throw new ApiError('请至少勾选一个知识点');
+    if (!classIds.length) throw new ApiError('请至少选择一个推送班级');
+    return this.client.request('/rs/intel_push/', { body: { book_id: Number(bookId), kids: knowledgeIds, cls_ids: classIds } });
+  }
+
+  // 记录结果：网页 goResult 对 301 用 object_type 6，其余按资源类型换算。
+  async loadPushRecordResults({ objectId, objectType = 6, classId = 0 } = {}) {
+    if (!objectId) throw new ApiError('查看推送结果缺少记录 ID');
+    const params = { object_id: Number(objectId), object_type: Number(objectType) || 6 };
+    if (Number(classId)) params.class_id = Number(classId);
+    const data = await this.client.request('/tea/test/teaching/object/result/', { params });
+    if (!data || !Array.isArray(data.stu_list)) throw new ApiError('推送结果响应格式不符合预期');
+    return data;
+  }
+
+  // 学生作答详情：TEACHING_OBJECT_STU_RESULT(object_id, object_type, stu_id)，q_list[].ask_list[]。
+  async loadPushStudentDetail({ objectId, objectType = 6, stuId } = {}) {
+    if (!objectId || !stuId) throw new ApiError('查看学生详情缺少对象或学生 ID');
+    const data = await this.client.request('/tea/test/teaching/object/stu/detail/', {
+      params: { object_id: Number(objectId), object_type: Number(objectType) || 6, stu_id: Number(stuId) },
+    });
+    if (!data || !Array.isArray(data.q_list)) throw new ApiError('学生作答响应格式不符合预期');
+    return data;
+  }
+
+  // 催交：网页 urgePush → POST /tea/test/personalise_reminder/ {per_id}。
+  async remindPush(perId) {
+    if (!Number(perId)) throw new ApiError('请选择要催交的推送');
+    return this.client.request('/tea/test/personalise_reminder/', { body: { per_id: Number(perId) } });
+  }
+
+  // 删除推送：网页 delete_obj → GET /tea/test/v2/del/personalise/?per_id=，删除后学生不可见。
+  async deletePush(perId) {
+    if (!Number(perId)) throw new ApiError('请选择要删除的推送');
+    return this.client.request('/tea/test/v2/del/personalise/', { params: { per_id: Number(perId) } });
+  }
+
+  // 推送批改列表：网页 /correct_list?pageType=4 → TEACHING_PUSH_CORRECT_LIST(per_id)。
+  async loadPushCorrection(perId) {
+    if (!Number(perId)) throw new ApiError('请选择要批改的推送');
+    const data = await this.client.request('/tea/test/v2/push/correct/list/', { params: { per_id: Number(perId) } });
+    if (!data || typeof data !== 'object') throw new ApiError('推送批改响应格式不符合预期');
+    return data;
+  }
+
+  // 推送批改单个题目：网页 CorrectPage.getData 走
+  // /tea/test/v2/push/correct/question/?per_id=&q_id=&ask_id=&type=（type 0 全部 / 1 未批 / 2 待审 / 3 已审）。
+  async loadPushCorrectionQuestion({ perId, qId, askId, type = 0 } = {}) {
+    if (!perId || !qId || !askId) throw new ApiError('批改题目缺少 per_id/q_id/ask_id');
+    const data = await this.client.request('/tea/test/v2/push/correct/question/', {
+      params: { per_id: Number(perId), q_id: Number(qId), ask_id: Number(askId), type: Number(type) || 0 },
+    });
+    if (!data || !Array.isArray(data.ask_list) || !data.ask_list.length) throw new ApiError('批改题目响应格式不符合预期');
+    return data;
+  }
+
+  // 提交批改：网页 submitCorrectionData 的 pageType 4 分支。
+  // result 1 答对 / 2 答错 / 3 半对；有分值（ask_score>0）时 score 为实际分，否则为 1-99 的百分比。
+  async submitPushCorrection({ perId, question, ask, student, result, score = 0, remark = '' } = {}) {
+    if (!Number(perId)) throw new ApiError('提交批改缺少推送记录 ID');
+    if (!student || !student.stu_id) throw new ApiError('提交批改缺少学生');
+    if (!question || !question.q_id || !ask || !ask.ask_id) throw new ApiError('提交批改缺少题目或小问');
+    const verdict = Number(result);
+    if (![1, 2, 3].includes(verdict)) throw new ApiError('请先选择批改结论（1 答对 / 2 答错 / 3 半对）');
+    const askScore = Number(question.ask_score) || 0;
+    let finalScore = 0;
+    if (verdict === 1) finalScore = askScore;
+    if (verdict === 3) {
+      const value = Number(score);
+      if (askScore) {
+        if (!Number.isInteger(value) || value < 1 || value > askScore - 1) throw new ApiError(`半对分数需为 1-${askScore - 1} 的整数`);
+      } else if (!Number.isInteger(value) || value < 1 || value > 99) {
+        throw new ApiError('该题没有分值，半对需填写 1-99 的正确率');
+      }
+      finalScore = value;
+    }
+    // 网页把 answer_new 里 r_type 2（图片）的项去掉 preview_url 后回传，服务端据此保留批注。
+    const answerNew = (student.answer_new || [])
+      .filter(item => Number(item.r_type) === 2)
+      .map(item => { const copy = { ...item }; delete copy.preview_url; return copy; });
+    return this.client.request('/tea/test/v2/push/correct/submit/', { body: {
+      per_id: Number(perId),
+      test_id: Number(student.test_id) || 0,
+      test_detail_id: Number(student.test_detail_id) || 0,
+      q_id: Number(question.q_id),
+      ask_id: Number(ask.ask_id),
+      result: verdict,
+      remake: remark || '',
+      // 终端不做图片批注，image_url 保持空串，服务端按无批注保存。
+      image_url: '',
+      task_detail_id: Number(student.task_detail_id) || 0,
+      answer_new: answerNew,
+      // 网页 mark_review：学生当前处于 AI 批改待审核（correct_status 2）时标记为复核。
+      mark_review: Number(student.correct_status) === 2 ? 1 : 0,
+      score: finalScore,
+      origin_score: askScore,
+    } });
+  }
+
+  // 推送历史（v2）：begin_time/end_time 为秒级时间戳，object_type 0 全部 / 3 讲义 / 1 作业 / 2 考试 / 4 智能。
+  // 服务端 push_time 是秒级时间戳，网页 formatTime 转成 YYYY-MM-DD HH:mm；这里同步归一化，避免各页面重复换算。
+  async loadPushHistory({ beginTime, endTime, objectType = 0, curPage = 1, perPage = 5 } = {}) {
+    if (!beginTime || !endTime) throw new ApiError('请先选择时间范围');
+    const data = await this.client.request('/tea/test/v2/push/list/', {
+      params: { begin_time: Number(beginTime), end_time: Number(endTime), object_type: objectType, per_page: perPage, cur_page: curPage },
+    });
+    const rows = checkedArray(data, 'push_list', '推送历史');
+    this.pushHistory = rows.map(row => {
+      const seconds = Number(row.push_time);
+      const date = Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000) : null;
+      const pad = value => String(value).padStart(2, '0');
+      return {
+        ...row,
+        pushTime: date
+          ? `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+          : (row.push_time ?? ''),
+        pushStudents: Array.isArray(row.push_stu_list) ? row.push_stu_list.filter(Boolean) : [],
+      };
+    });
+    const count = Number(data?.count) || 0;
+    const pageSize = Number(data?.per_page) || perPage;
+    this.pushHistoryMeta = {
+      count, curPage: Number(data?.cur_page) || curPage, perPage: pageSize,
+      numPages: Number(data?.num_pages) || (count ? Math.max(1, Math.ceil(count / pageSize)) : 1),
+      objectType,
+    };
+    return this.pushHistory;
   }
 
   async loadMoralEvaluations({ type = 0, teaId, beginTime = '', endTime = '', curPage = 1, perPage = 10 } = {}) {

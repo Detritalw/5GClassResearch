@@ -228,6 +228,32 @@ class App {
     this.recordedUploadForm = null;
     this.recordedUploadPanel = false;
     this.recordedUploadFileInput = null;
+    // 智能推送：网页 SmartPush 两个页签（1 智能推送 / 2 推送记录）。
+    // create 页签保存教材、班级勾选与知识点行游标；records 页签保存来源、时间与分页。
+    this.smartPushTab = 'create';
+    this.smartPushBook = null;
+    this.smartPushGradeId = 0;
+    this.smartPushGrades = [];
+    this.smartPushChecked = new Set();
+    this.smartPushCursor = 0;
+    this.smartPushScroll = 0;
+    this.smartPushFocus = 'knowledge';
+    this.smartPushClassCursor = 0;
+    this.smartPushBookPicker = null;
+    this.smartPushRecords = false;
+    this.smartPushSource = 0;
+    this.smartPushRange = 90;
+    this.smartPushBegin = '';
+    this.smartPushEnd = '';
+    this.smartPushPage = 1;
+    this.smartPushPerPage = 5;
+    this.smartPushIndex = 0;
+    this.smartPushDateInput = null;
+    this.smartPushConfirm = null;
+    this.smartPushResult = null;
+    this.smartPushStudent = null;
+    this.smartPushCorrection = null;
+    this.smartPushEntities = [];
     // 德育考评列表筛选：类型 0 全部 / 1 日 / 2 周 / 3 月；日期默认近六个月（网页行为）。
     this.moralType = 0;
     this.moralPage = 1;
@@ -453,6 +479,11 @@ class App {
           if (!this.live) { this.message = '学情分析仅能连接真实 API'; this.browsePage = 'handouts'; return true; }
           return this.loadStudyPage();
         }
+        if (hit.data === 'smart-push') {
+          if (!this.live) { this.message = '智能推送仅能连接真实 API'; this.browsePage = 'handouts'; return true; }
+          this.smartPushIndex = 0;
+          return this.loadSmartPushPage();
+        }
         return this.loadBrowsePage();
       }
       // 讲义覆盖层（表单/详情/选择器）打开时，标题行按钮不生效，避免误刷新冲掉输入。
@@ -638,6 +669,66 @@ class App {
         return true;
       }
       if (hit?.action === 'study-view') { this.studyView = hit.data; this.studyIndex = 0; return this.loadStudyPage(); }
+      if (hit?.action === 'push-tab') {
+        const tab = hit.data;
+        if (tab === this.smartPushTab) return true;
+        this.smartPushTab = tab;
+        this.smartPushIndex = 0;
+        return tab === 'create' ? this.loadSmartPushPage() : this.loadSmartPushRecords();
+      }
+      if (hit?.action === 'push-knowledge') { this.smartPushFocus = 'knowledge'; this.smartPushCursor = hit.data; return this.handleSmartPush(' ', {}); }
+      if (hit?.action === 'push-class') { this.smartPushFocus = 'classes'; this.smartPushClassCursor = hit.data; return this.handleSmartPush(' ', {}); }
+      if (hit?.action === 'push-submit') { this.smartPushFocus = 'action'; return this.submitSmartPush(); }
+      if (hit?.action === 'push-book') return this.openSmartPushBookPicker();
+      if (hit?.action === 'push-source') { this.smartPushSource = hit.data; this.smartPushPage = 1; return this.loadSmartPushRecords(); }
+      if (hit?.action === 'push-range') { this.smartPushRange = hit.data; this.smartPushBegin = ''; this.smartPushEnd = ''; this.smartPushPage = 1; return this.loadSmartPushRecords(); }
+      if (hit?.action === 'push-date') {
+        const { beginDate, endDate } = this.smartPushRangeDates();
+        this.smartPushDateInput = `${beginDate}~${endDate}`;
+        this.message = '输入时间范围 YYYY-MM-DD~YYYY-MM-DD · Enter 查询 · Esc 取消';
+        return true;
+      }
+      if (hit?.action === 'push-page') return this.changeSmartPushPage(hit.data);
+      if (hit?.action === 'push-row') { this.smartPushIndex = hit.data; return this.openPushResult(this.smartPushRows[hit.data]); }
+      if (hit?.action === 'push-action') {
+        const { index, action } = hit.data || {};
+        this.smartPushIndex = index;
+        if (action === 'result') return this.openPushResult(this.smartPushRows[index]);
+        if (action === 'correct') return this.openPushCorrection(this.smartPushRows[index]);
+        if (action === 'remind') return this.handleSmartPush('u', {});
+        if (action === 'delete') return this.handleSmartPush('d', {});
+        return true;
+      }
+      if (hit?.action === 'push-result-class') {
+        const view = this.smartPushResult;
+        if (!view) return true;
+        view.classIndex = hit.data;
+        view.index = 0;
+        return this.operation(async () => { await this.fetchPushResult(view); this.message = `${view.name} · ${view.classes[view.classIndex]?.name || '-'}`; });
+      }
+      if (hit?.action === 'push-student-row') {
+        const view = this.smartPushResult;
+        if (!view) return true;
+        view.index = hit.data;
+        return this.openPushStudent(view.result?.stu_list?.[hit.data]);
+      }
+      if (hit?.action === 'push-book-row' && this.smartPushBookPicker) {
+        this.smartPushBookPicker.index = hit.data;
+        return this.handleSmartPush('', { name: 'return' });
+      }
+      if (hit?.action === 'push-correct-row' && this.smartPushCorrection) {
+        this.smartPushCorrection.index = hit.data;
+        return this.openPushGrading(hit.data);
+      }
+      if (hit?.action === 'push-grade-tab' && this.smartPushCorrection?.grading) {
+        this.smartPushCorrection.grading.tab = hit.data;
+        this.smartPushCorrection.grading.index = 0;
+        return true;
+      }
+      if (hit?.action === 'push-grade-row' && this.smartPushCorrection?.grading) {
+        this.smartPushCorrection.grading.index = hit.data;
+        return true;
+      }
       if (hit?.action === 'history-tab') {
         this.studyHistoryTab = hit.data;
         this.studyHistoryIndex = 0;
@@ -1028,6 +1119,18 @@ class App {
       if (str === 'q' || str === 'Q') { this.stopClassroomPolling(); return false; }
       return this.handleBrowse(str, key);
     }
+    // 智能推送覆盖层同样独占键盘：教材选择、结果、学生作答与批改视图里的 b/r/u 等不能触发全局快捷键。
+    if (this.page === 'browse' && this.browsePage === 'smart-push' && (this.smartPushBookPicker || this.smartPushResult || this.smartPushStudent || this.smartPushCorrection || this.smartPushDateInput !== null)) {
+      if (str === 'q' || str === 'Q') { this.stopClassroomPolling(); return false; }
+      return this.handleBrowse(str, key);
+    }
+    // 智能推送页面的 c/r/g/f/t 属于页面自身（切换班级焦点、刷新得分率、切年级），先于全局刷新与切班截获。
+    if (this.page === 'browse' && this.browsePage === 'smart-push') {
+      if (str === 'q' || str === 'Q') { this.stopClassroomPolling(); return false; }
+      if (str === 'U' && this.live) return this.openAccountPicker();
+      if (str === 'N' && this.live) return this.openMainTab('notice');
+      return this.handleBrowse(str, key);
+    }
     if (this.pending) {
       if (str === 'y' || str === 'Y') {
         const { ids, delta } = this.pending;
@@ -1061,7 +1164,7 @@ class App {
     }
     // 通知页自行处理 b（详情→列表）与 Esc；全局返回键跳过该页。
     if (str === 'b' && this.page === 'features' && this.featureDetail) { this.featureDetail = false; this.featureIndex = this.featureClassIndex; this.message = '返回综合评价列表'; return true; }
-    if (str === 'b' && this.page !== 'score' && this.page !== 'notice' && !(this.page === 'browse' && this.browsePage === 'study') && !(this.page === 'features' && this.featurePage === 'classroom' && this.features?.classroomWorkspace && ['analysis', 'handout-detail'].includes(this.classroomView))) { this.page = 'score'; this.stopClassroomPolling(); this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
+    if (str === 'b' && this.page !== 'score' && this.page !== 'notice' && !(this.page === 'browse' && ['study', 'smart-push'].includes(this.browsePage)) && !(this.page === 'features' && this.featurePage === 'classroom' && this.features?.classroomWorkspace && ['analysis', 'handout-detail'].includes(this.classroomView))) { this.page = 'score'; this.stopClassroomPolling(); this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
     if (str === 'w' && this.live) { this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true; }
     // 考试页 f 是切换视图（我的班级/试卷/任务），其它页面 f 进入班级浏览。
     if (str === 'f' && this.live && !(this.page === 'browse' && this.browsePage === 'exams')) { this.page = 'features'; this.featurePage = 'classes'; this.featureDetail = false; this.featureIndex = 0; this.message = '班级与学生浏览 · 只读'; return this.loadFeaturePage(); }
@@ -1341,6 +1444,34 @@ class App {
       } else if (action.type === 'task-urge') {
         await this.features.urgeTask(action.params);
         this.message = '催交成功';
+      } else if (action.type === 'push-submit') {
+        await this.features.submitIntelPush(action.params);
+        this.smartPushTab = 'records';
+        this.smartPushIndex = 0;
+        await this.loadSmartPushRecords();
+        this.message = `推送成功 · ${action.summary}`;
+      } else if (action.type === 'push-remind') {
+        await this.features.remindPush(action.perId);
+        await this.loadSmartPushRecords();
+        this.message = `已发送催交：「${action.name}」`;
+      } else if (action.type === 'push-delete') {
+        await this.features.deletePush(action.perId);
+        await this.loadSmartPushRecords();
+        this.message = `已删除推送：「${action.name}」`;
+      } else if (action.type === 'push-grade') {
+        const { params } = action;
+        await this.features.submitPushCorrection(params);
+        const grading = this.smartPushCorrection?.grading;
+        if (grading) {
+          // 网页批改完成后把学生标成已批改并跳到下一位未批改学生。
+          params.student.correct_status = 1;
+          grading.choosing = false;
+          grading.score = '';
+          const list = this.pushGradingList(grading);
+          const next = list.findIndex(stu => !this.pushGraded(stu));
+          if (next >= 0) grading.index = next;
+        }
+        this.message = `批改已保存 · ${action.summary}`;
       } else if (action.type === 'task-move' || action.type === 'exam-move') {
         await this.features.moveObject(action.params);
         await this.loadBrowsePage();
@@ -2351,6 +2482,699 @@ class App {
     return true;
   }
 
+  // ===== 智能推送（网页 SmartPush）=====
+  // 两个页签：1 智能推送（教材 × 知识点 × 班级得分率，勾选后立即推送）
+  // 2 推送记录（v2 历史列表，可查看结果、批改、催交、删除）。
+  // 证据来自前端 bundle（module 95aa / 6037 / 53e4），三份抓包无命中，页面注明静态前端证据。
+  smartPushSourceLabel(value = this.smartPushSource) {
+    return { 0: '全部', 3: '讲义', 1: '作业', 2: '考试', 4: '智能' }[Number(value)] ?? '全部';
+  }
+
+  // 网页 get_push_type：101/102/103 作业，201/202/203 考试，301 智能，701/702/703 讲义。
+  pushTypeLabel(value) {
+    return {
+      101: '作业-系统推送', 102: '作业-老师推送', 103: '作业-错题推送',
+      201: '考试-系统推送', 202: '考试-老师推送', 203: '考试-错题推送',
+      301: '智能推送',
+      701: '讲义-系统推送', 702: '讲义-老师推送', 703: '讲义-错题推送',
+    }[Number(value)] || `推送 ${value ?? '-'}`;
+  }
+
+  // 网页 get_objtype：301 → object_type 6；讲义 701/702/703 → 5；考试 → 4；作业 → 3。
+  pushObjectType(pushType) {
+    return { 101: 3, 102: 3, 103: 3, 201: 4, 202: 4, 203: 4, 301: 6, 701: 5, 702: 5, 703: 5 }[Number(pushType)] || 6;
+  }
+
+  // 窄屏用的短标签，保留来源大类；完整来源（系统/老师/错题）在详情标题里显示。
+  pushTypeFamily(value) {
+    return { 101: '作业', 102: '作业', 103: '作业', 201: '考试', 202: '考试', 203: '考试', 301: '智能', 701: '讲义', 702: '讲义', 703: '讲义' }[Number(value)] || '推送';
+  }
+
+  // 网页 support_correct_type 只对老师/错题推送开放批改入口。
+  pushSupportsCorrection(pushType) {
+    return [102, 103, 202, 203, 702, 703].includes(Number(pushType));
+  }
+
+  // 网页 shouldShowUrge：can_remind 非 null 时以它为准，否则按未交人数判断。
+  pushCanRemind(row) {
+    if (row?.can_remind !== null && row?.can_remind !== undefined) return Number(row.can_remind) === 1;
+    return Number(row?.stu_num) < Number(row?.total_num);
+  }
+
+  pushClassName(cls) {
+    if (!cls) return '';
+    const name = String(cls.name || '').trim();
+    const grade = String(cls.gradeName ?? cls.grade_name ?? '').trim();
+    if (!grade || name.startsWith(grade)) return name || `班级 ${cls.id}`;
+    return `${grade}${name}`;
+  }
+
+  // 网页 getClass 只用当前学段、且对教师可见的班级所属年级。
+  async ensureSmartPushBase() {
+    const f = this.features;
+    if (!f.pushClasses.length) await f.loadPushClasses();
+    const stageId = await f.loadStage();
+    const unique = new Map();
+    for (const cls of f.pushClasses) {
+      const gradeId = Number(cls.grade_id) || 0;
+      const clsStage = Number(cls.stage_id) || stageId;
+      if (!gradeId || (stageId && clsStage !== stageId)) continue;
+      if (!unique.has(gradeId)) unique.set(gradeId, { id: gradeId, name: cls.grade_name || `年级 ${gradeId}`, stageId: clsStage });
+    }
+    this.smartPushGrades = [...unique.values()];
+    if (!this.smartPushGrades.some(grade => grade.id === Number(this.smartPushGradeId))) {
+      this.smartPushGradeId = this.smartPushGrades[0]?.id || 0;
+    }
+    return this.smartPushStageId ??= stageId;
+  }
+
+  // 网页 getCurCatalog：TEACHING_CURRENT_CATALOG 返回 id/book_name；年级取班级列表的首个年级。
+  async ensureSmartPushBook() {
+    const f = this.features;
+    if (this.smartPushBook) return this.smartPushBook;
+    const catalog = await f.loadCurrentCatalog();
+    const bookId = Number(catalog.id || catalog.book_id) || 0;
+    this.smartPushBook = {
+      bookId,
+      bookName: catalog.book_name || catalog.name || (bookId ? `教材 ${bookId}` : '未选择教材'),
+      subjectId: Number(catalog.subject_id) || 0,
+      gradeId: this.smartPushGradeId,
+      pressId: Number(catalog.press_id) || 0,
+      volumeId: Number(catalog.volume_id) || 0,
+      catalogId: Number(catalog.catalog_id) || 0,
+    };
+    return this.smartPushBook;
+  }
+
+  async loadSmartPushPage() {
+    if (!this.live) { this.message = '智能推送仅能连接真实 API'; return true; }
+    return this.operation(async () => {
+      const f = this.features;
+      await this.ensureSmartPushBase();
+      await this.ensureSmartPushBook();
+      await this.reloadSmartPushKnowledge();
+      this.message = `智能推送 · ${this.smartPushKnowledge.length} 个知识点 · ${this.smartPushClasses.length} 个班级 · 空格勾选 · p 推送`;
+    });
+  }
+
+  // 网页 RS_GET_BOOK_KNOWLEDGE_SCORE：学段 3（高中）带 grade_id，其余学段只按教材取。
+  async reloadSmartPushKnowledge() {
+    const f = this.features;
+    const gradeId = Number(this.smartPushStageId) === 3 ? Number(this.smartPushGradeId) || 0 : 0;
+    const info = await f.loadBookKnowledgeScore({ bookId: this.smartPushBook?.bookId, gradeId });
+    this.smartPushChecked = new Set();
+    this.smartPushCursor = 0;
+    this.smartPushScroll = 0;
+    this.smartPushClassCursor = 0;
+    return info;
+  }
+
+  get smartPushKnowledge() {
+    return this.features?.pushKnowledge?.knowledge || [];
+  }
+
+  get smartPushClasses() {
+    return this.features?.pushKnowledge?.classes || [];
+  }
+
+  // 网页 isNotGrey：已选班级 + 已勾叶子知识点 + 至少一个交集班级存在非空得分率。
+  smartPushReadiness() {
+    const classes = this.smartPushClasses.filter(cls => cls.selected);
+    const leaves = this.smartPushKnowledge.filter(item => item.type === 1 && this.smartPushChecked.has(item.id));
+    if (!classes.length) return { ready: false, reason: '请至少选择一个推送班级' };
+    if (!leaves.length) return { ready: false, reason: '请至少勾选一个叶子知识点' };
+    const classIds = new Set(classes.map(cls => cls.id));
+    const scored = leaves.some(item => (item.scoreList || []).some(cell => classIds.has(cell.classId) && cell.score !== '' && cell.score !== null));
+    if (!scored) return { ready: false, reason: '所选班级在这些知识点上暂无得分率，网页同样置灰' };
+    return { ready: true, reason: '' };
+  }
+
+  // 知识点父子索引：网页 getParentIndexList 按 level 逐级上溯，getChildIndexList 向下收全部后代。
+  pushParentIndexes(index) {
+    const rows = this.smartPushKnowledge;
+    const parents = [];
+    let level = Number(rows[index]?.level) - 1;
+    for (let i = index - 1; i >= 0; i--) {
+      if (Number(rows[i].level) === level) {
+        parents.push(i);
+        level -= 1;
+        if (level === 1) break;
+      }
+    }
+    return parents;
+  }
+
+  pushChildIndexes(index) {
+    const rows = this.smartPushKnowledge;
+    const children = [];
+    for (let i = index + 1; i < rows.length; i++) {
+      if (!(Number(rows[index].level) < Number(rows[i].level))) break;
+      children.push(i);
+    }
+    return children;
+  }
+
+  // 网页 handleKnow：勾选级联到后代；父节点仅在后代全选时置为已选，取消时全部取消。
+  togglePushKnowledge(index) {
+    const rows = this.smartPushKnowledge;
+    const node = rows[index];
+    if (!node) return;
+    const next = !this.smartPushChecked.has(node.id);
+    if (next) {
+      this.smartPushChecked.add(node.id);
+      for (const child of this.pushChildIndexes(index)) this.smartPushChecked.add(rows[child].id);
+      for (const parent of this.pushParentIndexes(index)) {
+        const allChecked = this.pushChildIndexes(parent).every(child => this.smartPushChecked.has(rows[child].id));
+        if (allChecked) this.smartPushChecked.add(rows[parent].id);
+      }
+    } else {
+      this.smartPushChecked.delete(node.id);
+      for (const child of this.pushChildIndexes(index)) this.smartPushChecked.delete(rows[child].id);
+      for (const parent of this.pushParentIndexes(index)) this.smartPushChecked.delete(rows[parent].id);
+    }
+  }
+
+  async openSmartPushBookPicker() {
+    return this.operation(async () => {
+      const books = await this.features.loadBooks();
+      const items = books.map(book => ({
+        id: Number(book.id),
+        name: [book.subject_name, book.grade_name, book.press_name, book.volume_name, book.book_name].filter(Boolean).join(' · ') || `教材 ${book.id}`,
+        subjectId: Number(book.subject_id) || 0,
+        gradeId: Number(book.grade_id) || 0,
+        pressId: Number(book.press_id) || 0,
+        volumeId: Number(book.volume_id) || 0,
+        bookName: book.book_name || book.name || '',
+        stageId: Number(book.stage_id) || 0,
+      }));
+      const index = Math.max(0, items.findIndex(item => item.id === Number(this.smartPushBook?.bookId)));
+      this.smartPushBookPicker = { items, index };
+      this.message = `选择教材 · ${items.length} 本 · ↑↓ 选择 · Enter 应用并重载得分率 · Esc 取消`;
+    });
+  }
+
+  // 推送记录默认时间窗：网页 now-90 天 00:00:00 ~ 今天 23:59:59（本地时区）。
+  smartPushRangeDates() {
+    if (this.smartPushBegin && this.smartPushEnd) return { beginDate: this.smartPushBegin, endDate: this.smartPushEnd };
+    const fmt = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    const end = new Date();
+    const start = new Date(end.getTime() - Math.max(1, Number(this.smartPushRange) || 90) * 86400000);
+    return { beginDate: fmt(start), endDate: fmt(end) };
+  }
+
+  smartPushTimestamps() {
+    const { beginDate, endDate } = this.smartPushRangeDates();
+    const begin = new Date(`${beginDate}T00:00:00`).getTime();
+    const end = new Date(`${endDate}T23:59:59`).getTime();
+    return { begin: Math.floor(begin / 1000), end: Math.floor(end / 1000), beginDate, endDate };
+  }
+
+  async loadSmartPushRecords() {
+    if (!this.live) { this.message = '推送记录仅能连接真实 API'; return true; }
+    return this.operation(async () => {
+      const f = this.features;
+      const { begin, end, beginDate, endDate } = this.smartPushTimestamps();
+      const rows = await f.loadPushHistory({
+        beginTime: begin, endTime: end, objectType: Number(this.smartPushSource) || 0,
+        curPage: this.smartPushPage, perPage: this.smartPushPerPage,
+      });
+      const meta = f.pushHistoryMeta || {};
+      this.smartPushIndex = Math.max(0, Math.min(this.smartPushIndex, Math.max(0, rows.length - 1)));
+      this.message = `推送记录 ${meta.count ?? rows.length} 条 · ${this.smartPushSourceLabel()} · ${beginDate}~${endDate} · 第 ${meta.curPage || this.smartPushPage}/${meta.numPages || 1} 页`;
+    });
+  }
+
+  // 推送结果复用网页 rs_result：班级来自 object/class/list，学生来自 object/result。
+  // 讲义推送（object_type 5）走 handouts_result 的讲义班级与学生结果。
+  async openPushResult(row = this.smartPushRows[this.smartPushIndex]) {
+    if (!row) { this.message = '请先选择推送记录'; return true; }
+    return this.operation(async () => {
+      const f = this.features;
+      const objectType = this.pushObjectType(row.push_type);
+      const view = {
+        row, objectType,
+        name: row.obj_name || this.pushTypeLabel(row.push_type),
+        classes: [], classIndex: 0, index: 0, result: null, empty: false,
+        kind: objectType === 5 ? 'handout' : 'object',
+      };
+      if (view.kind === 'handout') {
+        const teaHandoutId = Number(row.object_id) || Number(row.id);
+        const classes = await f.loadHandoutResultClasses(teaHandoutId);
+        view.teaHandoutId = teaHandoutId;
+        view.classes = classes.map(cls => ({
+          id: Number(cls.id),
+          name: this.pushClassName({ id: cls.id, name: cls.name || cls.class_name, gradeName: cls.grade_name, class_type: cls.class_type }),
+        }));
+      } else {
+        const classes = await f.loadObjectResultClasses({ objectId: Number(row.id), objectType });
+        view.classes = classes.map(cls => ({
+          id: Number(cls.id),
+          objectId: Number(cls.object_id) || Number(row.id),
+          name: this.pushClassName({ id: cls.id, name: cls.name || cls.class_name, gradeName: cls.grade_name, class_type: cls.class_type }),
+        }));
+      }
+      if (!view.classes.length) { this.message = '该推送没有可查看的班级'; return true; }
+      await this.fetchPushResult(view);
+      this.smartPushResult = view;
+      this.message = `「${view.name}」结果 · ${view.classes[0].name} · ${view.empty ? '暂无作答记录' : `${(view.result?.stu_list || []).length} 名学生`} · Tab 切班 · Enter 学生作答 · Esc 返回`;
+    });
+  }
+
+  async fetchPushResult(view) {
+    const cls = view.classes[view.classIndex];
+    if (!cls) return;
+    try {
+      if (view.kind === 'handout') {
+        view.result = await this.features.loadHandoutResults({ teaHandoutsId: view.teaHandoutId, classId: cls.id });
+      } else {
+        view.result = await this.features.loadPushRecordResults({ objectId: cls.objectId ?? Number(view.row.id), objectType: view.objectType, classId: cls.id });
+      }
+      view.empty = false;
+    } catch (error) {
+      if (!/无答题记录|暂无/.test(error.message)) throw error;
+      view.result = { stu_list: [] };
+      view.empty = true;
+    }
+  }
+
+  async openPushStudent(row = this.smartPushResult?.result?.stu_list?.[this.smartPushResult?.index]) {
+    const view = this.smartPushResult;
+    if (!view || !row) { this.message = '请先选择学生'; return true; }
+    return this.operation(async () => {
+      const data = await this.features.loadPushStudentDetail({
+        objectId: Number(row.obj_id) || Number(view.row.id),
+        objectType: view.objectType,
+        stuId: Number(row.stu_id),
+      });
+      this.smartPushStudent = {
+        name: row.stu_name || `学生 ${row.stu_id}`,
+        objectType: view.objectType,
+        rows: this.pushAnswerRows(data.q_list),
+        index: 0,
+        scroll: 0,
+      };
+      this.message = `学生作答 · ${this.smartPushStudent.name} · ${(data.q_list || []).length} 题 · ↑↓ 查看 · Esc 返回`;
+    });
+  }
+
+  // 学生作答按 q_list[].ask_list[] 展平；题干与答案保留网页的 HTML 原文，渲染时再清洗。
+  pushAnswerRows(list) {
+    const rows = [];
+    for (const question of list || []) {
+      const asks = Array.isArray(question.ask_list) && question.ask_list.length ? question.ask_list : [{}];
+      asks.forEach((ask, askIndex) => {
+        rows.push({ question, ask, askIndex, category: Number(question.category) || 0 });
+      });
+    }
+    return rows;
+  }
+
+  async openPushCorrection(row = this.smartPushRows[this.smartPushIndex]) {
+    if (!row) { this.message = '请先选择推送记录'; return true; }
+    if (!this.pushSupportsCorrection(row.push_type)) { this.message = '该推送类型不提供批改（网页 support_correct_type 只含老师/错题推送）'; return true; }
+    return this.operation(async () => {
+      const data = await this.features.loadPushCorrection(Number(row.id));
+      const questions = Array.isArray(data.q_list) ? data.q_list : [];
+      let pending = 0;
+      for (const q of questions) for (const ask of q.ask_list || []) pending += Number(ask.correction_status) === 2 ? 0 : 1;
+      this.smartPushCorrection = { row, data, questions, index: 0, pending, grading: null };
+      this.message = `批改列表 · ${questions.length} 题 · 待批改 ${pending} 问 · Enter 进入批改 · Esc 返回`;
+    });
+  }
+
+  // 批改视图：网页 CorrectPage 的“全部/未批/待审/已审”页签。
+  async openPushGrading(index = this.smartPushCorrection?.index || 0) {
+    const view = this.smartPushCorrection;
+    if (!view) return true;
+    const question = view.questions[index];
+    if (!question) { this.message = '这道题没有可批改的小问'; return true; }
+    const firstAsk = (question.ask_list || [])[0];
+    if (!firstAsk) { this.message = '这道题没有可批改的小问'; return true; }
+    return this.operation(async () => {
+      const data = await this.features.loadPushCorrectionQuestion({
+        perId: Number(view.row.id), qId: Number(question.q_id), askId: Number(firstAsk.ask_id), type: 0,
+      });
+      const ask = data.ask_list[0];
+      const students = Array.isArray(ask.stu_list) ? ask.stu_list : [];
+      view.grading = {
+        question: { ...question, ...data, ask_score: Number(ask.ask_score) || 0 },
+        ask, students, index: 0, tab: 0, score: '', choosing: false,
+      };
+      const ungraded = students.filter(stu => !this.pushGraded(stu)).length;
+      this.message = `批改「第${question.q_no ?? '-'}题」· ${students.length} 名学生 · 未批 ${ungraded} · 1 答对 / 2 答错 / 3 半对 · j/k 换学生`;
+    });
+  }
+
+  // 学生是否已处理：网页 canGradeStudent 的反面（已批改、AI 待审、退回补交都不能再批）。
+  pushGraded(stu) {
+    return Boolean(stu && (Number(stu.correct_status) === 1 || Number(stu.back_status) === 1
+      || (Number(stu.correct_status) === 2 && Number(stu.current_status) === 2)));
+  }
+
+  // 半对可选分值：网页 halfOptions = 1..ceil(ask_score-1)；无分值时用 1-99 百分比。
+  pushHalfOptions(askScore) {
+    const max = Math.max(0, (Number(askScore) || 0) - 1);
+    if (!max) return [];
+    return Array.from({ length: max }, (_, i) => i + 1);
+  }
+
+  // 推送批改页签 0 全部 / 1 未批 / 2 待审 / 3 已审，与学生作答的 status 组合一致。
+  pushGradingList(grading) {
+    if (!grading) return [];
+    switch (Number(grading.tab)) {
+      case 1: return grading.students.filter(stu => Number(stu.current_status) === 1 && Number(stu.back_status) !== 1);
+      case 2: return grading.students.filter(stu => Number(stu.current_status) === 2 && Number(stu.correct_status) === 2);
+      case 3: return grading.students.filter(stu => Number(stu.current_status) === 3);
+      default: return grading.students.filter(stu => Number(stu.back_status) !== 1);
+    }
+  }
+
+  async handleSmartPush(str, key = {}) {
+    const f = this.features;
+    if (key.name === 'escape' && this.smartPushDateInput !== null) { this.smartPushDateInput = null; this.message = '已取消时间输入'; return true; }
+    if (this.smartPushDateInput !== null) {
+      const field = this.smartPushDateInput;
+      if (key.name === 'escape') { this.smartPushDateInput = null; this.message = '已取消时间输入'; return true; }
+      if (key.name === 'return' || key.name === 'enter') {
+        const match = /^(\d{4}-\d{2}-\d{2})\s*[~～-]\s*(\d{4}-\d{2}-\d{2})$/.exec(String(field).trim());
+        if (!match) { this.message = '时间范围格式应为 YYYY-MM-DD~YYYY-MM-DD'; return true; }
+        this.smartPushBegin = match[1];
+        this.smartPushEnd = match[2];
+        this.smartPushDateInput = null;
+        this.smartPushPage = 1;
+        return this.loadSmartPushRecords();
+      }
+      if (key.name === 'backspace') { this.smartPushDateInput = field.slice(0, -1); return true; }
+      if (str && str.length === 1) { this.smartPushDateInput = field + str; return true; }
+      return true;
+    }
+    if (this.smartPushBookPicker) return this.handleSmartPushBookPicker(str, key);
+    if (this.smartPushStudent) return this.handleSmartPushStudent(str, key);
+    if (this.smartPushResult) return this.handleSmartPushResult(str, key);
+    if (this.smartPushCorrection) return this.handleSmartPushCorrection(str, key);
+
+    // 两个页签：网页 tab_index 1 智能推送 / 2 推送记录。
+    if (str === '1' || str === '2') {
+      const tab = str === '1' ? 'create' : 'records';
+      if (tab === this.smartPushTab) return true;
+      this.smartPushTab = tab;
+      this.smartPushIndex = 0;
+      this.message = tab === 'create' ? '智能推送 · 空格勾选 · p 推送' : `推送记录 · ${this.smartPushSourceLabel()} · T 时间范围 · v 来源`;
+      return tab === 'create' ? this.loadSmartPushPage() : this.loadSmartPushRecords();
+    }
+    if (this.smartPushTab === 'records') return this.handleSmartPushRecords(str, key);
+    return this.handleSmartPushCreate(str, key);
+  }
+
+  async handleSmartPushCreate(str, key = {}) {
+    const rows = this.smartPushKnowledge;
+    const readiness = this.smartPushReadiness();
+    if (key.name === 'escape' || str === 'b') {
+      this.browsePage = 'handouts';
+      this.browseIndex = 0;
+      this.message = '返回讲义列表';
+      return this.loadBrowsePage();
+    }
+    if (str === 'B') return this.openSmartPushBookPicker();
+    if (str === 'g' && Number(this.smartPushStageId) === 3 && this.smartPushGrades.length > 1) {
+      const index = this.smartPushGrades.findIndex(grade => grade.id === Number(this.smartPushGradeId));
+      this.smartPushGradeId = this.smartPushGrades[(index + 1) % this.smartPushGrades.length].id;
+      if (this.smartPushBook) this.smartPushBook.gradeId = this.smartPushGradeId;
+      this.message = `年级切到 ${this.smartPushGrades[(index + 1) % this.smartPushGrades.length]?.name || this.smartPushGradeId}`;
+      return this.operation(async () => { await this.reloadSmartPushKnowledge(); this.message = `已按 ${this.smartPushGrades.find(g => g.id === this.smartPushGradeId)?.name} 重载得分率`; });
+    }
+    if (key.name === 'tab') {
+      this.smartPushFocus = this.smartPushFocus === 'knowledge' ? 'classes' : this.smartPushFocus === 'classes' ? 'action' : 'knowledge';
+      this.message = this.smartPushFocus === 'knowledge' ? '焦点：知识点勾选' : this.smartPushFocus === 'classes' ? '焦点：推送班级' : '焦点：立即推送';
+      return true;
+    }
+    if (str === 'r') return this.loadSmartPushPage();
+    if (key.name === 'up' || str === 'k') {
+      if (this.smartPushFocus === 'knowledge') this.smartPushMoveCursor(-1);
+      else if (this.smartPushFocus === 'classes') this.smartPushClassCursor = Math.max(0, this.smartPushClassCursor - 1);
+      return true;
+    }
+    if (key.name === 'down' || str === 'j') {
+      if (this.smartPushFocus === 'knowledge') this.smartPushMoveCursor(1);
+      else if (this.smartPushFocus === 'classes') this.smartPushClassCursor = Math.min(Math.max(0, this.smartPushClasses.length - 1), this.smartPushClassCursor + 1);
+      return true;
+    }
+    if (str === 'a') {
+      // 网页“全选”同时勾选全部叶子与班级；再次按下全部取消。
+      const leafIds = rows.filter(item => item.type === 1).map(item => item.id);
+      const allLeaves = leafIds.every(id => this.smartPushChecked.has(id));
+      this.smartPushChecked = allLeaves ? new Set() : new Set(leafIds);
+      this.smartPushClasses.forEach(cls => { cls.selected = !allLeaves; });
+      this.message = allLeaves ? '已取消全选' : `已选 ${leafIds.length} 个叶子知识点与 ${this.smartPushClasses.length} 个班级`;
+      return true;
+    }
+    if (str === ' ') {
+      if (this.smartPushFocus === 'classes') {
+        const cls = this.smartPushClasses[this.smartPushClassCursor];
+        if (cls) cls.selected = !cls.selected;
+      } else {
+        this.togglePushKnowledge(this.smartPushCursor);
+      }
+      return true;
+    }
+    if (key.name === 'return' || key.name === 'enter') {
+      if (this.smartPushFocus === 'action') return this.submitSmartPush();
+      if (this.smartPushFocus === 'classes') {
+        const cls = this.smartPushClasses[this.smartPushClassCursor];
+        if (cls) cls.selected = !cls.selected;
+        return true;
+      }
+      this.togglePushKnowledge(this.smartPushCursor);
+      return true;
+    }
+    if (str === 'p') return this.submitSmartPush();
+    return true;
+  }
+
+  smartPushMoveCursor(delta) {
+    const rows = this.smartPushKnowledge;
+    this.smartPushCursor = Math.max(0, Math.min(Math.max(0, rows.length - 1), this.smartPushCursor + delta));
+  }
+
+  // 网页 goPush：kids 只取 checked && type===1 的叶子 id；cls_ids 取已选班级。
+  submitSmartPush() {
+    const readiness = this.smartPushReadiness();
+    if (!readiness.ready) { this.message = readiness.reason; return true; }
+    const kids = this.smartPushKnowledge.filter(item => item.type === 1 && this.smartPushChecked.has(item.id)).map(item => item.id);
+    const clsIds = this.smartPushClasses.filter(cls => cls.selected).map(cls => cls.id);
+    const bookId = Number(this.smartPushBook?.bookId) || 0;
+    const classNames = this.smartPushClasses.filter(cls => cls.selected).map(cls => this.pushClassName(cls));
+    this.confirmAction = {
+      type: 'push-submit',
+      params: { bookId, kids, clsIds },
+      summary: `${kids.length} 个知识点推送给 ${classNames.join('、')}`,
+    };
+    this.message = `确认立即推送《${this.smartPushBook?.bookName || bookId}》${kids.length} 个知识点给 ${classNames.length} 个班级？按 y 确认 / n 取消`;
+    return true;
+  }
+
+  handleSmartPushBookPicker(str, key = {}) {
+    const picker = this.smartPushBookPicker;
+    if (!picker) return true;
+    if (key.name === 'escape' || str === 'b') { this.smartPushBookPicker = null; this.message = '已取消选择教材'; return true; }
+    if (key.name === 'up' || str === 'k') { picker.index = Math.max(0, picker.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { picker.index = Math.min(picker.items.length - 1, picker.index + 1); return true; }
+    if (key.name === 'return' || key.name === 'enter') {
+      const book = picker.items[picker.index];
+      if (!book) return true;
+      this.smartPushBook = {
+        bookId: book.id, bookName: book.bookName || book.name,
+        subjectId: book.subjectId, gradeId: Number(this.smartPushStageId) === 3 ? Number(this.smartPushGradeId) || book.gradeId : book.gradeId,
+        pressId: book.pressId, volumeId: book.volumeId, catalogId: 0,
+      };
+      this.smartPushBookPicker = null;
+      return this.operation(async () => {
+        await this.reloadSmartPushKnowledge();
+        this.message = `教材已切换到《${this.smartPushBook.bookName}》 · ${this.smartPushKnowledge.length} 个知识点 · ${this.smartPushClasses.length} 个班级`;
+      });
+    }
+    return true;
+  }
+
+  handleSmartPushRecords(str, key = {}) {
+    const rows = this.smartPushRows;
+    if (key.name === 'escape' || str === 'b') {
+      this.browsePage = 'handouts';
+      this.browseIndex = 0;
+      this.message = '返回讲义列表';
+      return this.loadBrowsePage();
+    }
+    if (key.name === 'up' || str === 'k') { this.smartPushIndex = Math.max(0, this.smartPushIndex - 1); return true; }
+    if (key.name === 'down' || str === 'j') { this.smartPushIndex = Math.min(Math.max(0, rows.length - 1), this.smartPushIndex + 1); return true; }
+    if (str === 'v') {
+      const options = [0, 3, 1, 2, 4];
+      const index = options.indexOf(Number(this.smartPushSource));
+      this.smartPushSource = options[(index + 1) % options.length];
+      this.smartPushPage = 1;
+      return this.loadSmartPushRecords();
+    }
+    if (str === 'T') {
+      const options = [7, 30, 90, 180];
+      const index = options.indexOf(Number(this.smartPushRange));
+      this.smartPushRange = options[(index + 1) % options.length];
+      this.smartPushBegin = '';
+      this.smartPushEnd = '';
+      this.smartPushPage = 1;
+      return this.loadSmartPushRecords();
+    }
+    if (str === 'D') {
+      const { beginDate, endDate } = this.smartPushRangeDates();
+      this.smartPushDateInput = `${beginDate}~${endDate}`;
+      this.message = '输入时间范围 YYYY-MM-DD~YYYY-MM-DD · Enter 查询 · Esc 取消';
+      return true;
+    }
+    if (str === 'r') return this.loadSmartPushRecords();
+    if (key.name === 'left' || str === '[') return this.changeSmartPushPage(-1);
+    if (key.name === 'right' || str === ']') return this.changeSmartPushPage(1);
+    if (key.name === 'return' || key.name === 'enter') return this.openPushResult(rows[this.smartPushIndex]);
+    if (str === 'c') return this.openPushCorrection(rows[this.smartPushIndex]);
+    if (str === 'u') {
+      const row = rows[this.smartPushIndex];
+      if (!row) { this.message = '请先选择推送记录'; return true; }
+      if (!this.pushCanRemind(row)) { this.message = '该推送已完成或网页不提供催交'; return true; }
+      this.confirmAction = { type: 'push-remind', perId: Number(row.id), name: row.obj_name || row.id };
+      this.message = `确认向「${row.obj_name || row.id}」未交学生发送催交提醒？按 y 确认 / n 取消`;
+      return true;
+    }
+    if (str === 'd') {
+      const row = rows[this.smartPushIndex];
+      if (!row) { this.message = '请先选择推送记录'; return true; }
+      this.confirmAction = { type: 'push-delete', perId: Number(row.id), name: row.obj_name || row.id };
+      this.message = `确认删除推送「${row.obj_name || row.id}」？删除后学生将无法查看本次推送，按 y 确认 / n 取消`;
+      return true;
+    }
+    return true;
+  }
+
+  async changeSmartPushPage(delta) {
+    const meta = this.features?.pushHistoryMeta || {};
+    const pages = Math.max(1, Number(meta.numPages) || 1);
+    const next = Math.max(1, Math.min(pages, Number(this.smartPushPage) + delta));
+    if (next === Number(this.smartPushPage)) { this.message = delta < 0 ? '已是第一页' : '已是最后一页'; return true; }
+    this.smartPushPage = next;
+    this.smartPushIndex = 0;
+    return this.loadSmartPushRecords();
+  }
+
+  get smartPushRows() {
+    return this.features?.pushHistory || [];
+  }
+
+  async handleSmartPushResult(str, key = {}) {
+    const view = this.smartPushResult;
+    if (!view) return true;
+    const students = view.result?.stu_list || [];
+    if (key.name === 'escape' || str === 'b') { this.smartPushResult = null; this.message = '返回推送记录'; return true; }
+    if (key.name === 'tab' && view.classes.length > 1) {
+      view.classIndex = (view.classIndex + 1) % view.classes.length;
+      view.index = 0;
+      return this.operation(async () => {
+        await this.fetchPushResult(view);
+        this.message = `${view.name} · ${view.classes[view.classIndex].name} · ${view.empty ? '暂无作答记录' : `${(view.result.stu_list || []).length} 名学生`}`;
+      });
+    }
+    if (key.name === 'down' || str === 'j') { view.index = Math.min(Math.max(0, students.length - 1), view.index + 1); return true; }
+    if (key.name === 'up' || str === 'k') { view.index = Math.max(0, view.index - 1); return true; }
+    if (key.name === 'return' || key.name === 'enter') return this.openPushStudent(students[view.index]);
+    if (str === 'r') return this.operation(async () => {
+      await this.fetchPushResult(view);
+      this.message = `结果已刷新 · ${view.classes[view.classIndex].name}`;
+    });
+    return true;
+  }
+
+  handleSmartPushStudent(str, key = {}) {
+    const view = this.smartPushStudent;
+    if (!view) return true;
+    if (key.name === 'escape' || str === 'b') { this.smartPushStudent = null; this.message = '返回推送结果'; return true; }
+    if (key.name === 'up' || str === 'k') { view.index = Math.max(0, view.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { view.index = Math.min(Math.max(0, view.rows.length - 1), view.index + 1); return true; }
+    return true;
+  }
+
+  handleSmartPushCorrection(str, key = {}) {
+    const view = this.smartPushCorrection;
+    if (!view) return true;
+    const grading = view.grading;
+    if (grading) {
+      const active = this.pushGradingList(grading)[grading.index];
+      if (key.name === 'escape' || str === 'b') {
+        if (grading.choosing) { grading.choosing = false; grading.score = ''; return true; }
+        view.grading = null;
+        this.message = '返回批改列表';
+        return true;
+      }
+      // 分组用 Tab / [ ] 切换；数字键留给批改结论与半对分值。
+      if (key.name === 'tab') {
+        grading.tab = (Number(grading.tab) + (key.shift ? 3 : 1)) % 4;
+        grading.index = 0;
+        return true;
+      }
+      if (str === ']') { grading.tab = (Number(grading.tab) + 1) % 4; grading.index = 0; return true; }
+      if (str === '[') { grading.tab = (Number(grading.tab) + 3) % 4; grading.index = 0; return true; }
+      if (key.name === 'up' || str === 'k') { grading.index = Math.max(0, grading.index - 1); return true; }
+      if (key.name === 'down' || str === 'j') {
+        grading.index = Math.min(Math.max(0, this.pushGradingList(grading).length - 1), grading.index + 1);
+        return true;
+      }
+      // 半对分值输入：网页弹出 1..ask_score-1 的分值/比例列表。
+      if (grading.choosing) {
+        if (key.name === 'return' || key.name === 'enter') {
+          const options = this.pushHalfOptions(grading.question.ask_score);
+          const value = Number(grading.score);
+          const valid = options.length ? options.includes(value) : Number.isInteger(value) && value >= 1 && value <= 99;
+          if (!valid) { this.message = options.length ? `半对分数需为 1-${options[options.length - 1]}` : '半对正确率需为 1-99'; return true; }
+          return this.confirmPushGrade(3, value);
+        }
+        if (key.name === 'backspace') { grading.score = grading.score.slice(0, -1); return true; }
+        if (/^[0-9]$/.test(str || '') && grading.score.length < 2) { grading.score += str; return true; }
+        return true;
+      }
+      if (!active) return true;
+      if (this.pushGraded(active)) { this.message = '该学生已批改完成或待审核，不能重复批改'; return true; }
+      if (str === '1') return this.confirmPushGrade(1, 0);
+      if (str === '2') return this.confirmPushGrade(2, 0);
+      if (str === '3') {
+        grading.choosing = true;
+        grading.score = '';
+        const options = this.pushHalfOptions(grading.question.ask_score);
+        this.message = options.length
+          ? `半对分值：可选 1-${options[options.length - 1]} 分，输入后 Enter 确认`
+          : '半对正确率：输入 1-99 后 Enter 确认';
+        return true;
+      }
+      if (str === 'r') return this.openPushGrading(view.index);
+      return true;
+    }
+    if (key.name === 'escape' || str === 'b') { this.smartPushCorrection = null; this.message = '返回推送记录'; return true; }
+    if (key.name === 'up' || str === 'k') { view.index = Math.max(0, view.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { view.index = Math.min(Math.max(0, view.questions.length - 1), view.index + 1); return true; }
+    if (key.name === 'return' || key.name === 'enter') return this.openPushGrading(view.index);
+    if (str === 'r') return this.openPushCorrection(view.row);
+    return true;
+  }
+
+  // 批改写入需要逐项确认：网页自动提交，终端保留 y/n 一道闸。
+  confirmPushGrade(result, score) {
+    const view = this.smartPushCorrection;
+    const grading = view?.grading;
+    const active = grading && this.pushGradingList(grading)[grading.index];
+    if (!view || !grading || !active) { this.message = '请先选择学生'; return true; }
+    const label = { 1: '答对', 2: '答错', 3: `半对 ${score}${Number(grading.question.ask_score) ? '分' : '%'}` }[Number(result)];
+    this.confirmAction = {
+      type: 'push-grade',
+      params: { perId: Number(view.row.id), question: grading.question, ask: grading.ask, student: active, result: Number(result), score },
+      summary: `第${grading.question.q_no ?? '-'}题 · ${active.stu_name || active.stu_id} · ${label}`,
+    };
+    this.message = `确认把「${active.stu_name || active.stu_id}」第${grading.question.q_no ?? '-'}题判为${label}？按 y 确认 / n 取消`;
+    return true;
+  }
+
   handleStudy(str, key = {}) {
     if (this.studyHistoryMode) return this.handleStudyHistory(str, key);
     if (this.studyFilters) return this.handleStudyFilters(str, key);
@@ -3087,6 +3911,7 @@ class App {
     if (this.browsePage === 'moral-praise') return f?.moralPraiseWarn || [];
     if (this.browsePage === 'moral-settings') return [];
     if (this.browsePage === 'recorded') return f?.recordedCourses || [];
+    if (this.browsePage === 'smart-push') return this.smartPushTab === 'records' ? (f?.pushHistory || []) : [];
     return [];
   }
 
@@ -3430,6 +4255,8 @@ class App {
     if (this.busy) return true;
     // 学情分析有自己的筛选、章节、学生与多层下钻覆盖层，整页交给 handleStudy。
     if (this.browsePage === 'study') return this.handleStudy(str, key);
+    // 智能推送两个页签各有勾选、教材、结果、作答与批改覆盖层。
+    if (this.browsePage === 'smart-push') return this.handleSmartPush(str, key);
     if (this.rosterTool) return this.handleRosterTool(str, key);
     // 录播关键词、教学标签与上传文件路径共用单行输入层。
     if (this.recordedKeywordInput !== null || this.recordedTagInput !== null || this.recordedUploadFileInput !== null) {
@@ -3519,6 +4346,14 @@ class App {
       return this.loadBrowsePage();
     }
     else if (str === 'r') return this.loadBrowsePage();
+    // 智能推送占用 P（数字页签 1-0 留给讲义/作业/考试等既有页面）。
+    else if (str === 'P') {
+      if (!this.live) { this.message = '智能推送仅能连接真实 API'; return true; }
+      this.browsePage = 'smart-push';
+      this.smartPushIndex = 0;
+      this.smartPushTab = 'create';
+      return this.loadSmartPushPage();
+    }
     // 卡片列表翻页：[ / ] 或 ←/→ 按服务端分页移动；翻页后回到该页第一条。
     else if (this.browsePage === 'handouts' && (key.name === 'left' || str === '[')) return this.changeHandoutPage(-1);
     else if (this.browsePage === 'handouts' && (key.name === 'right' || str === ']')) return this.changeHandoutPage(1);
@@ -5181,6 +6016,11 @@ class App {
     this.publishPicker = null;
     this.moveChapterPicker = null;
     this.correctionView = null;
+    this.smartPushBookPicker = null;
+    this.smartPushResult = null;
+    this.smartPushStudent = null;
+    this.smartPushCorrection = null;
+    this.smartPushDateInput = null;
     this.taskEdit = null;
     this.examEdit = null;
     this.editResourcePicker = null;
@@ -5203,7 +6043,9 @@ class App {
       || this.studyFilters || this.studyChapterPicker || this.studyStudentPicker || this.studyKnowledgeDetail
       || this.studyScoreClass || this.studyScoreObject || this.studyScoreStudent || this.studyWorkDetail
       || this.studyHistoryFilters || this.studyHistoryStudentPicker || this.studyHistoryBookPicker
-      || this.studyHistoryChapterPicker || this.studyHistoryQuestion);
+      || this.studyHistoryChapterPicker || this.studyHistoryQuestion
+      || this.smartPushBookPicker || this.smartPushResult || this.smartPushStudent
+      || this.smartPushCorrection || this.smartPushDateInput !== null);
   }
 
   // 讲义发送对话框：网页 send_dialog 的三档收件（1 班级 / 2 小组 / 3 学生）。

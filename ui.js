@@ -797,6 +797,7 @@ function browseTabList(width) {
   if (width >= 80) tabs.push(['moral-settings', '[8 设置]']);
   tabs.push(['recorded', '[9 录播]']);
   tabs.push(['study', '[0 学情]']);
+  tabs.push(['smart-push', '[P 智能推送]']);
   return tabs;
 }
 
@@ -825,7 +826,7 @@ function renderBrowse(app, width = 100, height = 30) {
   const x = sidebar + 2, contentWidth = canvas.width - x - 2;
   const button = tools.button;
   const tabs = browseTabList(width);
-  const title = app.rosterTool ? '班级与学生' : ({ handouts: '讲义', tasks: '作业', exams: '考试', 'lesson-analysis': '课堂分析', study: '学情分析', moral: '德育考评', 'moral-templates': '德育模板', 'moral-praise': '表扬警示', 'moral-settings': '德育设置', recorded: '课堂录播' }[app.browsePage] || '教学资源');
+  const title = app.rosterTool ? '班级与学生' : ({ handouts: '讲义', tasks: '作业', exams: '考试', 'lesson-analysis': '课堂分析', study: '学情分析', moral: '德育考评', 'moral-templates': '德育模板', 'moral-praise': '表扬警示', 'moral-settings': '德育设置', recorded: '课堂录播', 'smart-push': '智能推送' }[app.browsePage] || '教学资源');
   canvas.text(x, 1, `5G 高效课堂 / ${title}`, t.accent, null, true);
   canvas.text(x, 2, app.live ? '生产数据来自教师账号授权 API · 删除与保存操作需逐项确认' : '测试数据模式 · 不连接生产业务 API', t.dim);
   const layout = layoutBrowseTabs(tabs, x, contentWidth, 4);
@@ -923,6 +924,8 @@ function renderBrowse(app, width = 100, height = 30) {
     return canvas.output();
   } else if (app.browsePage === 'study') {
     return renderStudy(app, canvas, t, x, width, height, tabBottom);
+  } else if (app.browsePage === 'smart-push') {
+    return renderSmartPush(app, canvas, t, x, width, height, tabBottom);
   } else if (app.browsePage === 'recorded') {
     const meta = app.features?.recordedMeta || {};
     const scopeLabel = app.recordedScope === 'mine' ? '我的录播' : '公开课堂';
@@ -2473,6 +2476,447 @@ function renderCorrection(app, canvas, t, x, width, height) {
   put(height - 3, app.message, t.good);
   put(height - 2, '接口：/tea/test/teaching/task/correction/ · /tea/test/teaching/exam/correction/', t.muted);
   put(height - 1, `Coral ${app.theme} · 阅卷列表 · 只读`, t.muted);
+  return canvas.output();
+}
+
+// ===== 智能推送（网页 SmartPush / Record_v2）=====
+// 证据等级：静态前端证据（module 95aa / 6037 / 53e4），三份抓包未命中，页面底部标注。
+function plainText(value) {
+  return String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// 表格列按终端列宽补齐：padEnd 数的是码点，中文占两列会错位。
+function padDisplay(value, width) {
+  const text = clip(value, width);
+  return text + ' '.repeat(Math.max(0, width - textWidth(text)));
+}
+
+function pushPercent(value) {
+  return value === null || value === undefined || value === '' ? '/' : `${value}%`;
+}
+
+function answerText(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  if (Array.isArray(value)) return value.map(item => plainText(item)).filter(Boolean).join('、') || '—';
+  if (typeof value === 'object') {
+    const option = Array.isArray(value.option) ? value.option : value.option ? [value.option] : [];
+    const content = Array.isArray(value.content) ? value.content : value.content ? [value.content] : [];
+    const text = [...option, ...content].map(item => plainText(item)).filter(Boolean).join(' ');
+    return text || '—';
+  }
+  return plainText(value) || '—';
+}
+
+function renderSmartPush(app, canvas, t, x, width, height, tabBottom = 4) {
+  const contentWidth = canvas.width - x - 2;
+  const put = (y, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, y, width - x - 1, 1, t.bg);
+    canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  };
+  if (!app.accountPicker) {
+    if (app.smartPushBookPicker) return renderSmartPushBooks(app, canvas, t, x, width, height);
+    if (app.smartPushStudent) return renderSmartPushStudent(app, canvas, t, x, width, height);
+    if (app.smartPushResult) return renderSmartPushResult(app, canvas, t, x, width, height);
+    if (app.smartPushCorrection) return renderSmartPushCorrection(app, canvas, t, x, width, height);
+  }
+  const tabsTop = tabBottom + 1;
+  const tabs = [['create', '1 智能推送'], ['records', '2 推送记录']];
+  let tabX = x;
+  tabs.forEach(([id, label]) => {
+    canvas.text(tabX, tabsTop, label, id === app.smartPushTab ? t.accent : t.dim, null, id === app.smartPushTab);
+    app.hits.push({ x: tabX, y: tabsTop, w: textWidth(label), h: 1, action: 'push-tab', data: id });
+    tabX += textWidth(label) + 2;
+  });
+  const top = tabsTop + 1;
+  if (app.smartPushTab === 'records') return renderSmartPushRecords(app, canvas, t, x, width, height, top, put);
+  return renderSmartPushCreate(app, canvas, t, x, width, height, top, put);
+}
+
+// 创建页：教材 + 知识点 × 班级得分率矩阵 + 班级勾选 + 立即推送。
+function renderSmartPushCreate(app, canvas, t, x, width, height, top, put) {
+  const contentWidth = canvas.width - x - 2;
+  const book = app.smartPushBook || {};
+  const bookLabel = `教材《${book.bookName || '未选择'}》` +
+    (Number(app.smartPushStageId) === 3 && app.smartPushGrades.length ? ` · ${app.smartPushGrades.find(g => g.id === Number(app.smartPushGradeId))?.name || '年级'}` : '');
+  canvas.text(x, top, clip(`${bookLabel}  [B 换教材${Number(app.smartPushStageId) === 3 && app.smartPushGrades.length > 1 ? ' · g 换年级' : ''}]`, contentWidth), t.fg, null, true, contentWidth);
+  app.hits.push({ x, y: top, w: Math.min(contentWidth, textWidth(`${bookLabel}  [B 换教材]`)), h: 1, action: 'push-book' });
+  put(top + 1, '勾选叶子知识点后系统按学生掌握情况生成个性作业；仅已选班级有得分率时可推送', t.muted);
+  const rows = app.smartPushKnowledge;
+  const classes = app.smartPushClasses;
+  const listTop = top + 2;
+  const listBottom = height - 8;
+  const visible = Math.max(1, listBottom - listTop);
+  const start = Math.max(0, Math.min(app.smartPushCursor - Math.floor(visible / 2), Math.max(0, rows.length - visible)));
+  // 列宽：知识点名 + 班级得分率若干列 + 年级得分率。窄屏只放得下少数班级列。
+  const nameWidth = contentWidth >= 76 ? 24 : contentWidth >= 66 ? 18 : 14;
+  const cellWidth = 7;
+  const gradeWidth = 9;
+  const maxCols = Math.max(1, Math.floor((contentWidth - nameWidth - gradeWidth) / cellWidth));
+  const shownClasses = classes.slice(0, maxCols);
+  const headerCells = shownClasses.map(cls => padDisplay(app.pushClassName(cls), cellWidth)).join('');
+  const header = `  ${''.padEnd(Math.max(0, nameWidth - 2))}${headerCells}${padDisplay('年级', gradeWidth)}`;
+  put(listTop, clip(header, contentWidth), t.muted);
+  if (!rows.length) {
+    put(listTop + 1, app.busy ? '正在读取知识点…' : '暂无知识点数据。B 换教材或 r 重试。', t.dim);
+  }
+  rows.slice(start, start + visible).forEach((row, i) => {
+    const idx = start + i, active = idx === app.smartPushCursor && app.smartPushFocus === 'knowledge';
+    const checked = app.smartPushChecked.has(row.id);
+    const indent = '  '.repeat(Math.max(0, Number(row.level) - 1));
+    const name = clip(`${indent}${row.name || '未命名'}`, Math.max(6, nameWidth - 5));
+    const scores = shownClasses.map(cls => {
+      const cell = (row.scoreList || []).find(item => item.classId === cls.id);
+      return padDisplay(pushPercent(cell?.score), cellWidth);
+    }).join('');
+    const gradeCell = padDisplay(pushPercent(row.gradeScore), gradeWidth);
+    const line = `${active ? '›' : ' '}${checked ? '[x]' : '[ ]'} ${name}`;
+    const pad = ' '.repeat(Math.max(0, nameWidth - textWidth(line.slice(2)) - 3));
+    canvas.text(x, listTop + 1 + i, clip(`${line}${pad}${scores}${gradeCell}`, contentWidth), active ? t.accent : t.fg, null, active, contentWidth);
+    app.hits.push({ x, y: listTop + 1 + i, w: contentWidth, h: 1, action: 'push-knowledge', data: idx });
+  });
+  if (classes.length > shownClasses.length) {
+    put(listBottom, `表格仅显示前 ${shownClasses.length} 个班级，其余 ${classes.length - shownClasses.length} 个班级可在下方勾选`, t.muted);
+  }
+  // 推送班级勾选行（网页 push-calss）。
+  const chipY = height - 6;
+  canvas.fill(x, chipY, width - x - 1, 1, t.bg);
+  canvas.text(x, chipY, '班级：', t.dim);
+  let chipX = x + textWidth('班级：');
+  classes.forEach((cls, i) => {
+    const label = `${cls.selected ? '[x]' : '[ ]'}${clip(app.pushClassName(cls), 10)}`;
+    if (chipX + textWidth(label) > x + contentWidth) return;
+    const active = i === app.smartPushClassCursor && app.smartPushFocus === 'classes';
+    canvas.text(chipX, chipY, label, active ? t.accent : cls.selected ? t.good : t.dim, null, active);
+    app.hits.push({ x: chipX, y: chipY, w: textWidth(label), h: 1, action: 'push-class', data: i });
+    chipX += textWidth(label) + 1;
+  });
+  if (!classes.length) canvas.text(chipX, chipY, '暂无班级', t.muted);
+  const readiness = app.smartPushReadiness();
+  const button = `[立即推送]`;
+  canvas.text(x, height - 5, button, readiness.ready ? t.good : t.muted, null, true);
+  app.hits.push({ x, y: height - 5, w: textWidth(button), h: 1, action: 'push-submit' });
+  canvas.text(x + textWidth(button) + 2, height - 5, clip(readiness.ready
+    ? `已选 ${classes.filter(c => c.selected).length} 班 · ${app.smartPushKnowledge.filter(item => item.type === 1 && app.smartPushChecked.has(item.id)).length} 个叶子知识点`
+    : readiness.reason, contentWidth - textWidth(button) - 2), readiness.ready ? t.dim : t.amber);
+  put(height - 4, '空格 勾选 · Tab 切焦点 · a 全选 · B 教材 · p/Enter 推送 · 1/2 切页签 · Esc 返回', t.muted);
+  put(height - 3, app.message, t.good);
+  put(height - 2, '证据等级：静态前端证据，无真实抓包样本 · /rs/get_book_knowledge_score/ · /rs/intel_push/', t.muted);
+  put(height - 1, `Coral ${app.theme} · 智能推送 · U 切换账号`, t.muted);
+  drawAccountPicker(app, canvas, t, width);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+// 推送记录：来源 + 时间范围 + 分页 + 选中行动作。
+function renderSmartPushRecords(app, canvas, t, x, width, height, top, put) {
+  const contentWidth = canvas.width - x - 2;
+  const sources = [[0, '全部'], [3, '讲义'], [1, '作业'], [2, '考试'], [4, '智能']];
+  const ranges = [[7, '7天'], [30, '30天'], [90, '90天'], [180, '180天']];
+  let cursorX = x;
+  canvas.text(cursorX, top, '来源', t.muted);
+  cursorX += textWidth('来源') + 1;
+  sources.forEach(([value, label]) => {
+    const shown = `[${label}]`;
+    const active = Number(app.smartPushSource) === value;
+    canvas.text(cursorX, top, shown, active ? t.accent : t.dim, null, active);
+    app.hits.push({ x: cursorX, y: top, w: textWidth(shown), h: 1, action: 'push-source', data: value });
+    cursorX += textWidth(shown) + 1;
+  });
+  const { beginDate, endDate } = app.smartPushRangeDates();
+  canvas.text(cursorX, top, clip(` ${beginDate}~${endDate}`, contentWidth - (cursorX - x)), t.fg);
+  app.hits.push({ x: cursorX, y: top, w: Math.min(contentWidth - (cursorX - x), textWidth(` ${beginDate}~${endDate}`)), h: 1, action: 'push-date' });
+  // 时间快捷档与自定义输入放在下一行，避免窄屏挤掉来源。
+  let rangeX = x;
+  canvas.text(rangeX, top + 1, '范围', t.muted);
+  rangeX += textWidth('范围') + 1;
+  ranges.forEach(([value, label]) => {
+    const shown = `[${label}]`;
+    const active = Number(app.smartPushRange) === value && !app.smartPushBegin;
+    canvas.text(rangeX, top + 1, shown, active ? t.accent : t.dim, null, active);
+    app.hits.push({ x: rangeX, y: top + 1, w: textWidth(shown), h: 1, action: 'push-range', data: value });
+    rangeX += textWidth(shown) + 1;
+  });
+  const meta = app.features?.pushHistoryMeta || {};
+  canvas.text(rangeX, top + 1, clip(`D 自定义 · 第 ${meta.curPage || app.smartPushPage}/${meta.numPages || 1} 页 · 共 ${meta.count ?? app.smartPushRows.length} 条`, contentWidth - (rangeX - x)), t.dim);
+  if (app.smartPushDateInput !== null) {
+    canvas.text(rangeX, top + 1, clip(`输入 ${app.smartPushDateInput}_  Enter 查询 · Esc 取消`, contentWidth - (rangeX - x)), t.accent);
+  }
+  const rows = app.smartPushRows;
+  const listTop = top + 3;
+  const listBottom = height - 6;
+  const visible = Math.max(1, listBottom - listTop);
+  const start = Math.max(0, Math.min(app.smartPushIndex - Math.floor(visible / 2), Math.max(0, rows.length - visible)));
+  rows.slice(start, start + visible).forEach((row, i) => {
+    const idx = start + i, active = idx === app.smartPushIndex;
+    const done = `${row.stu_num ?? '-'}/${row.total_num ?? '-'}`;
+    // 窄屏压缩类型与时间列，保证完成情况不被裁掉。
+    const compact = contentWidth < 76;
+    const typeW = compact ? 6 : 14;
+    const nameW = compact ? 18 : 21;
+    const timeW = compact ? 13 : 17;
+    const typeLabel = compact ? app.pushTypeFamily(row.push_type) : app.pushTypeLabel(row.push_type);
+    const timeLabel = compact ? String(row.pushTime || '-').slice(5, 16) : (row.pushTime || '-');
+    const line = `${active ? '›' : ' '} ${padDisplay(typeLabel, typeW)}${padDisplay(plainText(row.obj_name) || '-', nameW)}${padDisplay(timeLabel, timeW)}完成 ${done}`;
+    canvas.text(x, listTop + i, clip(line, contentWidth), active ? t.accent : t.fg, null, active, contentWidth);
+    app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'push-row', data: idx });
+  });
+  if (!rows.length) put(listTop, app.busy ? '正在读取推送记录…' : '未查询到相关数据。v 换来源，T 换时间范围，r 重试。', t.dim);
+  // 选中行动作：查看结果恒可用；批改、催交、删除按网页条件显示。
+  const row = rows[app.smartPushIndex];
+  const actionY = height - 5;
+  const actions = row ? [
+    ['result', 'Enter 查看结果'],
+    ...(app.pushSupportsCorrection(row.push_type) ? [['correct', `c 批改${Number(row.correct_status) === 2 ? '完成' : ''}`]] : []),
+    ...(app.pushCanRemind(row) ? [['remind', 'u 催交']] : []),
+    ['delete', 'd 删除'],
+  ] : [];
+  let ax = x;
+  canvas.fill(x, actionY, width - x - 1, 1, t.bg);
+  actions.forEach(([action, label]) => {
+    const shown = `[${label}]`;
+    canvas.text(ax, actionY, shown, action === 'delete' ? t.accent : t.good);
+    app.hits.push({ x: ax, y: actionY, w: textWidth(shown), h: 1, action: 'push-action', data: { index: app.smartPushIndex, action } });
+    ax += textWidth(shown) + 2;
+  });
+  if (row) {
+    const students = (row.pushStudents || []).join('、');
+    put(height - 6, `${clip(row.obj_name || '-', 30)} · 推送对象：${clip(students || '—', contentWidth - 46)}`, t.dim);
+  }
+  put(height - 4, 'v 来源 · T 时间 · D 自定义 · [ ] 翻页 · Enter 结果 · c 批改 · u 催交 · d 删除 · 1/2 切页签', t.muted);
+  put(height - 3, app.message, t.good);
+  put(height - 2, '证据等级：静态前端证据，无真实抓包样本 · /tea/test/v2/push/list/', t.muted);
+  put(height - 1, `Coral ${app.theme} · 推送记录 · U 切换账号`, t.muted);
+  drawAccountPicker(app, canvas, t, width);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+function renderSmartPushBooks(app, canvas, t, x, width, height) {
+  const picker = app.smartPushBookPicker;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, y, width - x - 1, 1, t.bg);
+    canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  };
+  put(1, '5G 高效课堂 / 智能推送 / 选择教材', t.accent, true);
+  put(2, `共 ${picker.items.length} 本教材 · ↑↓ 选择 · Enter 应用并重载得分率 · Esc 取消`, t.dim);
+  const visible = Math.max(1, height - 9);
+  const start = Math.max(0, Math.min(picker.index - Math.floor(visible / 2), Math.max(0, picker.items.length - visible)));
+  picker.items.slice(start, start + visible).forEach((book, i) => {
+    const idx = start + i, active = idx === picker.index;
+    const chosen = Number(book.id) === Number(app.smartPushBook?.bookId) ? '●' : ' ';
+    put(4 + i, `${active ? '›' : ' '} ${chosen} ${book.name}`, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: 4 + i, w: contentWidth, h: 1, action: 'push-book-row', data: idx });
+  });
+  if (!picker.items.length) put(4, '没有可用教材', t.dim);
+  put(height - 3, app.message, t.good);
+  put(height - 2, '接口：/tea/test/teaching/book/?stage_id=', t.muted);
+  put(height - 1, `Coral ${app.theme} · 智能推送教材`, t.muted);
+  return canvas.output();
+}
+
+// 推送结果：班级横向切换，学生行可 Enter 查看作答。
+function renderSmartPushResult(app, canvas, t, x, width, height) {
+  const view = app.smartPushResult;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, y, width - x - 1, 1, t.bg);
+    canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  };
+  put(1, `5G 高效课堂 / ${app.pushTypeLabel(view.row.push_type)}结果`, t.accent, true);
+  const cls = view.classes[view.classIndex];
+  put(2, clip(`「${view.name}」· ${cls?.name || '-'} · ${view.row.pushTime || ''} · Tab 切换班级 · Enter 学生作答 · Esc 返回`, contentWidth), t.dim);
+  let cx = x;
+  view.classes.forEach((item, i) => {
+    const shown = `${i === view.classIndex ? '›' : ' '}${clip(item.name, 14)}`;
+    canvas.text(cx, 4, shown, i === view.classIndex ? t.accent : t.dim, null, i === view.classIndex);
+    app.hits.push({ x: cx, y: 4, w: textWidth(shown), h: 1, action: 'push-result-class', data: i });
+    cx += textWidth(shown) + 2;
+  });
+  const students = view.result?.stu_list || [];
+  const summary = view.kind === 'handout'
+    ? `共 ${students.length} 人 · 平均正确率 ${pushPercent(view.result?.average_score)} · 讲义题量 ${view.result?.handout_q_num ?? '-'}`
+    : `共 ${students.length} 人 · 平均 ${view.result?.average_score ?? '-'} 分 · 平均用时 ${view.result?.average_time ?? '-'} 分钟`;
+  put(6, view.empty ? '该班级暂无作答记录' : summary, view.empty ? t.dim : t.good);
+  put(7, view.kind === 'handout'
+    ? ' 学生                状态     正确率   错题    用时'
+    : ' 学生                状态     分数    提交时间          用时', t.muted);
+  const visible = Math.max(1, height - 12);
+  const start = Math.max(0, Math.min(view.index - Math.floor(visible / 2), Math.max(0, students.length - visible)));
+  students.slice(start, start + visible).forEach((stu, i) => {
+    const idx = start + i, active = idx === view.index;
+    const done = Number(stu.status) === 2 || Number(stu.q_all_num) > 0;
+    const submit = stu.submit_time ? new Date(Number(stu.submit_time) * 1000).toISOString().slice(5, 16).replace('T', ' ') : '-';
+    const wrong = Number(stu.wrong_num) || 0;
+    const half = Number(stu.half_num) || 0;
+    const line = view.kind === 'handout'
+      ? `${active ? '›' : ' '} ${padDisplay(stu.stu_name || String(stu.stu_id || ''), 18)}${padDisplay(done ? '已提交' : '未提交', 8)}${padDisplay(pushPercent(stu.score), 9)}${padDisplay(`${wrong}${half > 0 ? `(${half})` : ''}`, 8)}${done ? `${stu.use_time ?? '-'}分` : '-'}`
+      : `${active ? '›' : ' '} ${padDisplay(stu.stu_name || String(stu.stu_id || ''), 18)}${padDisplay(done ? '已提交' : '未提交', 8)}${padDisplay(Number(stu.status) === 2 ? `${stu.score}分` : '-', 8)}${padDisplay(submit, 18)}${done ? `${stu.use_time ?? '-'}分` : '-'}`;
+    put(8 + i, line, active ? t.accent : done ? t.fg : t.muted, active);
+    app.hits.push({ x, y: 8 + i, w: contentWidth, h: 1, action: 'push-student-row', data: idx });
+  });
+  if (!students.length) put(8, app.busy ? '正在读取结果…' : '该班级暂无学生数据', t.dim);
+  put(height - 3, app.message, t.good);
+  put(height - 2, view.kind === 'handout'
+    ? '接口：/tea/test/v2/get_handout_cls/ · /tea/test/v2/handout/result/stu/'
+    : '接口：/tea/test/teaching/object/class/list/ · /object/result/（object_type 6 智能推送）', t.muted);
+  put(height - 1, `Coral ${app.theme} · 推送结果`, t.muted);
+  drawAccountPicker(app, canvas, t, width);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+// 学生作答：q_list[].ask_list[] 展平后逐题列出题干、学生答案与正确答案。
+function renderSmartPushStudent(app, canvas, t, x, width, height) {
+  const view = app.smartPushStudent;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, y, width - x - 1, 1, t.bg);
+    canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  };
+  put(1, `5G 高效课堂 / 推送结果 / ${view.name} 作答`, t.accent, true);
+  put(2, `共 ${view.rows.length} 问 · ↑↓ 逐题查看 · Esc 返回结果`, t.dim);
+  const row = view.rows[view.index] || {};
+  const question = row.question || {}, ask = row.ask || {};
+  const qNo = `${question.q_no ?? view.index + 1}${(question.ask_list || []).length > 1 ? `（${ask.ask_no ?? row.askIndex + 1}）` : ''}`;
+  put(4, `第 ${qNo} 题 【${question.q_type_name || '题型未标注'}】${question.category === 2 ? '（大题）' : ''}`, t.fg, true);
+  put(5, `结果：${Number(ask.result) === 1 ? '正确' : Number(ask.result) === 2 ? '错误' : Number(ask.result) === 3 ? '半对' : '未判定'} · 批改：${({ 0: '待批改', 1: '批改中', 2: '已批改' })[Number(ask.correction_status)] || '-'} · 正确率 ${ask.rate ?? '-'}%`, t.dim);
+  let y = 7;
+  const line = (label, value, fg = t.fg) => {
+    if (y >= height - 6) return;
+    put(y, `${label}${value}`, fg);
+    y += 1;
+  };
+  line('题干：', plainText(question.content || ask.content) || '—');
+  const options = Array.isArray(ask.option_list) ? ask.option_list : (Array.isArray(question.option_list) ? question.option_list : []);
+  if (options.length) {
+    // 题型 2 的选项在题干内，题型 3 是判断题，网页只对选择题渲染 option_list。
+    if (Number(ask.display) === 3) line('选项：', options.map(o => `${o.option}.${plainText(o.content)}`).join('   '));
+    else line('选项：', options.map(o => `${o.option}.${clip(plainText(o.content), 14)}`).join('  '));
+  }
+  line('学生答案：', answerText(ask.answer), t.good);
+  const right = Array.isArray(ask.rightAnswer) && ask.rightAnswer.length
+    ? ask.rightAnswer
+    : options.filter(o => Number(o.is_right) === 1).map(o => Number(ask.display) === 3 ? (o.option === 'A' ? '正确' : '错误') : o.option);
+  line('正确答案：', answerText(right.length ? right : undefined), t.amber);
+  if (ask.parse) line('解析：', plainText(ask.parse), t.dim);
+  put(height - 4, '↑↓ 逐题 · Esc 返回 · 结果来自 /tea/test/teaching/object/stu/detail/', t.muted);
+  put(height - 3, app.message, t.good);
+  put(height - 2, '证据等级：静态前端证据，无真实抓包样本', t.muted);
+  put(height - 1, `Coral ${app.theme} · 学生作答`, t.muted);
+  drawAccountPicker(app, canvas, t, width);
+  return canvas.output();
+}
+
+// 推送批改：网页 /correct_list?pageType=4 的只读视图，列出逐题逐问批改状态。
+function renderSmartPushCorrection(app, canvas, t, x, width, height) {
+  const view = app.smartPushCorrection;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, y, width - x - 1, 1, t.bg);
+    canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  };
+  put(1, `5G 高效课堂 / 个性推送批改`, t.accent, true);
+  put(2, clip(`「${view.row.obj_name || view.row.id}」· ${app.pushTypeLabel(view.row.push_type)} · ${view.row.pushTime || ''} · Esc 返回`, contentWidth), t.dim);
+  if (view.grading) return renderPushGrading(app, canvas, t, x, width, height, view, put);
+  put(4, `题目 ${view.questions.length} 道 · 待批改 ${view.pending} 问 · 批改状态 ${view.data.correct_status ?? '-'}`, t.good);
+  put(5, ' 题号    题型          批改进度      审核进度', t.muted);
+  const visible = Math.max(1, height - 12);
+  const start = Math.max(0, Math.min(view.index - Math.floor(visible / 2), Math.max(0, view.questions.length - visible)));
+  view.questions.slice(start, start + visible).forEach((q, i) => {
+    const idx = start + i, active = idx === view.index;
+    const ask = (q.ask_list || [])[0] || {};
+    const correct = q.correct_info ? `${q.correct_info.complete_num ?? '-'}/${q.correct_info.all_num ?? '-'}` : '-';
+    const review = q.review_info && Number(q.review_info.all_num) ? `${q.review_info.complete_num ?? '-'}/${q.review_info.all_num}` : '—';
+    const status = ({ 0: '未批改', 1: '批改中', 2: '完成' })[Number(ask.correction_status)] || '-';
+    put(6 + i, `${active ? '›' : ' '} 第${padDisplay(q.q_no ?? '-', 5)} ${padDisplay(q.q_type_name || ask.display_name || '-', 14)}${padDisplay(correct, 14)}${review}  ${status}`, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: 6 + i, w: contentWidth, h: 1, action: 'push-correct-row', data: idx });
+  });
+  if (!view.questions.length) put(6, app.busy ? '正在读取批改列表…' : '该推送暂无可批改题目', t.dim);
+  put(height - 4, '↑↓ 逐题 · Enter 进入批改 · r 刷新 · Esc 返回', t.muted);
+  put(height - 3, app.message, t.good);
+  put(height - 2, '接口：/tea/test/v2/push/correct/list/?per_id=', t.muted);
+  put(height - 1, `Coral ${app.theme} · 推送批改`, t.muted);
+  drawAccountPicker(app, canvas, t, width);
+  return canvas.output();
+}
+
+// 逐题批改：左侧学生列表（全部/未批/待审/已审），右侧题干、正确答案与学生作答。
+function renderPushGrading(app, canvas, t, x, width, height, view, put) {
+  const grading = view.grading;
+  const contentWidth = canvas.width - x - 2;
+  const tabs = ['全部', '未批', '待审', '已审'];
+  let tabX = x;
+  tabs.forEach((label, i) => {
+    const shown = `[${label}]`;
+    canvas.text(tabX, 4, shown, Number(grading.tab) === i ? t.accent : t.dim, null, Number(grading.tab) === i);
+    app.hits.push({ x: tabX, y: 4, w: textWidth(shown), h: 1, action: 'push-grade-tab', data: i });
+    tabX += textWidth(shown) + 2;
+  });
+  const question = grading.question;
+  const ask = grading.ask;
+  const list = app.pushGradingList(grading);
+  const active = list[grading.index];
+  // 左栏学生花名册，右栏题干与判定。
+  const leftWidth = contentWidth >= 86 ? 30 : 22;
+  const rightX = x + leftWidth + 2;
+  const rightWidth = contentWidth - leftWidth - 2;
+  put(6, `第${question.q_no ?? '-'}题【${question.q_type_name || ask.display_name || '-'}】${Number(question.ask_score) ? `满分 ${question.ask_score} 分` : '无分值 · 按百分比'} · 学生 ${list.length} 名`, t.fg, true);
+  const rows = Math.max(1, height - 14);
+  const start = Math.max(0, Math.min(grading.index - Math.floor(rows / 2), Math.max(0, list.length - rows)));
+  list.slice(start, start + rows).forEach((stu, i) => {
+    const idx = start + i, selected = idx === grading.index;
+    const done = app.pushGraded(stu);
+    const tag = stu.isSubmitting ? '存' : Number(stu.current_status) === 2 ? 'AI' : Number(stu.current_status) === 3 ? '审' : Number(stu.back_status) === 2 ? '补' : '';
+    const line = `${selected ? '›' : ' '} ${padDisplay(stu.stu_name || String(stu.stu_id || ''), Math.max(8, leftWidth - 10))}${tag} ${done ? '已批' : '未批'}`;
+    canvas.fill(x, 8 + i, leftWidth, 1, t.bg);
+    canvas.text(x, 8 + i, clip(line, leftWidth), selected ? t.accent : done ? t.muted : t.fg, null, selected, leftWidth);
+    app.hits.push({ x, y: 8 + i, w: leftWidth, h: 1, action: 'push-grade-row', data: idx });
+  });
+  if (!list.length) put(8, '该分组暂无学生', t.dim);
+  // 右侧：题干、正确答案、学生答案、判定状态。
+  let y = 8;
+  const line = (label, value, fg = t.fg) => {
+    if (y >= height - 6) return;
+    canvas.fill(rightX, y, rightWidth, 1, t.bg);
+    canvas.text(rightX, y, clip(`${label}${value}`, rightWidth), fg, null, false, rightWidth);
+    y += 1;
+  };
+  line('题干：', plainText(ask.content || question.content) || '—');
+  const options = Array.isArray(ask.option_list) ? ask.option_list : [];
+  if (options.length) line('选项：', options.map(o => `${o.option}.${clip(plainText(o.content), 12)}`).join('  '));
+  const right = Array.isArray(ask.rightAnswer) && ask.rightAnswer.length
+    ? ask.rightAnswer
+    : Array.isArray(ask.right_answer) && ask.right_answer.length
+      ? ask.right_answer
+      : options.filter(o => Number(o.is_right) === 1).map(o => o.option);
+  line('正确答案：', answerText(right.length ? right : undefined), t.amber);
+  if (ask.parse) line('解析：', plainText(ask.parse), t.dim);
+  if (active) {
+    line('当前学生：', active.stu_name || active.stu_id, t.accent);
+    line('学生答案：', answerText(active.answer || active.user_answer || active.answer_new), t.good);
+    const status = ({ 0: '未批改', 1: '批改中', 2: '已批改' })[Number(active.correct_status)] || '-';
+    line('批改状态：', `${status} · 当前判定 ${({ 1: '答对', 2: '答错', 3: '半对' })[Number(active.result)] || '未判定'}`, t.dim);
+  }
+  if (grading.choosing) {
+    const options2 = app.pushHalfOptions(question.ask_score);
+    put(height - 6, options2.length
+      ? `半对分值：${options2.join(' ')} · 输入 ${grading.score || '_'} 后 Enter · Esc 取消`
+      : `半对正确率：1-99 · 输入 ${grading.score || '_'} 后 Enter · Esc 取消`, t.accent);
+  } else {
+    put(height - 6, '1 答对 · 2 答错 · 3 半对 · j/k 换学生 · Tab/[] 切分组 · Esc 返回题目', t.muted);
+  }
+  put(height - 5, app.pushGraded(active) ? '该学生已批改或待审核，不能重复批改' : (app.message || ''), app.pushGraded(active) ? t.amber : t.good);
+  put(height - 4, '接口：/tea/test/v2/push/correct/question/ · /tea/test/v2/push/correct/submit/', t.muted);
+  put(height - 3, '证据等级：静态前端证据，无真实抓包样本', t.muted);
+  put(height - 2, '批改结果会写回学生推送，需按 y 逐人确认', t.muted);
+  put(height - 1, `Coral ${app.theme} · 推送批改`, t.muted);
+  drawConfirmDialog(app, canvas, t, width);
+  drawAccountPicker(app, canvas, t, width);
   return canvas.output();
 }
 
