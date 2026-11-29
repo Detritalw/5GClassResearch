@@ -126,12 +126,20 @@ class App {
     this.moralEvaluateEdit = null;
     // 德育考评班级明细：从详情页的班级行下钻，只读。
     this.moralEvaluateClassDetail = null;
+    // 导出表格：网页 export_table 返回 JSON 预览数据，不是 XLSX 文件。
+    this.moralEvaluateExport = null;
     // 德育考评列表筛选：类型 0 全部 / 1 日 / 2 周 / 3 月；日期默认近六个月（网页行为）。
     this.moralType = 0;
     this.moralPage = 1;
     this.moralPerPage = 10;
     this.moralBeginTime = '';
     this.moralEndTime = '';
+    // 站内通知：网页 header-section 的未读分组（msg_type 1 报错资源 / 2 吉仔批改），列表走 /msg/all/。
+    this.noticeType = 1;
+    this.noticePage = 1;
+    this.noticePerPage = 20;
+    this.noticeIndex = 0;
+    this.noticeDetail = null;
     // 账号切换：本机保存的多个登录账号，U 打开；添加账号会进入登录界面。
     this.accountPicker = null;
     this.exitOutcome = null;
@@ -255,6 +263,30 @@ class App {
   get className() { return [...this.store.classes.keys()][this.classIndex]; }
   get subject() { return this.store.subjects[this.subjectIndex] || '暂无学科'; }
   get students() { return this.store.classes.get(this.className) || []; }
+  get noticeBadge() { return this.features?.msgUnreadTotal || 0; }
+  get noticeRows() { return this.features?.msgList || []; }
+
+  // 通知分组来自 /msg/unread/ 的 unread 数组；接口暂时为空时用 HAR 观察到的两个固定分组兜底。
+  noticeTabs() {
+    const groups = this.features?.msgUnread || [];
+    if (groups.length) {
+      return groups.map(group => ({
+        id: Number(group.id) || 0,
+        title: group.title || `分组 ${group.id}`,
+        unread: Array.isArray(group.children) ? group.children.length : 0,
+      })).filter(tab => tab.id > 0);
+    }
+    return [{ id: 1, title: '报错资源', unread: 0 }, { id: 2, title: '吉仔批改', unread: 0 }];
+  }
+
+  noticeTabTitle(id) {
+    return this.noticeTabs().find(tab => tab.id === Number(id))?.title || `分组 ${id}`;
+  }
+
+  async loadNoticeBadge() {
+    if (!this.live || !this.features) return;
+    try { await this.features.loadMsgUnread(); } catch { /* 未读角标失败不影响当前页面 */ }
+  }
 
   prepare(delta) {
     if (!this.students.length || (this.live && (!this.store.loaded || this.store.client.expired || this.store.uncertain))) {
@@ -482,9 +514,33 @@ class App {
       if (hit?.action === 'main-tab') return this.openMainTab(hit.data);
       if (hit?.action === 'moral-eval-row') { if (this.moralEvaluateEdit) this.moralEvaluateEdit.classIndex = hit.data; }
       if (hit?.action === 'moral-eval-class-row' && this.moralEvaluateDetail) { this.moralEvaluateDetail.index = hit.data; return true; }
+      if (hit?.action === 'moral-export-row' && this.moralEvaluateExport) { this.moralEvaluateExport.index = hit.data; return true; }
       if (hit?.action === 'browse-row') { if (this.rosterTool) { if (this.rosterTool.importPicker) this.rosterTool.importPicker[this.rosterTool.importPicker.field === 'grade' ? 'gradeIndex' : 'classIndex'] = hit.data; else this.rosterTool.index = hit.data; } else this.browseIndex = hit.data; }
       if (hit?.action === 'browse-back') { this.page = 'score'; this.message = '返回学生评分'; }
       if (hit?.action === 'browse-key') return this.handle(hit.data, {});
+      return true;
+    }
+    if (this.page === 'notice') {
+      if (this.busy) return true;
+      if (this.confirmAction) {
+        if (event.action !== 'click') return true;
+        const actionHit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
+        if (actionHit?.action === 'confirm-action') return this.handle('y');
+        if (actionHit?.action === 'cancel-action') return this.handle('n');
+        return true;
+      }
+      if (event.action !== 'click') {
+        const step = event.action === 'up' ? -1 : 1;
+        if (!this.noticeDetail) this.noticeIndex = Math.max(0, Math.min(this.noticeRows.length - 1, this.noticeIndex + step));
+        return true;
+      }
+      const hit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
+      if (hit?.action === 'notice-tab') return this.switchNoticeType(hit.data);
+      if (hit?.action === 'notice-row') { this.noticeIndex = hit.data; return this.openNoticeDetail(this.noticeRows[hit.data]); }
+      if (hit?.action === 'notice-key') return this.handleNotice(hit.data, {});
+      if (hit?.action === 'notice-back') { if (this.noticeDetail) this.noticeDetail = null; else this.page = 'score'; return true; }
+      if (hit?.action === 'account-open') return this.openAccountPicker();
+      if (hit?.action === 'main-tab') return this.openMainTab(hit.data);
       return true;
     }
     if (this.page === 'features') {
@@ -588,6 +644,13 @@ class App {
       this.clearHandoutFlow();
       this.page = 'browse'; this.browseIndex = 0; this.message = '教学资源浏览 · ↑↓ 选择 · 1-7 切换';
       return this.loadBrowsePage();
+    }
+    if (tab === 'notice') {
+      if (!this.live) { this.message = '站内通知仅能连接真实 API'; return true; }
+      this.page = 'notice';
+      this.noticeIndex = 0;
+      this.noticeDetail = null;
+      return this.loadNoticePage();
     }
     if (tab === 'workspace') {
       if (!this.live) { this.message = 'API 工作台仅能连接真实 API'; return true; }
@@ -816,13 +879,17 @@ class App {
     if ((str === 'U' || (str === 'u' && this.page !== 'browse')) && this.live) {
       return this.openAccountPicker();
     }
+    // 通知页自行处理 b（详情→列表）与 Esc；全局返回键跳过该页。
     if (str === 'b' && this.page === 'features' && this.featureDetail) { this.featureDetail = false; this.featureIndex = this.featureClassIndex; this.message = '返回综合评价列表'; return true; }
-    if (str === 'b' && this.page !== 'score' && !(this.page === 'features' && this.featurePage === 'classroom' && this.features?.classroomWorkspace && ['analysis', 'handout-detail'].includes(this.classroomView))) { this.page = 'score'; this.stopClassroomPolling(); this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
+    if (str === 'b' && this.page !== 'score' && this.page !== 'notice' && !(this.page === 'features' && this.featurePage === 'classroom' && this.features?.classroomWorkspace && ['analysis', 'handout-detail'].includes(this.classroomView))) { this.page = 'score'; this.stopClassroomPolling(); this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
     if (str === 'w' && this.live) { this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true; }
     // 考试页 f 是切换视图（我的班级/试卷/任务），其它页面 f 进入班级浏览。
     if (str === 'f' && this.live && !(this.page === 'browse' && this.browsePage === 'exams')) { this.page = 'features'; this.featurePage = 'classes'; this.featureDetail = false; this.featureIndex = 0; this.message = '班级与学生浏览 · 只读'; return this.loadFeaturePage(); }
     if (str === 'g' && this.page !== 'features' && !this.rosterTool) { this.page = 'browse'; this.browseIndex = 0; this.message = '教学资源浏览 · ↑↓ 选择 · 1-7 切换'; return this.loadBrowsePage(); }
     if (str === 'G' && this.live) return this.openRosterTools();
+    if (this.page === 'notice') return this.handleNotice(str, key);
+    // 窄终端不显示侧栏，用 N 直达通知页。
+    if (str === 'N' && this.live && this.page !== 'notice') return this.openMainTab('notice');
     if (this.page === 'features') return this.handleFeatures(str, key);
     if (this.page === 'browse') return this.handleBrowse(str, key);
     if (this.page === 'workspace') {
@@ -1077,6 +1144,15 @@ class App {
         const row = this.browseRows.find(item => Number(item.id) === Number(action.params.examId));
         if (row) row.display_notice = 1;
         this.message = `已短信通知「${action.params.clsName}」的发卷人试卷批改完成`;
+      } else if (action.type === 'notice-read-one') {
+        await this.features.markMsgRead({ id: action.id, isAll: false, msgType: action.msgType });
+        await this.features.loadMsgList({ msgType: this.noticeType, curPage: this.noticePage, perPage: this.noticePerPage });
+        this.noticeDetail = null;
+        this.message = `已标记已读 · 剩余未读 ${this.features.msgUnreadTotal} 条`;
+      } else if (action.type === 'notice-read-all') {
+        await this.features.markMsgRead({ id: 0, isAll: true, msgType: action.msgType });
+        await this.features.loadMsgList({ msgType: this.noticeType, curPage: this.noticePage, perPage: this.noticePerPage });
+        this.message = `「${this.noticeTabTitle(action.msgType)}」已全部标为已读 · 剩余未读 ${this.features.msgUnreadTotal} 条`;
       } else if (action.type === 'account-remove') {
         const removed = await this.accountsApi.removeAccount(action.uid);
         this.message = removed ? `已从本机移除账号 ${action.name}` : '账号已不存在';
@@ -1323,6 +1399,92 @@ class App {
     });
   }
 
+  // 站内通知列表：先取未读角标，再按当前 msg_type 拉取 /msg/all/。
+  async loadNoticePage() {
+    if (!this.features) return true;
+    const f = this.features;
+    return this.operation(async () => {
+      await f.loadMsgUnread();
+      const tabs = this.noticeTabs();
+      if (!tabs.some(tab => tab.id === this.noticeType) && tabs.length) this.noticeType = tabs[0].id;
+      const rows = await f.loadMsgList({ msgType: this.noticeType, curPage: this.noticePage, perPage: this.noticePerPage });
+      const meta = f.msgMeta || {};
+      this.noticeIndex = Math.min(this.noticeIndex, Math.max(0, rows.length - 1));
+      this.message = `${this.noticeTabTitle(this.noticeType)} ${meta.count ?? rows.length} 条 · 未读 ${f.msgUnreadTotal} 条 · 第 ${meta.curPage || this.noticePage}/${meta.numPages || 1} 页`;
+    });
+  }
+
+  // 分组切换：网页 el-tabs 只改 activeTab 后重取列表，这里同步保留第 1 页。
+  async switchNoticeType(id) {
+    if (Number(id) === this.noticeType) return true;
+    this.noticeType = Number(id);
+    this.noticePage = 1;
+    this.noticeIndex = 0;
+    return this.loadNoticePage();
+  }
+
+  async changeNoticePage(delta) {
+    const meta = this.features?.msgMeta;
+    const pages = Math.max(1, meta?.numPages || 1);
+    const next = Math.max(1, Math.min(pages, this.noticePage + delta));
+    if (next === this.noticePage) { this.message = delta < 0 ? '已是第一页' : '已是最后一页'; return true; }
+    this.noticePage = next;
+    this.noticeIndex = 0;
+    return this.loadNoticePage();
+  }
+
+  // 通知详情：HAR 里两条模板字段不同，1 报错资源有 subject/err_type/content/sponsor_user，2 吉仔批改有 q_num/correct_info。
+  // 读取时只展示接口已有字段；标记已读属于写操作，交给确认对话框。
+  openNoticeDetail(row = this.noticeRows[this.noticeIndex]) {
+    if (!row) { this.message = '请先选择通知'; return true; }
+    this.noticeDetail = { row, msgType: this.noticeType };
+    this.message = 'Enter/r 标记已读 · Esc 返回通知列表';
+    return true;
+  }
+
+  async handleNotice(str, key = {}) {
+    if (key.name === 'escape' && !this.noticeDetail) { this.page = 'score'; this.message = '返回学生评分'; return true; }
+    if (str === 'b' && !this.noticeDetail) { this.page = 'score'; this.message = '返回学生评分'; return true; }
+    if (str === 't') { this.theme = this.theme === 'dark' ? 'light' : 'dark'; return true; }
+    if (this.noticeDetail) {
+      if (key.name === 'escape' || str === 'b') { this.noticeDetail = null; this.message = '返回通知列表'; return true; }
+      if (str === 'r' || key.name === 'return' || key.name === 'enter') {
+        const { row, msgType } = this.noticeDetail;
+        this.confirmAction = { type: 'notice-read-one', id: Number(row.id) || 0, msgType };
+        this.message = `确认将「${this.noticeTitle(row, msgType)}」标记为已读？按 y 确认 / n 取消`;
+        return true;
+      }
+      return true;
+    }
+    if (key.name === 'r') return this.loadNoticePage();
+    if (key.name === 'up' || str === 'k') this.noticeIndex = Math.max(0, this.noticeIndex - 1);
+    else if (key.name === 'down' || str === 'j') this.noticeIndex = Math.min(Math.max(0, this.noticeRows.length - 1), this.noticeIndex + 1);
+    else if (key.name === 'return' || key.name === 'enter' || str === 'v') return this.openNoticeDetail();
+    else if (str === '1' || str === '2') { const tab = this.noticeTabs()[Number(str) - 1]; if (tab) return this.switchNoticeType(tab.id); }
+    else if (key.name === 'tab') {
+      const tabs = this.noticeTabs();
+      if (tabs.length) {
+        const at = tabs.findIndex(tab => tab.id === this.noticeType);
+        return this.switchNoticeType(tabs[(at + 1) % tabs.length].id);
+      }
+    }
+    else if (key.name === 'left' || str === '[') return this.changeNoticePage(-1);
+    else if (key.name === 'right' || str === ']') return this.changeNoticePage(1);
+    else if (str === 'a') {
+      const unread = this.noticeTabs().find(tab => tab.id === this.noticeType)?.unread || 0;
+      if (!unread) { this.message = '当前分组没有未读通知'; return true; }
+      this.confirmAction = { type: 'notice-read-all', msgType: this.noticeType, unread };
+      this.message = `确认将「${this.noticeTabTitle(this.noticeType)}」全部 ${unread} 条未读标为已读？按 y 确认 / n 取消`;
+      return true;
+    }
+    return true;
+  }
+
+  noticeTitle(row, msgType = this.noticeType) {
+    if (Number(msgType) === 1) return String(row.subject || '').replace(/<[^>]*>/g, '') || `通知 ${row.id}`;
+    return row.name || `通知 ${row.id}`;
+  }
+
   async loadBrowsePage() {
     if (!this.features) return true;
     const f = this.features;
@@ -1376,6 +1538,13 @@ class App {
   async handleBrowse(str, key = {}) {
     if (this.busy) return true;
     if (this.rosterTool) return this.handleRosterTool(str, key);
+    if (this.moralEvaluateExport) {
+      const view = this.moralEvaluateExport;
+      if (key.name === 'escape' || str === 'b' || str === 'x') { this.moralEvaluateExport = null; this.message = '返回考评详情'; return true; }
+      if (key.name === 'up' || str === 'k') view.index = Math.max(0, view.index - 1);
+      if (key.name === 'down' || str === 'j') view.index = Math.min(Math.max(0, view.info.classes.length - 1), view.index + 1);
+      return true;
+    }
     if (this.moralEvaluateClassDetail) {
       if (key.name === 'escape' || str === 'b') { this.moralEvaluateClassDetail = null; this.message = '返回考评详情'; return true; }
       return true;
@@ -1899,7 +2068,20 @@ class App {
     if (key.name === 'up' || str === 'k') { view.index = Math.max(0, view.index - 1); return true; }
     if (key.name === 'down' || str === 'j') { view.index = Math.min(Math.max(0, view.info.classes.length - 1), view.index + 1); return true; }
     if (str === 'v' || key.name === 'return' || key.name === 'enter') return this.openMoralEvaluateClassDetail();
+    if (str === 'x') return this.openMoralEvaluateExport();
     return true;
+  }
+
+  // 导出表格：网页 exportTable 拉 export_table 后在 templateView 里预览 JSON。
+  // 接口不带文件流，TUI 也只做只读预览，点击保存交给用户到网页处理。
+  async openMoralEvaluateExport() {
+    const view = this.moralEvaluateDetail;
+    if (!view?.info?.eid) { this.message = '请先打开考评详情'; return true; }
+    return this.operation(async () => {
+      const info = await this.features.loadMoralEvaluateExport(view.info.eid);
+      this.moralEvaluateExport = { info, index: 0 };
+      this.message = `导出预览 · ${info.name || view.info.eid} · ${info.classes.length} 班 · ${info.targets.length} 指标（JSON 预览，非 XLSX）`;
+    });
   }
 
   handleMoralEvaluateEdit(str, key = {}) {
@@ -3046,7 +3228,8 @@ class App {
       || this.moveChapterPicker || this.correctionView
       || this.taskEdit || this.examEdit || this.editResourcePicker || this.scoreEditor
       || this.moralEdit || this.moralTemplateEdit || this.moralSettingsEdit
-      || this.moralEvaluateEdit || this.moralEvaluateDetail || this.moralEvaluateClassDetail);
+      || this.moralEvaluateEdit || this.moralEvaluateDetail || this.moralEvaluateClassDetail
+      || this.moralEvaluateExport);
   }
 
   // 讲义发送对话框：网页 send_dialog 的三档收件（1 班级 / 2 小组 / 3 学生）。
@@ -4016,6 +4199,8 @@ class App {
   }
 
   async refresh(newClass = false) {
+    // 侧栏未读角标随评分页刷新一起更新；失败不影响评分。
+    this.loadNoticeBadge();
     return this.operation(async () => {
       this.store.loaded = false;
       this.history = false;

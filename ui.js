@@ -99,9 +99,12 @@ function drawSidebar(app, canvas, t, tools, height) {
   canvas.text(3, 1, '✦ 5G 课堂', t.accent, null, true);
   const navTabs = app.live ? [
     ['score', '学生评分'], ['classes', '班级/学生'], ['evaluation', '综合评价'],
-    ['classroom', '上课'], ['browse', '教学资源'], ['history', '评分记录'], ['workspace', 'API 工作台'],
+    ['classroom', '上课'], ['browse', '教学资源'], ['notice', app.noticeBadge ? `通知 (${app.noticeBadge})` : '通知'], ['history', '评分记录'], ['workspace', 'API 工作台'],
   ] : [['score', '学生评分'], ['history', '评分记录']];
   let navY = 3;
+  // 20 行是各页最低高度，侧栏共 8 个业务入口，默认排布会与班级/学科区重叠。
+  // 高度不足以放下完整区块时，压缩班级/学科列表为 1 行，保证每个入口都可点击。
+  const compact = height < 28;
   for (const [id, label] of navTabs) {
     const active = (id === 'score' && app.page === 'score' && !app.history) ||
       (id === 'history' && app.page === 'score' && app.history) ||
@@ -109,15 +112,19 @@ function drawSidebar(app, canvas, t, tools, height) {
       (id === 'evaluation' && app.page === 'features' && app.featurePage === 'evaluation') ||
       (id === 'classroom' && app.page === 'features' && app.featurePage === 'classroom') ||
       (id === 'browse' && app.page === 'browse') ||
+      (id === 'notice' && app.page === 'notice') ||
       (id === 'workspace' && app.page === 'workspace');
     if (active) canvas.fill(1, navY, 25, 1, t.select);
     canvas.text(2, navY, clip(`${active ? '›' : ' '} ${label}`, 23), active ? t.accent : t.dim, null, active);
     tools.hit(1, navY, 25, 'main-tab', id);
     navY += 1;
   }
-  canvas.text(3, navY + 1, '班级 ›  [c 切换]', t.muted);
-  const classY = navY + 2;
-  const classRows = Math.max(1, Math.min(3, Math.floor((height - classY - 8) / 2)));
+  const classLabelY = compact ? navY : navY + 1;
+  canvas.text(3, classLabelY, '班级 ›  [c 切换]', t.muted);
+  const classY = classLabelY + 1;
+  const classRows = compact
+    ? 1
+    : Math.max(1, Math.min(3, Math.floor((height - classY - 8) / 2)));
   const classStart = Math.max(0, app.classIndex - classRows + 1);
   [...app.store.classes.keys()].slice(classStart, classStart + classRows).forEach((name, visible) => {
     const index = classStart + visible, active = index === app.classIndex;
@@ -177,6 +184,81 @@ function renderWorkspace(app, width = 100, height = 30) {
   canvas.text(x, height - 3, app.message, t.good);
   if (app.catalogResult) canvas.text(x, height - 2, `结果：${clip(app.catalogResult.replace(/\\s+/g, ' '), width - x - 8)}`, t.dim);
   canvas.text(x, height - 1, '接口参数和调用证据：docs/全量接口目录.md · api-catalog.json', t.muted);
+  drawAccountPicker(app, canvas, t, width);
+  return canvas.output();
+}
+
+function renderNotice(app, width = 100, height = 30) {
+  app.hits = [];
+  app.classRegion = null;
+  app.subjectRegion = null;
+  const t = themes[app.theme], canvas = new Canvas(width, height, t);
+  if (width < 64 || height < 20) { canvas.text(1, 0, '请将终端放大至至少 64 列 × 20 行；按 q 退出。', t.accent); return canvas.output(); }
+  const sidebar = width >= 100 ? 28 : 0;
+  const tools = contentTools(app, canvas, t);
+  if (sidebar) drawSidebar(app, canvas, t, tools, height);
+  const x = sidebar + 2, contentWidth = canvas.width - x - 2;
+  const tabs = app.noticeTabs();
+  const activeTab = tabs.find(tab => tab.id === app.noticeType) || tabs[0] || { id: 1, title: '报错资源', unread: 0 };
+  canvas.text(x, 1, '5G 高效课堂 / 站内通知', t.accent, null, true);
+  canvas.text(x, 2, '未读 /msg/unread/ · 列表 /msg/all/ · 标已读会写服务端', t.dim);
+  let tabX = x;
+  tabs.forEach((tab, i) => {
+    const label = `[${i + 1} ${tab.title}${tab.unread ? `(${tab.unread})` : ''}]`;
+    if (tabX > x && tabX + textWidth(label) > x + contentWidth) return;
+    const shownLabel = clip(label, Math.max(0, x + contentWidth - tabX));
+    canvas.text(tabX, 4, shownLabel, tab.id === activeTab.id ? t.accent : t.dim, null, tab.id === activeTab.id);
+    app.hits.push({ x: tabX, y: 4, w: textWidth(shownLabel), h: 1, action: 'notice-tab', data: tab.id });
+    tabX += textWidth(label) + 2;
+  });
+  canvas.text(width - 20, 3, '[r 刷新]', t.accent);
+  app.hits.push({ x: width - 20, y: 3, w: 8, h: 1, action: 'notice-key', data: 'r' });
+  canvas.text(width - 12, 3, '[b 返回]', t.accent);
+  app.hits.push({ x: width - 12, y: 3, w: 8, h: 1, action: 'notice-back' });
+  if (app.noticeDetail) {
+    const { row } = app.noticeDetail;
+    canvas.text(x, 6, clip(`通知详情 · #${row.id} · ${app.noticeTabTitle(app.noticeType)}`, contentWidth), t.accent, null, true);
+    const lines = [];
+    if (app.noticeType === 1) {
+      if (row.subject) lines.push(`标题：${String(row.subject).replace(/<[^>]*>/g, '')}`);
+      if (row.time) lines.push(`时间：${row.time}`);
+      if (row.err_type !== undefined) lines.push(`报错类型：#${row.err_type}`);
+      if (row.content) lines.push(`内容：${String(row.content).replace(/<[^>]*>/g, '')}`);
+      if (row.sponsor_user) lines.push(`发起人：${row.sponsor_user}`);
+    } else {
+      if (row.name) lines.push(`名称：${row.name}`);
+      if (row.add_time) lines.push(`时间：${row.add_time}`);
+      if (row.q_num !== undefined) lines.push(`题目数量：${row.q_num} 道`);
+      if (Array.isArray(row.correct_info)) lines.push(`批改情况：${row.correct_info[0] ?? '-'}/${row.correct_info[1] ?? '-'}`);
+    }
+    lines.forEach((line, i) => canvas.text(x, 8 + i, clip(line, contentWidth), t.fg));
+    if (!lines.length) canvas.text(x, 8, '接口未返回可展示字段', t.dim);
+    canvas.text(x, height - 5, 'Enter/r 标记已读（需确认）· Esc/b 返回列表', t.dim, null, false, contentWidth);
+    canvas.text(x, height - 3, app.message, t.good, null, false, contentWidth);
+    drawConfirmDialog(app, canvas, t, width);
+    drawAccountPicker(app, canvas, t, width);
+    return canvas.output();
+  }
+  const rows = app.noticeRows;
+  const meta = app.features?.msgMeta;
+  const pages = Math.max(1, meta?.numPages || 1);
+  canvas.text(x, 6, `共 ${meta?.count ?? rows.length} 条 · 未读 ${app.features?.msgUnreadTotal || 0} 条 · 第 ${app.noticePage}/${pages} 页`, t.dim, null, false, contentWidth);
+  const visible = Math.max(1, height - 13);
+  const start = Math.max(0, Math.min(app.noticeIndex - Math.floor(visible / 2), Math.max(0, rows.length - visible)));
+  rows.slice(start, start + visible).forEach((row, i) => {
+    const idx = start + i, active = idx === app.noticeIndex;
+    const text = app.noticeType === 1
+      ? `${clip(String(row.subject || '').replace(/<[^>]*>/g, ''), Math.max(8, contentWidth - 42))}  ${row.time ? String(row.time).slice(5) : ''}  #${row.err_type ?? '-'}  ${clip(String(row.content || '').replace(/<[^>]*>/g, ''), 24)}`
+      : `${clip(String(row.name || ''), Math.max(8, contentWidth - 40))}  ${row.add_time || ''}  ${row.q_num ?? '-'} 道  ${Array.isArray(row.correct_info) ? `${row.correct_info[0] ?? '-'}/${row.correct_info[1] ?? '-'}` : '-'}`;
+    canvas.text(x, 8 + i, `${active ? '›' : ' '} ${text}`, active ? t.accent : t.fg, null, active, contentWidth);
+    app.hits.push({ x, y: 8 + i, w: contentWidth, h: 1, action: 'notice-row', data: idx });
+  });
+  if (!rows.length) canvas.text(x, 8, app.busy ? '正在读取…' : '当前分组暂无通知', t.dim);
+  canvas.text(x, height - 4, `↑↓ 选择 · Enter/v 详情 · ${tabs.map((tab, i) => `${i + 1} ${tab.title}`).join(' / ')} · a 全部已读`, t.dim, null, false, contentWidth);
+  canvas.text(x, height - 3, `[ ] 翻页 · ${app.message}`, t.good, null, false, contentWidth);
+  canvas.text(x, height - 2, '来源：HAR /msg/unread/ + 网页 header-section 的 MSG_ALL / MSG_READ', t.muted, null, false, contentWidth);
+  canvas.text(x, height - 1, `Coral ${app.theme} · 站内通知 · U 切换账号`, t.muted);
+  drawConfirmDialog(app, canvas, t, width);
   drawAccountPicker(app, canvas, t, width);
   return canvas.output();
 }
@@ -458,6 +540,34 @@ function renderMoralEvaluateEdit(app, canvas, t, x, contentWidth, height) {
   return canvas.output();
 }
 
+function renderMoralEvaluateExport(app, canvas, t, x, contentWidth, height) {
+  const { info, index } = app.moralEvaluateExport;
+  canvas.text(x, 6, clip(`导出预览 · ${info.name || info.eid} · JSON 表格（网页亦为预览，非 XLSX）`, contentWidth), t.accent, null, false, contentWidth);
+  if (info.desc) canvas.text(x, 7, clip(`说明：${info.desc}`, contentWidth), t.dim, null, false, contentWidth);
+  const top = 9;
+  const first = info.classes[index] || {};
+  const cells = info.targets.map(target => {
+    const value = first[`target_prop${target.target_id}`];
+    return `${target.target_name || target.target_id}=${value ?? '-'}`;
+  });
+  const head = info.targets.map(target => target.target_name || target.target_id).join(' | ');
+  canvas.text(x, top, clip(`指标：${head || '接口未返回指标'}`, contentWidth), t.dim, null, false, contentWidth);
+  const visible = Math.max(1, height - top - 6);
+  const start = Math.max(0, Math.min(index - Math.floor(visible / 2), Math.max(0, info.classes.length - visible)));
+  info.classes.slice(start, start + visible).forEach((cls, i) => {
+    const rowIndex = start + i;
+    const label = cls.cls_name || cls.grade_name || cls.cls_id;
+    const scores = info.targets.map(target => `${target.target_name || target.target_id}:${cls[`target_prop${target.target_id}`] ?? '-'}`).join('  ');
+    canvas.text(x, top + 2 + i, clip(`${rowIndex === index ? '›' : ' '} ${label}  ${scores}`, contentWidth), rowIndex === index ? t.accent : t.dim);
+    app.hits.push({ x, y: top + 2 + i, w: contentWidth, h: 1, action: 'moral-export-row', data: rowIndex });
+  });
+  if (!info.classes.length) canvas.text(x, top + 2, '接口未返回班级数据', t.dim);
+  if (first.cls_name) canvas.text(x, height - 6, clip(`当前班级：${cells.join('  ') || '-'}`, contentWidth), t.good, null, false, contentWidth);
+  canvas.text(x, height - 5, '↑↓ 选择班级 · Esc/b 返回考评详情 · 导出文件请在网页版保存', t.dim, null, false, contentWidth);
+  canvas.text(x, height - 3, app.message, t.good, null, false, contentWidth);
+  return canvas.output();
+}
+
 function renderMoralEvaluateDetail(app, canvas, t, x, contentWidth, height) {
   const { info, index } = app.moralEvaluateDetail;
   const typeLabel = { 1: '日考评', 2: '周汇总', 3: '月汇总' }[info.type] || '';
@@ -481,7 +591,7 @@ function renderMoralEvaluateDetail(app, canvas, t, x, contentWidth, height) {
     app.hits.push({ x, y: 11 + i, w: contentWidth, h: 1, action: 'moral-eval-class-row', data: rowIndex });
   });
   if (!info.classes.length) canvas.text(x, 11, '暂无班级数据', t.dim);
-  canvas.text(x, height - 5, '↑↓ 选择班级 · Enter/v 查看细项 · Esc/b 返回列表', t.dim, null, false, contentWidth);
+  canvas.text(x, height - 5, '↑↓ 选择班级 · Enter/v 查看细项 · x 导出预览 · Esc/b 返回列表', t.dim, null, false, contentWidth);
   canvas.text(x, height - 3, app.message, t.good, null, false, contentWidth);
   return canvas.output();
 }
@@ -714,6 +824,7 @@ function renderBrowse(app, width = 100, height = 30) {
     if (app.moralEdit) return renderMoralEdit(app, canvas, t, x, contentWidth, height);
     if (app.moralTemplateEdit) return renderMoralTemplateEdit(app, canvas, t, x, contentWidth, height);
     if (app.moralSettingsEdit) return renderMoralSettingsEdit(app, canvas, t, x, contentWidth, height);
+    if (app.moralEvaluateExport) return renderMoralEvaluateExport(app, canvas, t, x, contentWidth, height);
     if (app.moralEvaluateClassDetail) return renderMoralEvaluateClassDetail(app, canvas, t, x, contentWidth, height);
     if (app.moralEvaluateDetail) return renderMoralEvaluateDetail(app, canvas, t, x, contentWidth, height);
     if (app.moralEvaluateEdit) return renderMoralEvaluateEdit(app, canvas, t, x, contentWidth, height);
@@ -1824,6 +1935,7 @@ function renderCorrection(app, canvas, t, x, width, height) {
 }
 
 function render(app, width = 100, height = 30) {
+  if (app.page === 'notice') return renderNotice(app, width, height);
   if (app.page === 'features') return renderFeatures(app, width, height);
   if (app.page === 'browse') return renderBrowse(app, width, height);
   if (app.page === 'workspace') return renderWorkspace(app, width, height);
@@ -1889,7 +2001,7 @@ function render(app, width = 100, height = 30) {
   put(height - 6, `› ${app.message}`, t.dim);
   put(height - 5, '─'.repeat(contentWidth), t.border);
   put(height - 4, '↑↓ 移动  空格 选择  a 全选  + / - 加减分  2 / 3 加分', t.dim);
-  put(height - 3, 's 分数  h 明细  c 班级  Tab 学科  r 刷新  t 主题  U 账号  q 退出', t.muted);
+  put(height - 3, 's 分数  h 明细  c 班级  Tab 学科  r 刷新  t 主题  U 账号  N 通知  q 退出', t.muted);
   put(height - 2, `Coral ${app.theme} · Node.js · ${app.live ? '真实 API / 凭据仅存内存' : '测试数据'}`, t.muted);
 
   drawConfirmDialog(app, canvas, t, width);

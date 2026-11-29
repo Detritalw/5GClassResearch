@@ -42,6 +42,10 @@ class FeatureStore {
     this.lessonAnalysisDetail = null;
     this.moralEvaluations = [];
     this.moralMeta = null;
+    this.msgUnread = [];
+    this.msgUnreadTotal = 0;
+    this.msgList = [];
+    this.msgMeta = null;
     this.moralTemplates = [];
     this.moralPraiseWarn = [];
     this.moralSettings = null;
@@ -834,6 +838,21 @@ class FeatureStore {
     };
   }
 
+  // 导出表格：网页 AssessmentDetails.exportTable 调 export_table，再把
+  // (target_list, cls_list, e_name, desc) 交给 templateView 预览；接口返回 JSON，不是 XLSX 文件。
+  async loadMoralEvaluateExport(eid) {
+    if (!Number(eid)) throw new ApiError('请选择考评记录');
+    const data = await this.client.request('/moral/evaluate/export_table/', { params: { eid: Number(eid) } });
+    const info = data && typeof data === 'object' ? data : {};
+    return {
+      eid: Number(eid),
+      name: info.e_name || '',
+      desc: info.desc || '',
+      targets: Array.isArray(info.target_list) ? info.target_list : [],
+      classes: Array.isArray(info.cls_list) ? info.cls_list : [],
+    };
+  }
+
   async loadMoralEvaluateClassDetail(eid, clsId) {
     if (!Number(eid) || !Number(clsId)) throw new ApiError('请选择考评记录与班级');
     const data = await this.client.request('/moral/evaluate/cls_detail/', { params: { eid: Number(eid), cls_id: Number(clsId) } });
@@ -1129,6 +1148,40 @@ class FeatureStore {
   async notifyExamCorrector({ examId, name, clsName }) {
     if (!examId) throw new ApiError('请选择考试');
     return this.client.request('/tea/test/v2/send_message/', { body: { teacher_exam_id: examId, name: name || '', cls_name: clsName || '' } });
+  }
+
+  // 站内通知：HAR 抓到 GET /msg/unread/?stage_id=3 返回 unread:[{id:1,title:"报错资源",children:[]},{id:2,...}]。
+  // 网页 header-section 把每个分组 id 当作 msg_type，children 才是该分组的未读条目。
+  async loadMsgUnread({ stageId } = {}) {
+    const stage = stageId ?? await this.loadStage();
+    const data = await this.client.request('/msg/unread/', { params: { stage_id: stage } });
+    this.msgUnread = checkedArray(data, 'unread', '站内通知分组');
+    this.msgUnreadTotal = this.msgUnread.reduce((sum, group) => sum + (Array.isArray(group.children) ? group.children.length : 0), 0);
+    return this.msgUnread;
+  }
+
+  // 网页 notice_param 初值 msg_type=1/per_page=20/cur_page=1，请求时用当前页签覆盖 msg_type 并附 stage_id。
+  async loadMsgList({ msgType = 1, curPage = 1, perPage = 20, stageId } = {}) {
+    const stage = stageId ?? await this.loadStage();
+    const data = await this.client.request('/msg/all/', { params: { msg_type: msgType, per_page: perPage, cur_page: curPage, stage_id: stage } });
+    this.msgList = checkedArray(data, 'info_list', '通知列表');
+    const count = Number(data?.count) || 0;
+    this.msgMeta = {
+      msgType, count, curPage, perPage, stageId: stage,
+      numPages: count ? Math.max(1, Math.ceil(count / perPage)) : 1,
+    };
+    return this.msgList;
+  }
+
+  // 标记已读：网页 noticeOption 用 GET 写状态，成功后重取未读。
+  // id=0 + isAll 表示整组全标已读，服务端据此处理；不能当作无副作用的查询。
+  async markMsgRead({ id = 0, isAll = false, msgType = 1, stageId } = {}) {
+    const stage = stageId ?? await this.loadStage();
+    const result = await this.client.request('/msg/read/', {
+      params: { id: Number(id) || 0, is_all: isAll ? 1 : 0, msg_type: msgType, stage_id: stage },
+    });
+    await this.loadMsgUnread({ stageId: stage });
+    return result;
   }
 
   async loadOnlineStudents(lessonId) {

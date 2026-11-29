@@ -235,6 +235,11 @@ function moralEvaluateApp() {
         date: '2026-11-28', type: 1, sum_score: 2,
         target_list: [{ target_id: 100, target_name: '课堂', target_score: 0, is_node: 0, children: [{ target_id: 101, target_name: '发言', target_score: 5, is_node: 1, score: 2, target_desc: '积极', children: [] }] }],
       }; break;
+      case '/moral/evaluate/export_table/': data = {
+        e_name: '周考评', desc: '本周汇总',
+        target_list: [{ target_id: 101, target_name: '发言' }, { target_id: 102, target_name: '纪律' }],
+        cls_list: [{ cls_id: 20, cls_name: '一班', grade_name: '七年级', target_prop101: 2, target_prop102: 1 }, { cls_id: 21, cls_name: '二班', grade_name: '七年级', target_prop101: 0, target_prop102: 3 }],
+      }; break;
       case '/moral/evaluate/save/': data = {}; break;
       case '/tea/test/teaching/tea/info/': data = { id: 71, tea_id: 71 }; break;
       default: throw new Error(`unknown request ${url.pathname}`);
@@ -345,6 +350,31 @@ test('moral evaluate detail drills into class tree with cls_detail and Esc steps
   assert.ok(app.moralEvaluateDetail, 'Esc returns to detail, not list');
   await app.handle('', { name: 'escape' });
   assert.equal(app.moralEvaluateDetail, null);
+});
+
+test('moral evaluate export previews JSON table from export_table', async () => {
+  const { app, requests } = moralEvaluateApp();
+  await app.features.loadMoralEvaluations({ teaId: 71 });
+  await app.handle('v');
+  await app.handle('x');
+  const call = requests.find(item => item.url.pathname === '/moral/evaluate/export_table/');
+  assert.ok(call, 'export_table should be requested');
+  assert.equal(call.url.searchParams.get('eid'), '6');
+  assert.ok(app.moralEvaluateExport);
+  assert.equal(app.moralEvaluateExport.info.targets.length, 2);
+  assert.equal(app.moralEvaluateExport.info.classes.length, 2);
+  for (const [width, height] of [[64, 20], [80, 24], [120, 36]]) {
+    const lines = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '').split('\r\n');
+    assert.ok(lines.every(line => textWidth(line) <= width), `${width}x${height} export preview`);
+  }
+  const frame = app.render(100, 30).replace(/\x1b\[[0-9;]*m/g, '');
+  assert.match(frame, /本周汇总/);
+  assert.match(frame, /一班/);
+  await app.handle('j');
+  assert.equal(app.moralEvaluateExport.index, 1);
+  await app.handle('', { name: 'escape' });
+  assert.equal(app.moralEvaluateExport, null);
+  assert.ok(app.moralEvaluateDetail, 'Esc returns to evaluate detail');
 });
 
 test('moral evaluate detail renders class scores within terminal bounds', async () => {
