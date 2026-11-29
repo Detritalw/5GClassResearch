@@ -128,6 +128,22 @@ class App {
     this.moralEvaluateClassDetail = null;
     // 导出表格：网页 export_table 返回 JSON 预览数据，不是 XLSX 文件。
     this.moralEvaluateExport = null;
+    // 课堂录播：网页 ClassroomRecording，scope public/mine 两档，mine 另带评课与转码筛选。
+    this.recordedPage = 1;
+    this.recordedPerPage = 20;
+    this.recordedScope = 'public';
+    this.recordedGradeId = 0;
+    this.recordedSubjectId = 0;
+    this.recordedCourseType = 0;
+    this.recordedTeachingTag = '';
+    this.recordedIsReviewed = '';
+    this.recordedTranscodeStatus = '';
+    this.recordedKeyword = '';
+    this.recordedKeywordInput = null;
+    this.recordedTagInput = null;
+    this.recordedDetail = null;
+    this.recordedFilterPicker = null;
+    this.recordedRefreshTimer = null;
     // 德育考评列表筛选：类型 0 全部 / 1 日 / 2 周 / 3 月；日期默认近六个月（网页行为）。
     this.moralType = 0;
     this.moralPage = 1;
@@ -510,6 +526,13 @@ class App {
         return true;
       }
       if (hit?.action === 'handout-page') return this.changeHandoutPage(hit.data);
+      if (hit?.action === 'recorded-page') return this.changeRecordedPage(hit.data);
+      if (hit?.action === 'recorded-row') {
+        this.browseIndex = hit.data;
+        const row = this.browseRows[this.browseIndex];
+        if (row) { this.recordedDetail = { row, index: this.browseIndex }; this.message = '录播详情 · Enter/p 播放并计数 · d 删除（需确认） · Esc 返回'; }
+        return true;
+      }
       if (hit?.action === 'account-open') return this.openAccountPicker();
       if (hit?.action === 'main-tab') return this.openMainTab(hit.data);
       if (hit?.action === 'moral-eval-row') { if (this.moralEvaluateEdit) this.moralEvaluateEdit.classIndex = hit.data; }
@@ -642,7 +665,7 @@ class App {
     if (tab === 'browse') {
       if (!this.live) { this.message = '教学资源浏览仅能连接真实 API'; return true; }
       this.clearHandoutFlow();
-      this.page = 'browse'; this.browseIndex = 0; this.message = '教学资源浏览 · ↑↓ 选择 · 1-7 切换';
+      this.page = 'browse'; this.browseIndex = 0; this.message = '教学资源浏览 · ↑↓ 选择 · 1-9 切换';
       return this.loadBrowsePage();
     }
     if (tab === 'notice') {
@@ -881,11 +904,13 @@ class App {
     }
     // 通知页自行处理 b（详情→列表）与 Esc；全局返回键跳过该页。
     if (str === 'b' && this.page === 'features' && this.featureDetail) { this.featureDetail = false; this.featureIndex = this.featureClassIndex; this.message = '返回综合评价列表'; return true; }
+    // 录播详情/筛选/搜索输入层自行处理 b，避免直接跳回评分页。
+    if (str === 'b' && this.page === 'browse' && (this.recordedDetail || this.recordedFilterPicker || this.recordedKeywordInput !== null || this.recordedTagInput !== null)) return this.handleBrowse(str, key);
     if (str === 'b' && this.page !== 'score' && this.page !== 'notice' && !(this.page === 'features' && this.featurePage === 'classroom' && this.features?.classroomWorkspace && ['analysis', 'handout-detail'].includes(this.classroomView))) { this.page = 'score'; this.stopClassroomPolling(); this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
     if (str === 'w' && this.live) { this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true; }
     // 考试页 f 是切换视图（我的班级/试卷/任务），其它页面 f 进入班级浏览。
     if (str === 'f' && this.live && !(this.page === 'browse' && this.browsePage === 'exams')) { this.page = 'features'; this.featurePage = 'classes'; this.featureDetail = false; this.featureIndex = 0; this.message = '班级与学生浏览 · 只读'; return this.loadFeaturePage(); }
-    if (str === 'g' && this.page !== 'features' && !this.rosterTool) { this.page = 'browse'; this.browseIndex = 0; this.message = '教学资源浏览 · ↑↓ 选择 · 1-7 切换'; return this.loadBrowsePage(); }
+    if (str === 'g' && this.page !== 'features' && !this.rosterTool) { this.page = 'browse'; this.browseIndex = 0; this.message = '教学资源浏览 · ↑↓ 选择 · 1-9 切换'; return this.loadBrowsePage(); }
     if (str === 'G' && this.live) return this.openRosterTools();
     if (this.page === 'notice') return this.handleNotice(str, key);
     // 窄终端不显示侧栏，用 N 直达通知页。
@@ -1095,6 +1120,12 @@ class App {
         await this.features.recallHandout(action.id);
         await this.reloadHandouts();
         this.message = '讲义已撤回，列表已刷新';
+      } else if (action.type === 'recorded-delete') {
+        await this.features.deleteRecordedCourse(action.videoId);
+        if (this.recordedDetail) this.recordedDetail = null;
+        if (this.features.recordedCourses.length === 1 && this.recordedPage > 1) this.recordedPage -= 1;
+        await this.loadBrowsePage();
+        this.message = '录播视频已删除，列表已刷新';
       } else if (action.type === 'handout-send') {
         await this.features.sendHandout(action.params);
         this.message = `讲义已发送至 ${action.params.classList.length} 个班级`;
@@ -1188,6 +1219,161 @@ class App {
     return this.loadBrowsePage();
   }
 
+  async changeRecordedPage(delta) {
+    const meta = this.features?.recordedMeta;
+    const pages = Math.max(1, meta?.numPages || 1);
+    const next = Math.max(1, Math.min(pages, this.recordedPage + delta));
+    if (next === this.recordedPage) { this.message = delta < 0 ? '已是第一页' : '已是最后一页'; return true; }
+    this.recordedPage = next;
+    this.browseIndex = 0;
+    return this.loadBrowsePage();
+  }
+
+  // 网页 resetFilters：六个筛选项全部清空后重新查询。
+  resetRecordedFilters() {
+    this.recordedGradeId = 0;
+    this.recordedSubjectId = 0;
+    this.recordedCourseType = 0;
+    this.recordedTeachingTag = '';
+    this.recordedIsReviewed = '';
+    this.recordedTranscodeStatus = '';
+    this.recordedKeyword = '';
+    this.recordedPage = 1;
+    this.browseIndex = 0;
+    return this.loadBrowsePage();
+  }
+
+  // 网页在 my_transcoding_count>0 时 20 秒后重取列表；这里用单次定时器跟随当前页。
+  armRecordedRefresh() {
+    if (this.recordedRefreshTimer) clearTimeout(this.recordedRefreshTimer);
+    this.recordedRefreshTimer = null;
+    const pending = Number(this.features?.recordedMeta?.myTranscodingCount) || 0;
+    if (!pending || this.page !== 'browse' || this.browsePage !== 'recorded' || !this.live) return;
+    this.recordedRefreshTimer = setTimeout(() => {
+      this.recordedRefreshTimer = null;
+      if (this.page !== 'browse' || this.browsePage !== 'recorded' || this.busy) return;
+      this.loadBrowsePage().catch(error => { this.message = `录播转码状态刷新失败：${error.message}`; }).finally(() => this.onChange());
+    }, 20000);
+    this.recordedRefreshTimer.unref?.();
+  }
+
+  // 网页 canDeleteRecording：upload_status 0/3/4 可删；2（已完成）仅在转码失败，
+  // 或转码完成但未评课时可删；其余（转码中、已评课）网页不提供删除。
+  canDeleteRecorded(row) {
+    const upload = Number(row?.upload_status);
+    const transcode = Number(row?.transcode_status);
+    const reviewed = Number(row?.is_reviewed) === 1;
+    if ([0, 3, 4].includes(upload)) return true;
+    if (upload === 2) return transcode === 4 || (transcode === 3 && !reviewed);
+    return false;
+  }
+
+  async playRecorded(row) {
+    if (!this.live) { this.message = '测试模式不能上报播放'; return true; }
+    const ready = Number(row.transcode_status) === 3 && row.video_url;
+    if (!ready) { this.message = `该录播尚未可播放：${row.transcode_status_name || { 0: '待转码', 1: '排队中', 2: '转码中', 4: '转码失败' }[Number(row.transcode_status)] || '处理中'}`; return true; }
+    return this.operation(async () => {
+      const count = await this.features.countRecordedView(Number(row.id));
+      row.view_count = count;
+      this.openExternal(row.video_url);
+      this.message = `已打开录播视频并上报观看（${count} 次观看）；如未打开请手动复制链接`;
+    });
+  }
+
+  // 筛选面板：网页 filter-bar 的年级/学科/课堂类型；我的录播另有评课与转码筛选。
+  // 终端用一份可循环的列表，↑↓ 选项，Enter 应用后重载。
+  openRecordedFilters() {
+    if (this.recordedFilterPicker) { this.recordedFilterPicker = null; return true; }
+    return this.operation(async () => {
+      await this.features.loadRecordedOptions();
+      const grades = this.features.recordedGrades, subjects = this.features.recordedSubjects;
+      const fields = [
+        { field: 'grade', label: '年级', options: [{ id: 0, name: '全部年级' }, ...grades.map(g => ({ id: g.id, name: g.name }))] },
+        { field: 'subject', label: '学科', options: [{ id: 0, name: '全部学科' }, ...subjects.map(s => ({ id: s.id, name: s.name }))] },
+        { field: 'course', label: '课堂类型', options: [{ id: 0, name: '全部类型' }, { id: 1, name: '常态课' }, { id: 2, name: '公开课' }, { id: 3, name: '示范课' }, { id: 4, name: '教研课' }] },
+      ];
+      // 网页仅在「我的录播」页签渲染评课状态与处理结果下拉，选项值保持原始枚举。
+      if (this.recordedScope === 'mine') {
+        fields.push({ field: 'review', label: '评课状态', options: [{ id: '', name: '全部状态' }, { id: 1, name: '已评课' }, { id: 0, name: '待评课' }] });
+        fields.push({ field: 'transcode', label: '处理结果', options: [{ id: '', name: '全部结果' }, { id: 1, name: '排队中' }, { id: 2, name: '转码中' }, { id: 3, name: '转码成功' }, { id: 4, name: '转码失败' }] });
+      }
+      const picker = {
+        fields, fieldIndex: 0, optionIndex: 0,
+        gradeId: this.recordedGradeId, subjectId: this.recordedSubjectId, courseType: this.recordedCourseType,
+        isReviewed: this.recordedIsReviewed, transcodeStatus: this.recordedTranscodeStatus,
+      };
+      picker.optionIndex = this.recordedOptionIndex(picker, fields[0]);
+      this.recordedFilterPicker = picker;
+      this.message = '筛选课堂录播 · Tab/←→ 切字段 · ↑↓ 选选项 · 空格确认 · Enter 应用 · Esc 取消';
+    });
+  }
+
+  // 打开筛选面板时定位到当前已选值，避免每次都从「全部」开始翻。
+  recordedOptionIndex(picker, field) {
+    const selected = {
+      grade: picker.gradeId, subject: picker.subjectId, course: picker.courseType,
+      review: picker.isReviewed, transcode: picker.transcodeStatus,
+    }[field.field];
+    const index = field.options.findIndex(option => String(option.id) === String(selected ?? ''));
+    return index > 0 ? index : 0;
+  }
+
+  handleRecordedFilters(str, key = {}) {
+    const picker = this.recordedFilterPicker;
+    if (!picker) return true;
+    const current = picker.fields[picker.fieldIndex];
+    if (key.name === 'escape') { this.recordedFilterPicker = null; this.message = '已取消筛选'; return true; }
+    if (key.name === 'tab' || key.name === 'left' || key.name === 'right' || str === '[' || str === ']') {
+      const backwards = key.name === 'left' || str === '[' || (key.name === 'tab' && key.shift);
+      const step = backwards ? picker.fields.length - 1 : 1;
+      picker.fieldIndex = (picker.fieldIndex + step) % picker.fields.length;
+      picker.optionIndex = this.recordedOptionIndex(picker, picker.fields[picker.fieldIndex]);
+      return true;
+    }
+    if (key.name === 'up' || str === 'k') picker.optionIndex = (picker.optionIndex + current.options.length - 1) % current.options.length;
+    else if (key.name === 'down' || str === 'j') picker.optionIndex = (picker.optionIndex + 1) % current.options.length;
+    else if (str === ' ') {
+      const value = current.options[picker.optionIndex].id;
+      const target = { grade: 'gradeId', subject: 'subjectId', course: 'courseType', review: 'isReviewed', transcode: 'transcodeStatus' }[current.field];
+      if (target) picker[target] = value;
+    } else if (key.name === 'return' || key.name === 'enter') {
+      const { gradeId, subjectId, courseType, isReviewed, transcodeStatus } = picker;
+      this.recordedGradeId = gradeId; this.recordedSubjectId = subjectId; this.recordedCourseType = courseType;
+      this.recordedIsReviewed = isReviewed ?? ''; this.recordedTranscodeStatus = transcodeStatus ?? '';
+      this.recordedFilterPicker = null;
+      this.recordedPage = 1;
+      this.browseIndex = 0;
+      return this.operation(async () => {
+        await this.loadBrowsePage();
+        const reviewLabel = isReviewed === 1 || isReviewed === '1' ? '已评课' : isReviewed === 0 || isReviewed === '0' ? '待评课' : '全部';
+        const transcodeLabel = { 1: '排队中', 2: '转码中', 3: '转码成功', 4: '转码失败' }[Number(transcodeStatus)] || '全部';
+        this.message = `筛选已应用：年级 ${gradeId || '全部'} · 学科 ${subjectId || '全部'} · 类型 ${courseType || '全部'} · 评课 ${reviewLabel} · 处理 ${transcodeLabel}`;
+      });
+    }
+    return true;
+  }
+
+  handleRecordedDetail(str, key = {}) {
+    const view = this.recordedDetail;
+    if (!view) return true;
+    if (key.name === 'escape' || str === 'b') { this.recordedDetail = null; this.message = '返回录播列表'; return true; }
+    if (key.name === 'return' || key.name === 'enter' || str === 'p') return this.playRecorded(view.row);
+    if (str === 'd') {
+      const row = view.row;
+      if (!this.canDeleteRecorded(row)) { this.message = '该录播已评课或转码状态不允许删除'; return true; }
+      this.confirmAction = { type: 'recorded-delete', videoId: Number(row.id), title: row.title || row.video_name || '' };
+      this.message = `确认删除录播「${row.title || row.video_name || row.id}」？删除后无法恢复，按 y 确认 / n 取消`;
+      return true;
+    }
+    if (str === 'c') {
+      const url = view.row.origin_file_url || view.row.video_url;
+      if (!url) this.message = '该录播没有可复制的链接';
+      else this.copyText(url);
+      return true;
+    }
+    return true;
+  }
+
   async changeListPage(kind, delta) {
     const meta = kind === 'tasks' ? this.features?.taskMeta : this.features?.examMeta;
     const pageKey = kind === 'tasks' ? 'taskPage' : 'examPage';
@@ -1218,6 +1404,7 @@ class App {
     if (this.browsePage === 'moral-templates') return f?.moralTemplates || [];
     if (this.browsePage === 'moral-praise') return f?.moralPraiseWarn || [];
     if (this.browsePage === 'moral-settings') return [];
+    if (this.browsePage === 'recorded') return f?.recordedCourses || [];
     return [];
   }
 
@@ -1532,12 +1719,42 @@ class App {
       } else if (this.browsePage === 'moral-templates') { await f.loadMoralTemplates(); this.message = `德育模板 ${f.moralTemplates.length} 项`; }
       else if (this.browsePage === 'moral-praise') { await f.loadMoralPraiseWarn(); this.message = `表扬警示 ${f.moralPraiseWarn.length} 条`; }
       else if (this.browsePage === 'moral-settings') { await f.loadMoralSettings(); this.message = '德育设置已读取'; }
+      else if (this.browsePage === 'recorded') {
+        await f.loadRecordedCourses({
+          scope: this.recordedScope, page: this.recordedPage, pageSize: this.recordedPerPage,
+          gradeId: this.recordedGradeId, subjectId: this.recordedSubjectId,
+          courseType: this.recordedCourseType, teachingTag: this.recordedTeachingTag,
+          isReviewed: this.recordedIsReviewed, transcodeStatus: this.recordedTranscodeStatus,
+          keyword: this.recordedKeyword,
+        });
+        const meta = f.recordedMeta || {};
+        this.message = `课堂录播 ${meta.total ?? f.recordedCourses.length} 节 · ${this.recordedScope === 'mine' ? '我的录播' : '公开课堂'} · 第 ${meta.page || 1}/${meta.numPages || 1} 页`;
+        this.armRecordedRefresh();
+      }
     });
   }
 
   async handleBrowse(str, key = {}) {
     if (this.busy) return true;
     if (this.rosterTool) return this.handleRosterTool(str, key);
+    // 录播关键词与教学标签共用单行输入层；标签只在服务端 search() 时带上。
+    if (this.recordedKeywordInput !== null || this.recordedTagInput !== null) {
+      const isTag = this.recordedTagInput !== null;
+      const field = isTag ? 'recordedTagInput' : 'recordedKeywordInput';
+      const target = isTag ? 'recordedTeachingTag' : 'recordedKeyword';
+      if (this.browsePage !== 'recorded') { this.recordedKeywordInput = null; this.recordedTagInput = null; return true; }
+      if (key.name === 'escape') { this[field] = null; this.message = '已取消输入'; }
+      else if (key.name === 'return' || key.name === 'enter') {
+        this[target] = this[field].trim();
+        this[field] = null;
+        this.recordedPage = 1;
+        return this.loadBrowsePage();
+      } else if (key.name === 'backspace') this[field] = this[field].slice(0, -1);
+      else if (str && str.length === 1 && !/[\x00-\x1f\x7f]/.test(str) && this[field].length < (isTag ? 255 : 100)) this[field] += str;
+      return true;
+    }
+    if (this.recordedFilterPicker) return this.handleRecordedFilters(str, key);
+    if (this.recordedDetail) return this.handleRecordedDetail(str, key);
     if (this.moralEvaluateExport) {
       const view = this.moralEvaluateExport;
       if (key.name === 'escape' || str === 'b' || str === 'x') { this.moralEvaluateExport = null; this.message = '返回考评详情'; return true; }
@@ -1588,8 +1805,8 @@ class App {
     const cardPage = this.browsePage === 'tasks' || this.browsePage === 'exams';
     if (key.name === 'up' || (str === 'k' && !cardPage)) this.browseIndex = Math.max(0, this.browseIndex - 1);
     else if (key.name === 'down' || str === 'j') this.browseIndex = Math.min(Math.max(0, rows.length - 1), this.browseIndex + 1);
-    else if (['1', '2', '3', '4', '5', '6', '7', '8'].includes(str)) {
-      this.browsePage = ['', 'handouts', 'tasks', 'exams', 'lesson-analysis', 'moral', 'moral-templates', 'moral-praise', 'moral-settings'][Number(str)];
+    else if (['1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(str)) {
+      this.browsePage = ['', 'handouts', 'tasks', 'exams', 'lesson-analysis', 'moral', 'moral-templates', 'moral-praise', 'moral-settings', 'recorded'][Number(str)];
       return this.loadBrowsePage();
     }
     else if (str === 'r') return this.loadBrowsePage();
@@ -1600,6 +1817,26 @@ class App {
     else if (this.browsePage === 'tasks' && (key.name === 'right' || str === ']')) return this.changeListPage('tasks', 1);
     else if (this.browsePage === 'exams' && (key.name === 'left' || str === '[')) return this.changeListPage('exams', -1);
     else if (this.browsePage === 'exams' && (key.name === 'right' || str === ']')) return this.changeListPage('exams', 1);
+    else if (this.browsePage === 'recorded') {
+      const row = rows[this.browseIndex];
+      // 网页 ClassroomRecording：public/mine 两档 scope，进入即取列表。
+      if (str === 'v') { this.recordedScope = this.recordedScope === 'public' ? 'mine' : 'public'; this.recordedPage = 1; this.browseIndex = 0; return this.loadBrowsePage(); }
+      if (str === '/') { this.recordedKeywordInput = this.recordedKeyword; this.message = '输入课堂名称或教师关键词 · Enter 搜索 · Esc 取消'; return true; }
+      if (str === 'T') { this.recordedTagInput = this.recordedTeachingTag; this.message = '输入教学标签关键词 · Enter 搜索 · Esc 取消'; return true; }
+      if (str === 'R') return this.resetRecordedFilters();
+      if (str === 'F') return this.openRecordedFilters();
+      if (key.name === 'return' || key.name === 'enter') { if (!row) { this.message = '请先选择录播'; return true; } this.recordedDetail = { row, index: this.browseIndex }; this.message = '录播详情 · Enter/p 播放并计数 · d 删除（需确认） · Esc 返回'; return true; }
+      if (str === 'p') { if (!row) { this.message = '请先选择录播'; return true; } return this.playRecorded(row); }
+      if (str === 'd') {
+        if (!row) { this.message = '请先选择录播'; return true; }
+        if (!this.canDeleteRecorded(row)) { this.message = '该录播已评课或转码状态不允许删除，网页只允许删除未就绪或未评课的录播'; return true; }
+        this.confirmAction = { type: 'recorded-delete', videoId: Number(row.id), title: row.title || row.video_name || '' };
+        this.message = `确认删除录播「${row.title || row.video_name || row.id}」？删除后无法恢复，按 y 确认 / n 取消`;
+        return true;
+      }
+      if (key.name === 'left' || str === '[') return this.changeRecordedPage(-1);
+      if (key.name === 'right' || str === ']') return this.changeRecordedPage(1);
+    }
     else if (this.browsePage === 'tasks' && str === 'c') return this.openTaskChapterPicker();
     else if (this.browsePage === 'tasks' && str === 'v') {
       // 网页作业状态：3 全部 / 2 已截止 / 0,1 未截止。
@@ -3229,7 +3466,7 @@ class App {
       || this.taskEdit || this.examEdit || this.editResourcePicker || this.scoreEditor
       || this.moralEdit || this.moralTemplateEdit || this.moralSettingsEdit
       || this.moralEvaluateEdit || this.moralEvaluateDetail || this.moralEvaluateClassDetail
-      || this.moralEvaluateExport);
+      || this.moralEvaluateExport || this.recordedDetail || this.recordedFilterPicker);
   }
 
   // 讲义发送对话框：网页 send_dialog 的三档收件（1 班级 / 2 小组 / 3 学生）。

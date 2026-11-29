@@ -46,6 +46,10 @@ class FeatureStore {
     this.msgUnreadTotal = 0;
     this.msgList = [];
     this.msgMeta = null;
+    this.recordedCourses = [];
+    this.recordedMeta = null;
+    this.recordedGrades = [];
+    this.recordedSubjects = [];
     this.moralTemplates = [];
     this.moralPraiseWarn = [];
     this.moralSettings = null;
@@ -1182,6 +1186,83 @@ class FeatureStore {
     });
     await this.loadMsgUnread({ stageId: stage });
     return result;
+  }
+
+  // 课堂录播：网页 ClassroomRecording.loadList 构建 stage_id/scope/page/page_size
+  // 与筛选字段；mine 标签额外带 is_reviewed/transcode_status。空串通过 J 函数跳过。
+  // 读取 video_list/total/my_video_count/my_transcoding_count。
+  async loadRecordedCourses({
+    scope = 'public', page = 1, pageSize = 20, gradeId = 0, subjectId = 0,
+    courseType = 0, teachingTag = '', keyword = '', isReviewed = '', transcodeStatus = '', stageId,
+  } = {}) {
+    if (!['public', 'mine'].includes(scope)) throw new ApiError('录播范围无效');
+    const stage = stageId ?? await this.loadStage();
+    const params = {
+      stage_id: stage, scope, page: Number(page) || 1, page_size: Number(pageSize) || 20,
+      grade_id: Number(gradeId) || 0, subject_id: Number(subjectId) || 0,
+      course_type: Number(courseType) || 0, teaching_tag: String(teachingTag || '').trim(),
+      keyword: String(keyword || '').trim(),
+    };
+    // 网页 J 函数跳过空串：未选评课/转码筛选时不带这两个参数。
+    if (scope === 'mine') {
+      if (isReviewed !== '' && isReviewed !== null) params.is_reviewed = Number(isReviewed) ? 1 : 0;
+      if (transcodeStatus !== '' && transcodeStatus !== null) params.transcode_status = Number(transcodeStatus);
+    }
+    const data = await this.client.request('/tea/recorded-course/video/list/', { params });
+    this.recordedCourses = checkedArray(data, 'video_list', '课堂录播');
+    this.recordedMeta = {
+      scope, page: params.page, pageSize: params.page_size,
+      total: Number(data?.total) || 0,
+      myVideoCount: Number(data?.my_video_count) || 0,
+      myTranscodingCount: Number(data?.my_transcoding_count) || 0,
+      stageId: stage,
+      numPages: data?.total ? Math.max(1, Math.ceil(Number(data.total) / params.page_size)) : 1,
+    };
+    return this.recordedCourses;
+  }
+
+  // 年级/学科筛选：网页 loadOptions 并行取 COMMON_SCHOOL_GRADE/SUBJECT，
+  // 学科响应既可能是平铺项，也可能是 {stage_id, subject_list:[...]} 分组。
+  async loadRecordedOptions({ stageId } = {}) {
+    const stage = stageId ?? await this.loadStage();
+    const [grades, subjects] = await Promise.all([
+      this.client.request('/tea/test/common/school/grade/list/').catch(() => null),
+      this.client.request('/tea/test/common/school/subject/list/').catch(() => null),
+    ]);
+    const dedupe = list => {
+      const seen = new Set();
+      return list.filter(item => item && item.id && !seen.has(String(item.id)) && seen.add(String(item.id)));
+    };
+    const gradeRows = (grades?.grade_list || [])
+      .map(item => ({ id: Number(item.id) || 0, name: item.name || '', stageId: Number(item.stage_id) || 0 }))
+      .filter(item => item.id);
+    const stageGrades = stage ? gradeRows.filter(item => !item.stageId || item.stageId === Number(stage)) : [];
+    this.recordedGrades = dedupe(stageGrades.length ? stageGrades : gradeRows);
+    const subjectRows = [];
+    for (const group of subjects?.subject_list || []) {
+      const list = group?.subject_list || group?.list;
+      if (Array.isArray(list)) {
+        for (const item of list) subjectRows.push({ id: Number(item.id) || 0, name: item.name || '', stageId: Number(item.stage_id || group.stage_id) || 0 });
+      } else {
+        subjectRows.push({ id: Number(group.id) || 0, name: group.name || '', stageId: Number(group.stage_id) || 0 });
+      }
+    }
+    const filtered = stage ? subjectRows.filter(item => !item.stageId || item.stageId === Number(stage)) : subjectRows;
+    this.recordedSubjects = dedupe(filtered.length ? filtered : subjectRows);
+    return { grades: this.recordedGrades, subjects: this.recordedSubjects };
+  }
+
+  // 播放即计数：网页 handlePlayed 每个视频每次会话只上报一次，读取 view_count。
+  async countRecordedView(videoId) {
+    if (!videoId) throw new ApiError('请选择录播');
+    const data = await this.client.request('/tea/recorded-course/video/view/count/', { body: { video_id: Number(videoId) } });
+    return Number(data?.view_count) || 0;
+  }
+
+  // 删除：网页 confirmDeleteRecording 先按 canDeleteRecording 门控，再 POST {video_id}。
+  async deleteRecordedCourse(videoId) {
+    if (!videoId) throw new ApiError('请选择录播');
+    return this.client.request('/tea/recorded-course/video/delete/', { body: { video_id: Number(videoId) } });
   }
 
   async loadOnlineStudents(lessonId) {

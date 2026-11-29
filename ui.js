@@ -802,7 +802,8 @@ function renderBrowse(app, width = 100, height = 30) {
     ['moral-templates', '[6 模板]'], ['moral-praise', '[7 表扬警示]'],
   ];
   if (width >= 80) tabs.push(['moral-settings', '[8 设置]']);
-  const title = app.rosterTool ? '班级与学生' : ({ handouts: '讲义', tasks: '作业', exams: '考试', 'lesson-analysis': '课堂分析', moral: '德育考评', 'moral-templates': '德育模板', 'moral-praise': '表扬警示', 'moral-settings': '德育设置' }[app.browsePage] || '教学资源');
+  tabs.push(['recorded', '[9 录播]']);
+  const title = app.rosterTool ? '班级与学生' : ({ handouts: '讲义', tasks: '作业', exams: '考试', 'lesson-analysis': '课堂分析', moral: '德育考评', 'moral-templates': '德育模板', 'moral-praise': '表扬警示', 'moral-settings': '德育设置', recorded: '课堂录播' }[app.browsePage] || '教学资源');
   canvas.text(x, 1, `5G 高效课堂 / ${title}`, t.accent, null, true);
   canvas.text(x, 2, app.live ? '生产数据来自教师账号授权 API · 删除与保存操作需逐项确认' : '测试数据模式 · 不连接生产业务 API', t.dim);
   let tabX = x, tabY = 4;
@@ -820,6 +821,8 @@ function renderBrowse(app, width = 100, height = 30) {
   canvas.text(width - 12, 3, '[b 返回]', t.accent);
   // 账号面板打开时压在最上层，覆盖层暂时让位，关闭后回到原状态。
   if (!app.accountPicker) {
+    if (app.recordedDetail) return renderRecordedDetail(app, canvas, t, x, width, height);
+    if (app.recordedFilterPicker) return renderRecordedFilters(app, canvas, t, x, width, height);
     if (app.rosterTool) return renderRosterTool(app, canvas, t, x, contentWidth, height);
     if (app.moralEdit) return renderMoralEdit(app, canvas, t, x, contentWidth, height);
     if (app.moralTemplateEdit) return renderMoralTemplateEdit(app, canvas, t, x, contentWidth, height);
@@ -884,8 +887,25 @@ function renderBrowse(app, width = 100, height = 30) {
     drawAccountPicker(app, canvas, t, width);
     drawConfirmDialog(app, canvas, t, width);
     return canvas.output();
+  } else if (app.browsePage === 'recorded') {
+    const meta = app.features?.recordedMeta || {};
+    const scopeLabel = app.recordedScope === 'mine' ? '我的录播' : '公开课堂';
+    const gradeName = app.features?.recordedGrades?.find(g => Number(g.id) === Number(app.recordedGradeId))?.name || '全部年级';
+    const subjectName = app.features?.recordedSubjects?.find(s => Number(s.id) === Number(app.recordedSubjectId))?.name || '全部学科';
+    const typeLabel = { 0: '全部类型', 1: '常态课', 2: '公开课', 3: '示范课', 4: '教研课' }[Number(app.recordedCourseType)] || '全部类型';
+    const keyword = app.recordedKeywordInput !== null ? `${app.recordedKeywordInput}_` : (app.recordedKeyword || '—');
+    const tag = app.recordedTagInput !== null ? `${app.recordedTagInput}_` : (app.recordedTeachingTag || '—');
+    const mineExtra = app.recordedScope === 'mine'
+      ? ` · 评课 ${({ 1: '已评课', 0: '待评课' })[app.recordedIsReviewed] || '全部'} · 处理 ${({ 1: '排队中', 2: '转码中', 3: '转码成功', 4: '转码失败' })[Number(app.recordedTranscodeStatus)] || '全部'}`
+      : '';
+    canvas.text(x, 6, clip(`${scopeLabel} · ${gradeName} · ${subjectName} · ${typeLabel}${mineExtra} · 标签 ${tag} · 关键词 ${keyword}`, contentWidth), t.dim, null, false, contentWidth);
+    canvas.text(x, 7, clip('v 切换公开/我的 · F 筛选 · R 重置 · / 搜索 · T 标签 · p 播放并计数 · d 删除 · [ ] 翻页', contentWidth), t.muted, null, false, contentWidth);
+    renderRecordedCards(app, canvas, t, x, width, height, meta);
+    drawAccountPicker(app, canvas, t, width);
+    drawConfirmDialog(app, canvas, t, width);
+    return canvas.output();
   } else {
-    canvas.text(x, 6, 'r 刷新 · ↑↓ 选择 · 1-8 切换页面', t.dim);
+    canvas.text(x, 6, 'r 刷新 · ↑↓ 选择 · 1-9 切换页面', t.dim);
   }
   const rows = app.browseRows || [];
   // 德育考评多一行筛选提示（height-4），列表让出一行，避免与学生行重叠。
@@ -928,6 +948,162 @@ function renderBrowse(app, width = 100, height = 30) {
   else canvas.text(x, height - 3, app.message, t.good);
   canvas.text(x, height - 2, '来源：静态抓包研究的讲义/作业/考试/课堂分析/德育接口', t.muted);
   canvas.text(x, height - 1, `Coral ${app.theme} · 教学资源浏览`, t.muted);
+  drawAccountPicker(app, canvas, t, width);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+// 课堂录播卡片：网页 recording-card 展示封面时长、状态徽标、标题、教师年级学科、课堂类型与标签。
+function renderRecordedCards(app, canvas, t, x, width, height, meta) {
+  const rows = app.browseRows || [];
+  const contentWidth = canvas.width - x - 2;
+  const top = 9, bottom = height - 4;
+  if (!rows.length) {
+    canvas.text(x, top, app.busy ? '正在读取…' : '暂无符合条件的课堂录播。按 v 切换公开/我的 · F 调整筛选 · r 重试。', t.dim, null, false, contentWidth);
+  } else {
+    const cardH = 7, gap = 2;
+    const cols = contentWidth >= 96 ? 3 : contentWidth >= 64 ? 2 : 1;
+    const cardW = Math.floor((contentWidth - (cols - 1) * gap) / cols);
+    const cardRows = Math.max(1, Math.floor((bottom - top) / cardH));
+    const totalRows = Math.ceil(rows.length / cols);
+    const activeRow = Math.floor(app.browseIndex / cols);
+    let firstRow = Math.max(0, activeRow - cardRows + 1);
+    firstRow = Math.min(firstRow, Math.max(0, totalRows - cardRows));
+    const firstIndex = firstRow * cols;
+    const lastIndex = Math.min(rows.length, firstIndex + cardRows * cols);
+    for (let idx = firstIndex; idx < lastIndex; idx++) {
+      const slot = idx - firstIndex;
+      const cx = x + (slot % cols) * (cardW + gap);
+      const cy = top + Math.floor(slot / cols) * cardH;
+      renderRecordedCard(app, canvas, t, cx, cy, cardW, cardH, rows[idx], idx, idx === app.browseIndex);
+    }
+  }
+  const pages = Math.max(1, meta?.numPages || 1);
+  const page = meta?.page || app.recordedPage || 1;
+  const pageY = height - 4;
+  const prev = '[ ‹ 上一页 ]', next = '[ 下一页 › ]';
+  canvas.text(x, pageY, prev, page > 1 ? t.accent : t.muted);
+  canvas.text(x + 13, pageY, next, page < pages ? t.accent : t.muted);
+  canvas.text(x + 26, pageY, clip(`第 ${page}/${pages} 页 · 共 ${meta?.total ?? rows.length} 节 · 我的 ${meta?.myVideoCount ?? 0} 节 · 处理中 ${meta?.myTranscodingCount ?? 0}`, contentWidth - 26), t.muted, null, false, Math.max(0, contentWidth - 26));
+  if (page > 1) app.hits.push({ x, y: pageY, w: textWidth(prev), h: 1, action: 'recorded-page', data: -1 });
+  if (page < pages) app.hits.push({ x: x + 13, y: pageY, w: textWidth(next), h: 1, action: 'recorded-page', data: 1 });
+  canvas.text(x, height - 3, app.message, t.good, null, false, contentWidth);
+  canvas.text(x, height - 2, '录播卡片对应网页 classroom_recording：公开/我的两档、评课结果、播放计数 · Enter 详情', t.muted, null, false, contentWidth);
+  canvas.text(x, height - 1, `Coral ${app.theme} · 课堂录播 · U 切换账号`, t.muted);
+}
+
+function formatRecordedDuration(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  const pad = value => String(value).padStart(2, '0');
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+function formatRecordedSize(bytes) {
+  const size = Number(bytes) || 0;
+  if (!size) return '—';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const power = Math.min(Math.floor(Math.log(size) / Math.log(1024)), units.length - 1);
+  return `${(size / 1024 ** power).toFixed(power ? 2 : 0)} ${units[power]}`;
+}
+
+function recordedStatus(row) {
+  const transcode = Number(row.transcode_status);
+  if (transcode === 3) return (Number(row.view_count) || 0) + ' 次观看';
+  return row.transcode_status_name || { 0: '待转码', 1: '排队中', 2: '转码中', 4: '转码失败' }[transcode] || '处理中';
+}
+
+function renderRecordedCard(app, canvas, t, cx, cy, w, h, row, idx, active) {
+  const border = active ? t.accent : t.border;
+  canvas.fill(cx, cy, w, h, active ? t.select : t.bg);
+  canvas.text(cx, cy, `╭${'─'.repeat(Math.max(0, w - 2))}╮`, border);
+  for (let r = 1; r < h - 1; r++) {
+    canvas.text(cx, cy + r, '│', border);
+    canvas.text(cx + w - 1, cy + r, '│', border);
+  }
+  canvas.text(cx, cy + h - 1, `╰${'─'.repeat(Math.max(0, w - 2))}╯`, border);
+  const inner = w - 4;
+  const line = (r, text, fg, bold) => canvas.text(cx + 2, cy + r, clip(text, inner), fg, null, bold, inner);
+  const ready = Number(row.transcode_status) === 3;
+  const tags = Array.isArray(row.teaching_tag) ? row.teaching_tag : String(row.teaching_tag || '').split(/[,，、;；\n]/).filter(Boolean);
+  line(1, row.title || row.video_name || `录播 ${row.id}`, active ? t.accent : t.fg, true);
+  const scopeBadge = app.recordedScope === 'mine' ? (Number(row.is_public) === 1 ? '已公开' : '未公开') : (row.is_public === undefined ? '' : (Number(row.is_public) === 1 ? '已公开' : '未公开'));
+  line(2, `${formatRecordedDuration(row.duration)} · ${ready ? (row.video_spec || '1080P · MP4') : (row.transcode_status_name || '转码中')}${scopeBadge ? ` · ${scopeBadge}` : ''}`, ready ? t.good : t.dim);
+  line(3, `教师：${row.teacher_name || '-'} · ${row.grade_name || ''}${row.subject_name || ''}`, t.dim);
+  line(4, `类型：${row.course_type_name || '普通课'}${tags.length ? ` · 标签 ${tags.slice(0, 2).join('、')}` : ''}`, t.muted);
+  const badge = Number(row.is_reviewed) === 1 ? `评课 ${row.rating ? `${row.rating} 星` : '已完成'}` : (app.recordedScope === 'mine' ? '待评课' : recordedStatus(row));
+  line(5, `${badge} · 上传 ${row.upload_time || '-'}`, Number(row.is_reviewed) === 1 ? t.accent : t.muted);
+  app.hits.push({ x: cx, y: cy + 1, w: w, h: 4, action: 'recorded-row', data: idx });
+}
+
+function renderRecordedDetail(app, canvas, t, x, width, height) {
+  const { row } = app.recordedDetail;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, y, width - x - 1, 1, t.bg);
+    canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  };
+  const ready = Number(row.transcode_status) === 3 && row.video_url;
+  put(4, `录播详情 · ${row.title || row.video_name || row.id}`, t.accent, true);
+  put(6, `教师：${row.teacher_name || '-'} · 年级：${row.grade_name || '-'} · 学科：${row.subject_name || '-'}`, t.fg);
+  put(7, `课堂类型：${row.course_type_name || '普通课'} · 时长 ${formatRecordedDuration(row.duration)} · 大小 ${formatRecordedSize(row.transcoded_file_size)}`, t.dim);
+  put(8, `录制时间：${row.upload_time || '-'} · 状态：${row.transcode_status_name || recordedStatus(row)} · 观看 ${Number(row.view_count) || 0} 次`, t.dim);
+  const tags = Array.isArray(row.teaching_tag) ? row.teaching_tag : String(row.teaching_tag || '').split(/[,，、;；\n]/).filter(Boolean);
+  put(9, `教学标签：${tags.length ? tags.join('、') : '—'} · 评课：${Number(row.is_reviewed) === 1 ? '已评课' : '待评课'}`, t.dim);
+  // 评课结果：网页 review_list[0] 的 rating/review_text/review_user_name/review_time。
+  const review = (Array.isArray(row.review_list) ? row.review_list : [])[0] || null;
+  if (review) {
+    const stars = Number(review.rating) >= 1 && Number(review.rating) <= 5 ? '★'.repeat(Number(review.rating)) : '未评分';
+    put(11, `评课人：${review.review_user_name || '-'} · ${review.review_time || '-'} · ${stars}`, t.accent);
+    put(12, `评课意见：${(review.review_text || '暂无评课意见').replace(/<[^>]*>/g, '')}`, t.fg);
+    const attachments = Array.isArray(review.review_attachments) ? review.review_attachments : [];
+    if (attachments.length) put(13, `评课表附件 ${attachments.length} 份：${attachments.map(a => a.name || '未命名').slice(0, 3).join('、')}`, t.muted);
+  } else {
+    put(11, '评课结果：该录播待评课，暂无评课结果', t.dim);
+  }
+  put(15, ready ? '视频地址：' + clip(row.video_url, contentWidth - 5) : `播放状态：${recordedStatus(row)}，转码完成后可播放`, ready ? t.good : t.amber);
+  if (row.origin_file_url) put(16, '原始文件：' + clip(row.origin_file_url, contentWidth - 5), t.muted);
+  const deleteHint = app.canDeleteRecorded?.(row)
+    ? 'd 删除（需确认） · p 播放/计数 · c 复制链接 · Esc 返回'
+    : `该录播${Number(row.is_reviewed) === 1 ? '已评课' : '仍在转码'}，网页不提供删除 · p 播放/计数 · c 复制 · Esc 返回`;
+  put(18, deleteHint, t.muted);
+  put(height - 3, app.message, t.good);
+  drawAccountPicker(app, canvas, t, width);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+function renderRecordedFilters(app, canvas, t, x, width, height) {
+  const picker = app.recordedFilterPicker;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => {
+    canvas.fill(x, y, width - x - 1, 1, t.bg);
+    canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  };
+  put(4, '课堂录播 / 筛选', t.accent, true);
+  put(5, '网页 filter-bar：年级、学科、课堂类型；我的录播另有评课与转码筛选', t.muted);
+  let cursor = 7;
+  picker.fields.forEach((field, fieldIdx) => {
+    const active = fieldIdx === picker.fieldIndex;
+    const chosen = { grade: picker.gradeId, subject: picker.subjectId, course: picker.courseType, review: picker.isReviewed, transcode: picker.transcodeStatus }[field.field];
+    const current = field.options.find(option => String(option.id) === String(chosen ?? ''));
+    put(cursor, `${active ? '›' : ' '} ${field.label}：${current?.name || '全部'}`, active ? t.accent : t.fg, active);
+    cursor += 1;
+    if (active) {
+      const visible = Math.max(1, Math.min(field.options.length, height - cursor - 5));
+      const start = Math.max(0, Math.min(picker.optionIndex - Math.floor(visible / 2), field.options.length - visible));
+      field.options.slice(start, start + visible).forEach((option, i) => {
+        const idx = start + i;
+        const selected = String(option.id) === String(chosen ?? '');
+        put(cursor + i, `${idx === picker.optionIndex ? '›' : ' '} ${selected ? '●' : '○'} ${option.name}`, idx === picker.optionIndex ? t.accent : selected ? t.good : t.dim);
+      });
+      cursor += visible;
+    }
+  });
+  put(height - 3, 'Tab/←→ 切字段 · ↑↓ 选选项 · 空格选中 · Enter 应用 · Esc 取消', t.muted);
+  put(height - 2, app.message, t.good);
   drawAccountPicker(app, canvas, t, width);
   drawConfirmDialog(app, canvas, t, width);
   return canvas.output();
