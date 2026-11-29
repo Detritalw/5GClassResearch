@@ -1265,6 +1265,88 @@ class FeatureStore {
     return this.client.request('/tea/recorded-course/video/delete/', { body: { video_id: Number(videoId) } });
   }
 
+  // 上传链路（网页 UploadRecording + RecordedUploadTask）：先建任务拿到对象路径，
+  // 再取 STS 凭证，分片直传 OSS，最后按状态同步进度。
+  async createRecordedUpload({
+    title, gradeId, subjectId, courseType, teachingConcept = '',
+    originalFilename, originalFileSize, duration = 0, fileLastModified = 0,
+  } = {}) {
+    const name = String(title || '').trim();
+    if (!name) throw new ApiError('请输入课堂名称');
+    if (!Number(gradeId)) throw new ApiError('请选择年级');
+    if (!Number(subjectId)) throw new ApiError('请选择学科');
+    if (!Number(courseType)) throw new ApiError('请选择课堂类型');
+    const filename = String(originalFilename || '').trim();
+    const size = Number(originalFileSize) || 0;
+    if (!filename || size <= 0) throw new ApiError('录播文件信息无效');
+    const data = await this.client.request('/tea/recorded-course/video/create/', {
+      body: {
+        title: name,
+        grade_id: Number(gradeId),
+        subject_id: Number(subjectId),
+        course_type: Number(courseType),
+        teaching_concept: String(teachingConcept || '').trim(),
+        original_filename: filename,
+        original_file_size: size,
+        duration: Number(duration) || 0,
+        file_last_modified: Number(fileLastModified) || 0,
+      },
+    });
+    const videoId = Number(data?.video_id) || 0;
+    const taskId = Number(data?.task_id) || 0;
+    if (!videoId || !taskId || !data?.object_key) throw new ApiError('建任务响应缺少 video_id/task_id/object_key');
+    return {
+      videoId,
+      taskId,
+      objectKey: data.object_key,
+      partSize: Number(data.part_size) || 0,
+      status: Number(data.status) || 0,
+      progress: Number(data.progress) || 0,
+      checkpoint: data.checkpoint || null,
+    };
+  }
+
+  async fetchRecordedUploadCredentials(taskId) {
+    if (!taskId) throw new ApiError('缺少上传任务 ID');
+    const data = await this.client.request('/tea/recorded-course/video/oss/credentials/', { body: { task_id: Number(taskId) } });
+    if (!data?.accessKeyId || !data?.accessKeySecret || !data?.stsToken || !data?.endpoint || !data?.bucket) {
+      throw new ApiError('STS 凭证响应字段不完整');
+    }
+    return {
+      accessKeyId: data.accessKeyId,
+      accessKeySecret: data.accessKeySecret,
+      stsToken: data.stsToken,
+      endpoint: data.endpoint,
+      bucket: data.bucket,
+      objectKey: data.object_key || '',
+      videoId: Number(data.video_id) || 0,
+      partSize: Number(data.part_size) || 0,
+      progress: Number(data.progress) || 0,
+      status: Number(data.status) || 0,
+      checkpoint: data.checkpoint || null,
+    };
+  }
+
+  async syncRecordedUploadStatus({ taskId, status, uploadedSize = 0, uploadId = '', checkpoint = null, errorMessage = '' } = {}) {
+    if (!taskId) throw new ApiError('缺少上传任务 ID');
+    return this.client.request('/tea/recorded-course/video/upload/status/', {
+      body: {
+        task_id: Number(taskId),
+        status: Number(status),
+        uploaded_size: Math.max(0, Number(uploadedSize) || 0),
+        upload_id: uploadId || '',
+        checkpoint: checkpoint || null,
+        error_message: errorMessage || '',
+      },
+    });
+  }
+
+  // 本地断点持久化键与网页一致：recorded-course-video-upload:<school_id>:<uid>。
+  // 文件不落地，续传时必须重新选择同一路径。
+  recordedUploadKey() {
+    return `recorded-course-video-upload:${this.client.schoolId || 'school'}:${this.client.uid || 'user'}`;
+  }
+
   async loadOnlineStudents(lessonId) {
     if (!lessonId) throw new ApiError('课堂信息中缺少课堂 ID');
     const data = await this.client.request('/tea/test/inlesson/online/stu/list/', { params: { lesson_id: lessonId } });

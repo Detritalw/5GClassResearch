@@ -11,6 +11,7 @@ const sessionStore = require('./session-store');
 const { loadSession, saveSession, clearSession, loadAccounts, saveAccount, activateAccount, removeAccount } = sessionStore;
 const apiCatalog = require('./api-catalog.json').entries;
 const { FeatureStore } = require('./features');
+const { RecordedUploadTask, uploadStatePath } = require('./recorded-task');
 const { mouseInput, ENABLE_MOUSE, DISABLE_MOUSE } = require('./mouse');
 
 const signed = value => value >= 0 ? `+${value}` : String(value);
@@ -144,6 +145,11 @@ class App {
     this.recordedDetail = null;
     this.recordedFilterPicker = null;
     this.recordedRefreshTimer = null;
+    // 上传：网页 upload-recording 弹窗与后台任务状态机。
+    this.recordedUpload = null;
+    this.recordedUploadForm = null;
+    this.recordedUploadPanel = false;
+    this.recordedUploadFileInput = null;
     // 德育考评列表筛选：类型 0 全部 / 1 日 / 2 周 / 3 月；日期默认近六个月（网页行为）。
     this.moralType = 0;
     this.moralPage = 1;
@@ -527,6 +533,18 @@ class App {
       }
       if (hit?.action === 'handout-page') return this.changeHandoutPage(hit.data);
       if (hit?.action === 'recorded-page') return this.changeRecordedPage(hit.data);
+      // 上传表单与任务面板的鼠标命中：字段聚焦、提交、暂停/继续/取消。
+      if (hit?.action === 'recorded-upload-field' && this.recordedUploadForm) {
+        this.recordedUploadForm.field = hit.data;
+        return true;
+      }
+      if (hit?.action === 'recorded-upload-submit' && this.recordedUploadForm) {
+        this.recordedUploadForm.field = 'save';
+        return this.handleRecordedUploadForm('', { name: 'return' });
+      }
+      if (hit?.action === 'recorded-upload-action' && this.recordedUploadPanel) {
+        return this.handleRecordedUploadPanel(hit.data, {});
+      }
       if (hit?.action === 'recorded-row') {
         this.browseIndex = hit.data;
         const row = this.browseRows[this.browseIndex];
@@ -871,6 +889,12 @@ class App {
       if (str === 'n' || str === 'N' || key.name === 'escape') { this.confirmAction = null; this.message = '已取消操作。'; }
       return true;
     }
+    // 录播覆盖层与单行输入独占键盘：标题、路径里的 q/U/w/f/g 等字母不能触发全局快捷键。
+    if (this.page === 'browse' && (this.recordedDetail || this.recordedFilterPicker || this.recordedUploadForm || this.recordedUploadPanel || this.recordedKeywordInput !== null || this.recordedTagInput !== null || this.recordedUploadFileInput !== null)) {
+      const typing = this.recordedUploadForm || this.recordedKeywordInput !== null || this.recordedTagInput !== null || this.recordedUploadFileInput !== null;
+      if (!typing && (str === 'q' || str === 'Q')) { this.stopClassroomPolling(); return false; }
+      return this.handleBrowse(str, key);
+    }
     if (this.pending) {
       if (str === 'y' || str === 'Y') {
         const { ids, delta } = this.pending;
@@ -904,8 +928,6 @@ class App {
     }
     // 通知页自行处理 b（详情→列表）与 Esc；全局返回键跳过该页。
     if (str === 'b' && this.page === 'features' && this.featureDetail) { this.featureDetail = false; this.featureIndex = this.featureClassIndex; this.message = '返回综合评价列表'; return true; }
-    // 录播详情/筛选/搜索输入层自行处理 b，避免直接跳回评分页。
-    if (str === 'b' && this.page === 'browse' && (this.recordedDetail || this.recordedFilterPicker || this.recordedKeywordInput !== null || this.recordedTagInput !== null)) return this.handleBrowse(str, key);
     if (str === 'b' && this.page !== 'score' && this.page !== 'notice' && !(this.page === 'features' && this.featurePage === 'classroom' && this.features?.classroomWorkspace && ['analysis', 'handout-detail'].includes(this.classroomView))) { this.page = 'score'; this.stopClassroomPolling(); this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
     if (str === 'w' && this.live) { this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true; }
     // 考试页 f 是切换视图（我的班级/试卷/任务），其它页面 f 进入班级浏览。
@@ -1126,6 +1148,20 @@ class App {
         if (this.features.recordedCourses.length === 1 && this.recordedPage > 1) this.recordedPage -= 1;
         await this.loadBrowsePage();
         this.message = '录播视频已删除，列表已刷新';
+      } else if (action.type === 'recorded-upload-start') {
+        const task = await this.ensureRecordedUpload();
+        this.recordedUploadForm = null;
+        this.recordedUploadPanel = true;
+        this.message = '正在创建上传任务…';
+        task.start(action.form).catch(error => { this.message = `上传失败：${error.message}`; this.onChange?.(); });
+      } else if (action.type === 'recorded-upload-cancel') {
+        const task = this.recordedUpload;
+        if (!task) throw new Error('没有进行中的上传任务');
+        this.message = '正在取消上传并清理服务端文件…';
+        await task.cancel();
+        this.recordedUploadPanel = false;
+        await this.loadBrowsePage();
+        this.message = '上传已取消，录播文件已删除';
       } else if (action.type === 'handout-send') {
         await this.features.sendHandout(action.params);
         this.message = `讲义已发送至 ${action.params.classList.length} 个班级`;
@@ -1369,6 +1405,212 @@ class App {
       const url = view.row.origin_file_url || view.row.video_url;
       if (!url) this.message = '该录播没有可复制的链接';
       else this.copyText(url);
+      return true;
+    }
+    return true;
+  }
+
+  // ===== 上传录播：网页 upload-recording 弹窗 + RecordedUploadTask =====
+  // 终端无法弹出文件选择器，改为输入本地绝对路径；扩展名/空文件/20GB 上限在开始前校验。
+  async ensureRecordedUpload() {
+    if (this.recordedUpload) return this.recordedUpload;
+    const task = new RecordedUploadTask({
+      features: this.features,
+      stateFile: this.recordedUploadStateFile || uploadStatePath(),
+      // 复用当前会话客户端的 fetch：生产即全局 fetch，测试注入的模拟网络也直接生效。
+      fetchImpl: this.recordedUploadFetch || this.store?.client?.fetch || null,
+    });
+    await task.load();
+    task.subscribe((snapshot, event) => {
+      this.recordedUploadStatus = snapshot;
+      // 完成后网页关闭弹窗并刷新列表；终端同样收起面板并重取当前页。
+      if (event === 'paused' && snapshot) {
+        this.message = snapshot.needsFile
+          ? `上传已暂停；按 r 重新选择原视频「${snapshot.fileName}」后继续`
+          : `上传已暂停；按 r 从断点继续，按 c 取消任务`;
+      }
+      if (event === 'failed' && snapshot) this.message = `上传失败：${snapshot.error || '请稍后继续'}`;
+      if (event === 'complete') {
+        this.recordedUploadPanel = false;
+        const doneMessage = `「${snapshot?.title || '录播'}」上传完成，等待转码`;
+        this.message = doneMessage;
+        // 列表加载会覆盖 message，完成提示在刷新后再写回。
+        if (this.page === 'browse' && this.browsePage === 'recorded') this.loadBrowsePage().then(() => { this.message = doneMessage; this.onChange?.(); }).catch(() => {});
+      }
+      this.onChange?.();
+    });
+    this.recordedUpload = task;
+    this.recordedUploadStatus = task.snapshot();
+    return task;
+  }
+
+  async openRecordedUpload() {
+    if (this.recordedUploadForm) { this.recordedUploadForm = null; return true; }
+    if (this.recordedUploadPanel) { this.recordedUploadPanel = false; return true; }
+    return this.operation(async () => {
+      const task = await this.ensureRecordedUpload();
+      const pending = task.snapshot();
+      if (pending && pending.active) {
+        this.recordedUploadPanel = true;
+        this.message = `已有上传任务「${pending.title}」· ${pending.phaseLabel} · p 暂停 · r 继续 · c 取消`;
+        return;
+      }
+      await this.features.loadRecordedOptions();
+      this.recordedUploadForm = {
+        title: '', gradeId: 0, subjectId: 0, courseType: 1, teachingConcept: '',
+        filePath: '', field: 'filePath', gradeIndex: 0, subjectIndex: 0, courseIndex: 0, error: '',
+      };
+      this.message = '上传录播 · 输入视频绝对路径 · Tab 切换字段 · 选区用 ↑↓/←→ · Enter 到确认';
+    });
+  }
+
+  recordedUploadGrades() { return this.features?.recordedGrades || []; }
+  recordedUploadSubjects() {
+    const form = this.recordedUploadForm;
+    const subjects = this.features?.recordedSubjects || [];
+    const grade = this.recordedUploadGrades().find(item => Number(item.id) === Number(form?.gradeId));
+    if (!grade || !grade.stageId) return subjects;
+    const matched = subjects.filter(item => !item.stageId || Number(item.stageId) === Number(grade.stageId));
+    return matched.length ? matched : subjects;
+  }
+
+  recordedUploadFieldList() { return ['filePath', 'title', 'grade', 'subject', 'course', 'tags', 'save']; }
+
+  // 文件路径输入完成后：填表时自动补标题；续传时校验同名同大小同修改时间。
+  async applyRecordedUploadFile(filePath) {
+    const target = String(filePath || '').trim();
+    if (!target) { this.message = '文件路径为空'; return true; }
+    const form = this.recordedUploadForm;
+    if (form) {
+      const { inspectVideoFile } = require('./recorded-upload');
+      const info = await inspectVideoFile(target).catch(error => { this.message = error.message; return null; });
+      if (!info) return true;
+      form.filePath = info.path;
+      if (!form.title.trim()) form.title = info.name.replace(/\.[^.]+$/, '').slice(0, 100);
+      form.field = 'title';
+      form.error = '';
+      this.message = `已选择「${info.name}」（${(info.size / 1024 / 1024).toFixed(1)} MB）· Tab 继续填写`;
+      return true;
+    }
+    if (this.recordedUploadPanel && this.recordedUpload) {
+      this.recordedUpload.resume(target).then(() => { this.message = '已从断点继续上传'; })
+        .catch(error => { this.message = error.message; this.onChange?.(); });
+      this.message = '正在校验原文件并续传…';
+      return true;
+    }
+    this.message = '当前没有待续传的上传任务';
+    return true;
+  }
+
+  handleRecordedUploadForm(str, key = {}) {
+    const form = this.recordedUploadForm;
+    if (!form) return true;
+    if (key.name === 'escape') { this.recordedUploadForm = null; this.message = '已退出上传表单'; return true; }
+    const fields = this.recordedUploadFieldList();
+    const at = fields.indexOf(form.field);
+    if (key.name === 'tab') { form.field = fields[(at + 1) % fields.length]; return true; }
+    if (key.name === 'up' || key.name === 'down' || key.name === 'left' || key.name === 'right' || ['j', 'k'].includes(str)) {
+      const backward = key.name === 'up' || key.name === 'left' || str === 'k';
+      if (form.field === 'grade') {
+        const options = this.recordedUploadGrades();
+        if (!options.length) { form.error = '年级列表为空，请先刷新录播页'; return true; }
+        // 尚未选择时（gradeId=0），第一次按方向键直接选中首项或末项。
+        const current = options.findIndex(item => Number(item.id) === Number(form.gradeId));
+        const base = current < 0 ? (backward ? 0 : -1) : current;
+        form.gradeIndex = (base + (backward ? -1 : 1) + options.length) % options.length;
+        form.gradeId = Number(options[form.gradeIndex].id) || 0;
+        form.subjectIndex = 0;
+        form.subjectId = Number(this.recordedUploadSubjects()[0]?.id) || 0;
+      } else if (form.field === 'subject') {
+        const options = this.recordedUploadSubjects();
+        if (!options.length) { form.error = '学科列表为空，请先刷新录播页'; return true; }
+        const current = options.findIndex(item => Number(item.id) === Number(form.subjectId));
+        const base = current < 0 ? (backward ? 0 : -1) : current;
+        form.subjectIndex = (base + (backward ? -1 : 1) + options.length) % options.length;
+        form.subjectId = Number(options[form.subjectIndex].id) || 0;
+      } else if (form.field === 'course') {
+        form.courseIndex = (form.courseIndex + (backward ? 3 : 1)) % 4;
+        form.courseType = form.courseIndex + 1;
+      }
+      return true;
+    }
+    if (form.field === 'filePath') {
+      if (key.name === 'return' || key.name === 'enter' || str === ' ') {
+        this.recordedUploadFileInput = form.filePath;
+        this.message = '输入录播视频绝对路径 · Enter 确认 · Esc 取消';
+        return true;
+      }
+      return true;
+    }
+    if (form.field === 'title' || form.field === 'tags') {
+      if (key.name === 'backspace') {
+        if (form.field === 'title') form.title = form.title.slice(0, -1);
+        else form.teachingConcept = form.teachingConcept.slice(0, -1);
+        return true;
+      }
+      if (key.name === 'return' || key.name === 'enter') { form.field = fields[(at + 1) % fields.length]; return true; }
+      if (str && str.length === 1 && !/[\x00-\x1f\x7f]/.test(str)) {
+        if (form.field === 'title' && form.title.length < 100) form.title += str;
+        if (form.field === 'tags' && form.teachingConcept.length < 255) form.teachingConcept += str;
+        return true;
+      }
+      return true;
+    }
+    if (form.field === 'save' && (key.name === 'return' || key.name === 'enter' || str === 's')) {
+      return this.submitRecordedUpload();
+    }
+    return true;
+  }
+
+  async submitRecordedUpload() {
+    const form = this.recordedUploadForm;
+    if (!form) return true;
+    if (!form.filePath.trim()) { form.error = '请先输入录播视频文件路径'; form.field = 'filePath'; return true; }
+    if (!form.title.trim()) { form.error = '请输入课堂名称'; form.field = 'title'; return true; }
+    if (!form.gradeId) { form.error = '请选择年级'; form.field = 'grade'; return true; }
+    if (!form.subjectId) { form.error = '请选择学科'; form.field = 'subject'; return true; }
+    if (!form.courseType) { form.error = '请选择课堂类型'; form.field = 'course'; return true; }
+    const grade = this.recordedUploadGrades().find(item => Number(item.id) === Number(form.gradeId));
+    const subject = this.recordedUploadSubjects().find(item => Number(item.id) === Number(form.subjectId));
+    const courseName = { 1: '常态课', 2: '公开课', 3: '示范课', 4: '教研课' }[Number(form.courseType)] || '';
+    this.confirmAction = {
+      type: 'recorded-upload-start',
+      form: {
+        filePath: form.filePath.trim(), title: form.title.trim(),
+        gradeId: form.gradeId, gradeName: grade?.name || '', subjectId: form.subjectId, subjectName: subject?.name || '',
+        courseType: form.courseType, courseTypeName: courseName, teachingConcept: form.teachingConcept.trim(),
+      },
+    };
+    this.message = `确认上传「${form.title.trim()}」？将创建录播任务并直传 ${form.filePath.trim()}，按 y 开始 / n 取消`;
+    return true;
+  }
+
+  handleRecordedUploadPanel(str, key = {}) {
+    const task = this.recordedUpload;
+    const status = this.recordedUploadStatus;
+    if (key.name === 'escape' || str === 'b') { this.recordedUploadPanel = false; this.message = '上传任务在后台继续；u 再次打开'; return true; }
+    if (!task || !status) return true;
+    if (str === 'p') {
+      if (!status.canPause) { this.message = `当前状态不可暂停：${status.phaseLabel}`; return true; }
+      task.pause().catch(error => { this.message = error.message; });
+      this.message = '正在暂停上传…';
+      return true;
+    }
+    if (str === 'r') {
+      if (!status.canResume) { this.message = `当前状态不可继续：${status.phaseLabel}`; return true; }
+      if (status.needsFile && !task.file) {
+        this.recordedUploadFileInput = task.task?.filePath || '';
+        this.message = `请重新选择原视频「${status.fileName}」的路径 · Enter 校验并续传 · Esc 取消`;
+        return true;
+      }
+      task.resume().catch(error => { this.message = error.message; });
+      this.message = '正在从断点继续上传…';
+      return true;
+    }
+    if (str === 'c') {
+      if (!status.canCancel) { this.message = `当前状态不可取消：${status.phaseLabel}`; return true; }
+      this.confirmAction = { type: 'recorded-upload-cancel' };
+      this.message = '确认取消本次上传？将同步取消状态并删除服务端录播文件，按 y 确认 / n 取消';
       return true;
     }
     return true;
@@ -1737,24 +1979,29 @@ class App {
   async handleBrowse(str, key = {}) {
     if (this.busy) return true;
     if (this.rosterTool) return this.handleRosterTool(str, key);
-    // 录播关键词与教学标签共用单行输入层；标签只在服务端 search() 时带上。
-    if (this.recordedKeywordInput !== null || this.recordedTagInput !== null) {
+    // 录播关键词、教学标签与上传文件路径共用单行输入层。
+    if (this.recordedKeywordInput !== null || this.recordedTagInput !== null || this.recordedUploadFileInput !== null) {
       const isTag = this.recordedTagInput !== null;
-      const field = isTag ? 'recordedTagInput' : 'recordedKeywordInput';
+      const isFile = this.recordedUploadFileInput !== null;
+      const field = isTag ? 'recordedTagInput' : isFile ? 'recordedUploadFileInput' : 'recordedKeywordInput';
       const target = isTag ? 'recordedTeachingTag' : 'recordedKeyword';
-      if (this.browsePage !== 'recorded') { this.recordedKeywordInput = null; this.recordedTagInput = null; return true; }
+      if (this.browsePage !== 'recorded') { this.recordedKeywordInput = null; this.recordedTagInput = null; this.recordedUploadFileInput = null; return true; }
       if (key.name === 'escape') { this[field] = null; this.message = '已取消输入'; }
       else if (key.name === 'return' || key.name === 'enter') {
-        this[target] = this[field].trim();
+        const value = this[field];
         this[field] = null;
+        if (isFile) return this.applyRecordedUploadFile(value);
+        this[target] = value.trim();
         this.recordedPage = 1;
         return this.loadBrowsePage();
       } else if (key.name === 'backspace') this[field] = this[field].slice(0, -1);
-      else if (str && str.length === 1 && !/[\x00-\x1f\x7f]/.test(str) && this[field].length < (isTag ? 255 : 100)) this[field] += str;
+      else if (str && str.length === 1 && !/[\x00-\x1f\x7f]/.test(str) && this[field].length < (isTag ? 255 : isFile ? 4096 : 100)) this[field] += str;
       return true;
     }
     if (this.recordedFilterPicker) return this.handleRecordedFilters(str, key);
     if (this.recordedDetail) return this.handleRecordedDetail(str, key);
+    if (this.recordedUploadForm) return this.handleRecordedUploadForm(str, key);
+    if (this.recordedUploadPanel) return this.handleRecordedUploadPanel(str, key);
     if (this.moralEvaluateExport) {
       const view = this.moralEvaluateExport;
       if (key.name === 'escape' || str === 'b' || str === 'x') { this.moralEvaluateExport = null; this.message = '返回考评详情'; return true; }
@@ -1825,6 +2072,7 @@ class App {
       if (str === 'T') { this.recordedTagInput = this.recordedTeachingTag; this.message = '输入教学标签关键词 · Enter 搜索 · Esc 取消'; return true; }
       if (str === 'R') return this.resetRecordedFilters();
       if (str === 'F') return this.openRecordedFilters();
+      if (str === 'u') return this.openRecordedUpload();
       if (key.name === 'return' || key.name === 'enter') { if (!row) { this.message = '请先选择录播'; return true; } this.recordedDetail = { row, index: this.browseIndex }; this.message = '录播详情 · Enter/p 播放并计数 · d 删除（需确认） · Esc 返回'; return true; }
       if (str === 'p') { if (!row) { this.message = '请先选择录播'; return true; } return this.playRecorded(row); }
       if (str === 'd') {
@@ -3466,7 +3714,8 @@ class App {
       || this.taskEdit || this.examEdit || this.editResourcePicker || this.scoreEditor
       || this.moralEdit || this.moralTemplateEdit || this.moralSettingsEdit
       || this.moralEvaluateEdit || this.moralEvaluateDetail || this.moralEvaluateClassDetail
-      || this.moralEvaluateExport || this.recordedDetail || this.recordedFilterPicker);
+      || this.moralEvaluateExport || this.recordedDetail || this.recordedFilterPicker
+      || this.recordedUploadForm || this.recordedUploadPanel);
   }
 
   // 讲义发送对话框：网页 send_dialog 的三档收件（1 班级 / 2 小组 / 3 学生）。

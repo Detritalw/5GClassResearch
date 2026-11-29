@@ -823,6 +823,8 @@ function renderBrowse(app, width = 100, height = 30) {
   if (!app.accountPicker) {
     if (app.recordedDetail) return renderRecordedDetail(app, canvas, t, x, width, height);
     if (app.recordedFilterPicker) return renderRecordedFilters(app, canvas, t, x, width, height);
+    if (app.recordedUploadForm) return renderRecordedUploadForm(app, canvas, t, x, width, height);
+    if (app.recordedUploadPanel) return renderRecordedUploadPanel(app, canvas, t, x, width, height);
     if (app.rosterTool) return renderRosterTool(app, canvas, t, x, contentWidth, height);
     if (app.moralEdit) return renderMoralEdit(app, canvas, t, x, contentWidth, height);
     if (app.moralTemplateEdit) return renderMoralTemplateEdit(app, canvas, t, x, contentWidth, height);
@@ -899,7 +901,7 @@ function renderBrowse(app, width = 100, height = 30) {
       ? ` · 评课 ${({ 1: '已评课', 0: '待评课' })[app.recordedIsReviewed] || '全部'} · 处理 ${({ 1: '排队中', 2: '转码中', 3: '转码成功', 4: '转码失败' })[Number(app.recordedTranscodeStatus)] || '全部'}`
       : '';
     canvas.text(x, 6, clip(`${scopeLabel} · ${gradeName} · ${subjectName} · ${typeLabel}${mineExtra} · 标签 ${tag} · 关键词 ${keyword}`, contentWidth), t.dim, null, false, contentWidth);
-    canvas.text(x, 7, clip('v 切换公开/我的 · F 筛选 · R 重置 · / 搜索 · T 标签 · p 播放并计数 · d 删除 · [ ] 翻页', contentWidth), t.muted, null, false, contentWidth);
+    canvas.text(x, 7, clip('v 公开/我的 · F 筛选 · R 重置 · / 关键词 · T 标签 · u 上传 · p 播放 · d 删除 · [ ] 翻页', contentWidth), t.muted, null, false, contentWidth);
     renderRecordedCards(app, canvas, t, x, width, height, meta);
     drawAccountPicker(app, canvas, t, width);
     drawConfirmDialog(app, canvas, t, width);
@@ -1103,6 +1105,90 @@ function renderRecordedFilters(app, canvas, t, x, width, height) {
     }
   });
   put(height - 3, 'Tab/←→ 切字段 · ↑↓ 选选项 · 空格选中 · Enter 应用 · Esc 取消', t.muted);
+  put(height - 2, app.message, t.good);
+  drawAccountPicker(app, canvas, t, width);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+// 上传表单：对应网页 upload-recording 弹窗。终端用本地路径代替文件选择器。
+function renderRecordedUploadForm(app, canvas, t, x, width, height) {
+  const form = app.recordedUploadForm;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => {
+    if (y < 3 || y >= height - 1) return;
+    canvas.fill(x, y, width - x - 1, 1, t.bg);
+    canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  };
+  put(4, '课堂录播 / 上传录播课堂', t.accent, true);
+  put(5, '网页支持 MP4、MOV、AVI、MKV、TS、WMV，单文件上限 20GB；开始后可关闭页面，断点续传需重选同一文件', t.muted);
+  const marker = field => form.field === field ? '›' : ' ';
+  const grades = app.recordedUploadGrades?.() || [];
+  const subjects = app.recordedUploadSubjects?.() || [];
+  const grade = grades.find(item => Number(item.id) === Number(form.gradeId));
+  const subject = subjects.find(item => Number(item.id) === Number(form.subjectId));
+  const courseName = { 1: '常态课', 2: '公开课', 3: '示范课', 4: '教研课' }[Number(form.courseType)] || '—';
+  const active = field => form.field === field ? t.accent : t.fg;
+  put(7, `${marker('filePath')} 视频文件：${form.filePath || '（未选择，Enter 输入绝对路径）'}`, active('filePath'), form.field === 'filePath');
+  put(8, `${marker('title')} 课堂名称：${form.title || '（必填，最多 100 字）'}`, active('title'), form.field === 'title');
+  put(9, `${marker('grade')} 年级：${grade?.name || '请选择'}${form.field === 'grade' ? '  ↑↓ 选择' : ''}`, active('grade'));
+  put(10, `${marker('subject')} 学科：${subject?.name || '请选择'}${form.field === 'subject' ? '  ↑↓ 选择' : ''}`, active('subject'));
+  put(11, `${marker('course')} 课堂类型：${courseName}${form.field === 'course' ? '  ↑↓ 选择' : ''}`, active('course'));
+  put(12, `${marker('tags')} 教学标签：${form.teachingConcept || '（可选，逗号分隔）'}`, active('tags'), form.field === 'tags');
+  put(13, `${marker('save')} [ 开始上传 ]`, form.field === 'save' ? t.accent : t.good, form.field === 'save');
+  const fieldRows = { filePath: 7, title: 8, grade: 9, subject: 10, course: 11, tags: 12 };
+  for (const [field, row] of Object.entries(fieldRows)) {
+    app.hits.push({ x, y: row, w: contentWidth, h: 1, action: 'recorded-upload-field', data: field });
+  }
+  app.hits.push({ x, y: 13, w: contentWidth, h: 1, action: 'recorded-upload-submit' });
+  if (form.error) put(15, form.error, t.amber);
+  put(height - 3, 'Tab 切换字段 · 文本字段直接输入 · 年级/学科/类型用 ↑↓ · Enter 在「开始上传」提交确认', t.muted);
+  put(height - 2, app.message, t.good);
+  drawAccountPicker(app, canvas, t, width);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+// 上传任务面板：对应网页 active-upload 与弹窗 taskMode 状态。
+function renderRecordedUploadPanel(app, canvas, t, x, width, height) {
+  const task = app.recordedUploadStatus;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => {
+    if (y < 3 || y >= height - 1) return;
+    canvas.fill(x, y, width - x - 1, 1, t.bg);
+    canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  };
+  put(4, '课堂录播 / 上传任务', t.accent, true);
+  if (!task) {
+    put(6, '当前没有上传任务。按 u 打开上传表单。', t.dim);
+    put(height - 2, app.message, t.good);
+    return canvas.output();
+  }
+  const progress = Math.max(0, Math.min(100, Number(task.progress) || 0));
+  const barWidth = Math.max(10, Math.min(40, contentWidth - 24));
+  const filled = Math.round((progress / 100) * barWidth);
+  put(6, `课堂名称：${task.title || '-'}`, t.fg, true);
+  put(7, `年级 / 学科：${[task.gradeName, task.subjectName].filter(Boolean).join(' / ') || '—'} · 类型 ${task.courseTypeName || '—'}`);
+  put(8, `文件：${task.fileName || '-'} (${formatRecordedSize(task.fileSize)}) · 任务 ${task.taskId ? `#${task.taskId}` : '正在创建'}`);
+  put(9, `进度：${'█'.repeat(filled)}${'░'.repeat(barWidth - filled)} ${progress.toFixed(1)}%`, progress >= 100 ? t.good : t.accent);
+  put(10, `状态：${task.phaseLabel || task.phase}`, task.phase === 'failed' || task.phase === 'delete-failed' ? t.amber : t.fg);
+  if (task.error) put(11, `错误：${task.error}`, t.amber);
+  // 动作行：按顺序排版并记录每个按钮的起始列，鼠标点击与键盘键位共用动作名。
+  const actions = [];
+  if (task.canPause) actions.push({ key: 'p', label: 'p 暂停' });
+  if (task.canResume) actions.push({ key: 'r', label: task.needsFile ? 'r 选择原文件续传' : 'r 继续' });
+  if (task.canCancel) actions.push({ key: 'c', label: 'c 取消任务（需确认）' });
+  const actionText = actions.map(item => item.label).join(' · ');
+  put(13, actionText, t.muted);
+  let actionX = x;
+  for (const item of actions) {
+    app.hits.push({ x: actionX, y: 13, w: textWidth(item.label), h: 1, action: 'recorded-upload-action', data: item.key });
+    actionX += textWidth(item.label) + 3;
+  }
+  if (task.needsFile) put(14, `续传需要原文件「${task.fileName}」，名称、大小、修改时间必须一致`, t.amber);
+  put(height - 3, '上传中可关闭面板；程序退出后任务记录保留，下次按 u 可续传', t.muted);
   put(height - 2, app.message, t.good);
   drawAccountPicker(app, canvas, t, width);
   drawConfirmDialog(app, canvas, t, width);
