@@ -145,6 +145,37 @@ class App {
     this.lessonAnalysisScorePicker = null;
     this.lessonAnalysisScoreDetailView = null;
     this.lessonAnalysisToolView = null;
+    // 学情分析：网页 AnalysisNew 的五个视图（目标图谱/知识图谱/知识点/成绩表/任务统计）。
+    this.studyView = 'graph';
+    this.studyGradeId = 0;
+    this.studyClassIds = [];
+    this.studySubjectId = 0;
+    this.studyBookId = 0;
+    this.studyChapterId = 0;
+    this.studyChapterName = '';
+    this.studyDegree = 0;
+    this.studyRange = '30';
+    this.studyBegin = '';
+    this.studyEnd = '';
+    this.studyTypes = [401, 100, 200, 1020, 1030, 1010, 1000];
+    this.studyIndex = 0;
+    this.studyFilters = null;
+    this.studyChapterPicker = null;
+    this.studyGraph = null;
+    this.studyKGraph = null;
+    this.studyKnowledge = null;
+    this.studyKnowledgeRows = [];
+    this.studyKnowledgeDetail = null;
+    this.studyKnowledgeQuestions = null;
+    this.studyScore = null;
+    this.studyScoreClass = null;
+    this.studyScoreObject = null;
+    this.studyScoreStudent = null;
+    this.studyWork = null;
+    this.studyWorkDetail = null;
+    this.studyStudentPicker = null;
+    this.studyStudent = null;
+    this.studyFollow = new Set();
     // 课堂录播：网页 ClassroomRecording，scope public/mine 两档，mine 另带评课与转码筛选。
     this.recordedPage = 1;
     this.recordedPerPage = 20;
@@ -385,7 +416,14 @@ class App {
       }
       if (event.action !== 'click') return true;
       const hit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
-      if (hit?.action === 'browse-tab') { this.browsePage = hit.data; return this.loadBrowsePage(); }
+      if (hit?.action === 'browse-tab') {
+        this.browsePage = hit.data;
+        if (hit.data === 'study') {
+          if (!this.live) { this.message = '学情分析仅能连接真实 API'; this.browsePage = 'handouts'; return true; }
+          return this.loadStudyPage();
+        }
+        return this.loadBrowsePage();
+      }
       // 讲义覆盖层（表单/详情/选择器）打开时，标题行按钮不生效，避免误刷新冲掉输入。
       if (this.browseOverlayOpen) {
         if (['browse-key', 'browse-back'].includes(hit?.action)) return true;
@@ -568,6 +606,20 @@ class App {
         if (row) { this.recordedDetail = { row, index: this.browseIndex }; this.message = '录播详情 · Enter/p 播放并计数 · d 删除（需确认） · Esc 返回'; }
         return true;
       }
+      if (hit?.action === 'study-view') { this.studyView = hit.data; this.studyIndex = 0; return this.loadStudyPage(); }
+      if (hit?.action === 'study-row') {
+        this.studyIndex = hit.data;
+        return this.handleStudy('', { name: 'return' });
+      }
+      if (hit?.action === 'study-detail-row') { if (this.studyKnowledgeDetail) this.studyKnowledgeDetail.index = hit.data; return true; }
+      if (hit?.action === 'study-score-row') {
+        if (this.studyScoreObject) { this.studyScoreObject.index = hit.data; return true; }
+        if (this.studyScoreStudent) { this.studyScoreStudent.index = hit.data; return true; }
+        if (this.studyScoreClass) { this.studyScoreClass.index = hit.data; return this.handleStudy('', { name: 'return' }); }
+        return true;
+      }
+      if (hit?.action === 'study-chapter-row') { if (this.studyChapterPicker) { this.studyChapterPicker.index = hit.data; return this.handleStudy('', { name: 'return' }); } return true; }
+      if (hit?.action === 'study-student-row') { if (this.studyStudentPicker) { this.studyStudentPicker.index = hit.data; return this.handleStudy('', { name: 'return' }); } return true; }
       if (hit?.action === 'account-open') return this.openAccountPicker();
       if (hit?.action === 'main-tab') return this.openMainTab(hit.data);
       if (hit?.action === 'moral-eval-row') { if (this.moralEvaluateEdit) this.moralEvaluateEdit.classIndex = hit.data; }
@@ -713,6 +765,14 @@ class App {
     if (tab === 'workspace') {
       if (!this.live) { this.message = 'API 工作台仅能连接真实 API'; return true; }
       this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true;
+    }
+    if (tab === 'study') {
+      if (!this.live) { this.message = '学情分析仅能连接真实 API'; return true; }
+      this.clearHandoutFlow();
+      this.page = 'browse';
+      this.browsePage = 'study';
+      this.message = '学情分析 · 1-5 切换视图 · F 筛选 · c 章节 · s 学生';
+      return this.loadStudyPage();
     }
     if (!this.live) { this.message = '业务查询仅能连接真实 API'; return true; }
     this.page = 'features';
@@ -917,6 +977,11 @@ class App {
       if (str === 'q' || str === 'Q') { this.stopClassroomPolling(); return false; }
       return this.handleBrowse(str, key);
     }
+    // 学情分析覆盖层同样独占键盘：b/Esc 逐层返回，w/f 等全局键不能抢走覆盖层按键。
+    if (this.page === 'browse' && this.browsePage === 'study' && (this.studyFilters || this.studyChapterPicker || this.studyStudentPicker || this.studyKnowledgeDetail || this.studyScoreClass || this.studyScoreObject || this.studyScoreStudent || this.studyWorkDetail)) {
+      if (str === 'q' || str === 'Q') { this.stopClassroomPolling(); return false; }
+      return this.handleBrowse(str, key);
+    }
     if (this.pending) {
       if (str === 'y' || str === 'Y') {
         const { ids, delta } = this.pending;
@@ -950,7 +1015,7 @@ class App {
     }
     // 通知页自行处理 b（详情→列表）与 Esc；全局返回键跳过该页。
     if (str === 'b' && this.page === 'features' && this.featureDetail) { this.featureDetail = false; this.featureIndex = this.featureClassIndex; this.message = '返回综合评价列表'; return true; }
-    if (str === 'b' && this.page !== 'score' && this.page !== 'notice' && !(this.page === 'features' && this.featurePage === 'classroom' && this.features?.classroomWorkspace && ['analysis', 'handout-detail'].includes(this.classroomView))) { this.page = 'score'; this.stopClassroomPolling(); this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
+    if (str === 'b' && this.page !== 'score' && this.page !== 'notice' && !(this.page === 'browse' && this.browsePage === 'study') && !(this.page === 'features' && this.featurePage === 'classroom' && this.features?.classroomWorkspace && ['analysis', 'handout-detail'].includes(this.classroomView))) { this.page = 'score'; this.stopClassroomPolling(); this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
     if (str === 'w' && this.live) { this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true; }
     // 考试页 f 是切换视图（我的班级/试卷/任务），其它页面 f 进入班级浏览。
     if (str === 'f' && this.live && !(this.page === 'browse' && this.browsePage === 'exams')) { this.page = 'features'; this.featurePage = 'classes'; this.featureDetail = false; this.featureIndex = 0; this.message = '班级与学生浏览 · 只读'; return this.loadFeaturePage(); }
@@ -1164,6 +1229,12 @@ class App {
         await this.features.recallHandout(action.id);
         await this.reloadHandouts();
         this.message = '讲义已撤回，列表已刷新';
+      } else if (action.type === 'study-follow') {
+        await this.features.setStudyFollow({ classId: action.classId, stuId: action.stuId, status: action.status });
+        const key = `${action.classId}:${action.stuId}`;
+        if (action.status === -1) this.studyFollow.delete(key); else this.studyFollow.add(key);
+        if (this.studyStudentPicker) this.studyStudentPicker.follow = this.studyFollow;
+        this.message = action.status === -1 ? `已取消「${action.name}」的特别关注` : `已将「${action.name}」设为特别关注`;
       } else if (action.type === 'recorded-delete') {
         await this.features.deleteRecordedCourse(action.videoId);
         if (this.recordedDetail) this.recordedDetail = null;
@@ -1756,6 +1827,545 @@ class App {
     });
   }
 
+  // ===== 学情分析（网页 AnalysisNew）：图谱 / 知识点 / 成绩表 / 任务统计 =====
+  studyRangeDates() {
+    const end = new Date();
+    const start = new Date(end.getTime() - (Number(this.studyRange) || 30) * 86400000 + 86400000);
+    const fmt = date => date.toISOString().slice(0, 10);
+    return { beginDate: fmt(start), endDate: fmt(end) };
+  }
+
+  studyViewLabel(view = this.studyView) {
+    return { graph: '学习目标图谱', kgraph: '知识图谱', knowledge: '知识点得分率', score: '成绩表', work: '任务统计' }[view] || '学情分析';
+  }
+
+  studyTypeOptions() {
+    return [
+      { id: 401, name: '随堂测验' }, { id: 100, name: '作业' }, { id: 200, name: '考试' },
+      { id: 1020, name: '老师推送' }, { id: 1030, name: '错题推送' }, { id: 1010, name: '系统推送' }, { id: 1000, name: '智能推送' },
+    ];
+  }
+
+  studyTypeLabel(id) {
+    return this.studyTypeOptions().find(item => item.id === Number(id))?.name || String(id);
+  }
+
+  // 选项来源：study/new/class/list/v2 同时返回 class_list 与 book_list，年级/班级/学科/教材逐级收敛。
+  studyGradeOptions() {
+    const classes = this.features?.studyClasses || [];
+    return [...new Map(classes.map(cls => [String(Number(cls.grade_id) || 0), { id: Number(cls.grade_id) || 0, name: cls.grade_name || '未分年级' }])).values()];
+  }
+
+  studyClassOptions(gradeId = this.studyGradeId) {
+    const classes = this.features?.studyClasses || [];
+    return [...new Map(classes.filter(cls => !gradeId || Number(cls.grade_id) === Number(gradeId))
+      .map(cls => [String(Number(cls.class_id)), { id: Number(cls.class_id), name: cls.class_name || `班级 ${cls.class_id}` }])).values()];
+  }
+
+  studySubjectOptionsFor(gradeId = this.studyGradeId, classIds = this.studyClassIds) {
+    const classes = this.features?.studyClasses || [];
+    const ids = new Set((classIds || []).map(Number));
+    const pool = classes.filter(cls => (!gradeId || Number(cls.grade_id) === Number(gradeId)) && (!ids.size || ids.has(Number(cls.class_id))));
+    return [...new Map(pool.map(cls => [String(Number(cls.subject_id) || 0), { id: Number(cls.subject_id) || 0, name: cls.subject_name || '未命名学科' }])).values()];
+  }
+
+  studySubjectOptions() { return this.studySubjectOptionsFor(this.studyGradeId, this.studyClassIds); }
+
+  // 网页 book_list 在高中（stage_id=3）按学科跨年级选书，其它学段按年级 + 学科收敛。
+  studyBookOptionsFor(gradeId = this.studyGradeId, subjectId = this.studySubjectId) {
+    const books = this.features?.studyBooks || [];
+    const pool = books.filter(book => {
+      if (subjectId && Number(book.subject_id) !== Number(subjectId)) return false;
+      if (Number(book.stage_id) === 3) return true;
+      return !gradeId || Number(book.grade_id) === Number(gradeId);
+    });
+    return [...new Map(pool.map(book => [String(book.id), {
+      id: Number(book.id), name: book.book_name || `教材 ${book.id}`,
+      pressId: Number(book.press_id) || 0, volumeId: Number(book.volume_id) || 0,
+    }])).values()];
+  }
+
+  studyBookOptions() { return this.studyBookOptionsFor(this.studyGradeId, this.studySubjectId); }
+
+  async ensureStudyBase() {
+    const f = this.features;
+    if (!f.studyClasses.length) await f.loadStudyClasses();
+    const grades = this.studyGradeOptions();
+    if (!grades.some(grade => grade.id === Number(this.studyGradeId))) this.studyGradeId = grades[0]?.id || 0;
+    const classOptions = this.studyClassOptions();
+    const valid = new Set(classOptions.map(cls => cls.id));
+    this.studyClassIds = (this.studyClassIds || []).map(Number).filter(id => valid.has(id));
+    if (!this.studyClassIds.length && classOptions.length) {
+      // 网页：有 duty 的教师默认“全部班级”，普通教师默认第一个班。
+      this.studyClassIds = Number(f.studyDuty) > 0 ? classOptions.map(cls => cls.id) : [classOptions[0].id];
+    }
+    const subjects = this.studySubjectOptions();
+    if (!subjects.some(subject => subject.id === Number(this.studySubjectId))) this.studySubjectId = subjects[0]?.id || 0;
+    const books = this.studyBookOptions();
+    if (!books.some(book => book.id === Number(this.studyBookId))) {
+      this.studyBookId = books[0]?.id || 0;
+      this.studyChapterId = 0;
+      this.studyChapterName = '';
+    }
+    return true;
+  }
+
+  studyForm() {
+    const { beginDate, endDate } = this.studyRangeDates();
+    const subjects = this.studySubjectOptions();
+    return {
+      gradeId: this.studyGradeId, classIds: [...this.studyClassIds], subjectId: this.studySubjectId,
+      bookId: this.studyBookId, catalogId: this.studyChapterId, degree: this.studyDegree,
+      subjectIds: subjects.map(subject => subject.id),
+      objectTypes: [...this.studyTypes].sort((a, b) => this.studyTypeOptions().findIndex(item => item.id === a) - this.studyTypeOptions().findIndex(item => item.id === b)),
+      student: this.studyStudent,
+      beginDate: this.studyBegin || beginDate, endDate: this.studyEnd || endDate,
+    };
+  }
+
+  async loadStudyPage() {
+    if (!this.live) { this.message = '测试模式不能查询学情分析'; return true; }
+    return this.operation(async () => {
+      const f = this.features;
+      await this.ensureStudyBase();
+      const form = this.studyForm();
+      if (!form.classIds.length) { this.message = '学情分析缺少班级：按 F 打开筛选选择班级'; return true; }
+      if (!form.bookId && ['graph', 'kgraph', 'knowledge'].includes(this.studyView)) {
+        this.message = '学情分析缺少教材：按 F 打开筛选选择教材';
+        return true;
+      }
+      this.studyIndex = 0;
+      this.studyKnowledgeDetail = null;
+      this.studyScoreClass = null;
+      this.studyScoreObject = null;
+      this.studyScoreStudent = null;
+      this.studyWorkDetail = null;
+      if (this.studyView === 'graph') this.studyGraph = await f.loadStudyGraph(form);
+      else if (this.studyView === 'kgraph') this.studyKGraph = await f.loadStudyKGraph(form);
+      else if (this.studyView === 'knowledge') {
+        this.studyKnowledge = await f.loadStudyKnowledgeList(form);
+        this.studyKnowledgeRows = this.studyKnowledge.points;
+      } else if (this.studyView === 'score') this.studyScore = await f.loadStudyScoreList(form, form.subjectIds);
+      else if (this.studyView === 'work') this.studyWork = await f.loadStudyWork(form);
+      this.message = `${this.studyViewLabel()}已加载 · ${form.classIds.length} 班 · ${form.beginDate}~${form.endDate} · 1-5 切换视图`;
+    });
+  }
+
+  // 图谱响应 tree_list 是递归树；按网页 datahHndle 的方式展平并保留层级用于缩进。
+  studyNodes() {
+    const data = this.studyView === 'kgraph' ? this.studyKGraph : this.studyGraph;
+    const rows = [];
+    if (data?.book && (data.book.name || data.book.score !== undefined)) {
+      // 根节点是教材名，网页 onNodeClick 只对 is_node===1 的节点开详情，根节点保持不可点。
+      rows.push({ node: { ...data.book, root: true }, depth: 0 });
+    }
+    const walk = (nodes, depth) => (nodes || []).forEach(node => {
+      rows.push({ node, depth });
+      if (node.children?.length) walk(node.children, depth + 1);
+    });
+    walk(data?.tree, 1);
+    return rows;
+  }
+
+  studyRows() {
+    if (this.studyView === 'graph' || this.studyView === 'kgraph') return this.studyNodes();
+    if (this.studyView === 'knowledge') return this.studyKnowledge?.points || [];
+    if (this.studyView === 'score') return this.studyScore?.classes || [];
+    if (this.studyView === 'work') return this.studyWorkDetail?.subjects || this.studyWork?.subjects || [];
+    return [];
+  }
+
+  buildStudyFilterPicker(state = {}) {
+    const gradeId = Number(state.gradeId ?? this.studyGradeId) || 0;
+    const gradeClasses = this.studyClassOptions(gradeId);
+    const explicitClasses = state.classIds !== undefined;
+    let classIds = (state.classIds ?? this.studyClassIds).map(Number).filter(id => gradeClasses.some(cls => cls.id === id));
+    if (!classIds.length && gradeClasses.length && !explicitClasses) {
+      classIds = Number(this.features?.studyDuty) > 0 ? gradeClasses.map(cls => cls.id) : [gradeClasses[0].id];
+    }
+    const subjects = this.studySubjectOptionsFor(gradeId, classIds);
+    let subjectId = Number(state.subjectId ?? this.studySubjectId) || 0;
+    if (!subjects.some(subject => subject.id === subjectId)) subjectId = subjects[0]?.id || 0;
+    const books = this.studyBookOptionsFor(gradeId, subjectId);
+    let bookId = Number(state.bookId ?? this.studyBookId) || 0;
+    if (!books.some(book => book.id === bookId)) bookId = books[0]?.id || 0;
+    const picker = {
+      gradeId, classIds, subjectId, bookId,
+      degree: Number(state.degree ?? this.studyDegree) || 0,
+      range: Number(state.range ?? this.studyRange) || 30,
+      types: (state.types ?? this.studyTypes).map(Number),
+      fieldIndex: Number(state.fieldIndex) || 0,
+      cursor: Number(state.cursor) || 0,
+    };
+    picker.fields = [
+      { field: 'grade', label: '年级', options: this.studyGradeOptions() },
+      { field: 'class', label: '班级', options: gradeClasses, multi: true },
+      { field: 'subject', label: '学科', options: subjects },
+      { field: 'book', label: '教材', options: books },
+      // 网页 “习题难易度” degree_list：0 全部，1~5 对应一至五颗星。
+      { field: 'degree', label: '难度', options: [{ id: 0, name: '全部' }, { id: 1, name: '一颗星' }, { id: 2, name: '二颗星' }, { id: 3, name: '三颗星' }, { id: 4, name: '四颗星' }, { id: 5, name: '五颗星' }] },
+      { field: 'range', label: '时间', options: [{ id: 7, name: '最近 7 天' }, { id: 30, name: '最近 30 天' }, { id: 90, name: '最近 90 天' }, { id: 180, name: '最近 180 天' }] },
+      { field: 'types', label: '任务类型', options: this.studyTypeOptions(), multi: true },
+    ];
+    picker.fieldIndex = Math.min(picker.fieldIndex, picker.fields.length - 1);
+    picker.cursor = Math.max(0, Math.min(picker.cursor, picker.fields[picker.fieldIndex].options.length - 1));
+    return picker;
+  }
+
+  async openStudyFilters() {
+    if (!this.live) { this.message = '测试模式不能查询学情分析'; return true; }
+    if (this.studyFilters) { this.studyFilters = null; return true; }
+    return this.operation(async () => {
+      await this.ensureStudyBase();
+      this.studyFilters = this.buildStudyFilterPicker({});
+      this.message = '筛选学情 · Tab/←→ 切字段 · ↑↓ 选选项 · 班级/类型 空格多选 · Enter 应用 · Esc 取消';
+    });
+  }
+
+  handleStudyFilters(str, key = {}) {
+    const picker = this.studyFilters;
+    if (!picker) return true;
+    if (key.name === 'escape') { this.studyFilters = null; this.message = '已取消筛选'; return true; }
+    const field = picker.fields[picker.fieldIndex];
+    if (key.name === 'tab' || key.name === 'left' || key.name === 'right' || str === '[' || str === ']') {
+      const backwards = key.name === 'left' || str === '[' || (key.name === 'tab' && key.shift);
+      picker.fieldIndex = (picker.fieldIndex + (backwards ? picker.fields.length - 1 : 1)) % picker.fields.length;
+      picker.cursor = 0;
+      this.studyFilters = picker;
+      return true;
+    }
+    if (key.name === 'up' || str === 'k') { picker.cursor = (picker.cursor + field.options.length - 1) % Math.max(1, field.options.length); return true; }
+    if (key.name === 'down' || str === 'j') { picker.cursor = (picker.cursor + 1) % Math.max(1, field.options.length); return true; }
+    if (str === 'a' && field.field === 'class') {
+      picker.classIds = picker.classIds.length === field.options.length ? [] : field.options.map(option => option.id);
+      this.studyFilters = this.buildStudyFilterPicker({ ...picker, classIds: picker.classIds });
+      return true;
+    }
+    if (str === ' ') {
+      const option = field.options[picker.cursor];
+      if (!option) return true;
+      if (field.field === 'grade') {
+        this.studyFilters = this.buildStudyFilterPicker({ gradeId: option.id, subjectId: picker.subjectId, degree: picker.degree, range: picker.range, types: picker.types, fieldIndex: picker.fieldIndex });
+      } else if (field.field === 'class') {
+        const set = new Set(picker.classIds);
+        if (set.has(option.id)) set.delete(option.id); else set.add(option.id);
+        this.studyFilters = this.buildStudyFilterPicker({ ...picker, classIds: [...set], fieldIndex: picker.fieldIndex, cursor: picker.cursor });
+      } else if (field.field === 'subject') {
+        this.studyFilters = this.buildStudyFilterPicker({ ...picker, subjectId: option.id, bookId: undefined, fieldIndex: picker.fieldIndex, cursor: picker.cursor });
+      } else if (field.field === 'book') {
+        picker.bookId = option.id;
+        this.studyFilters = picker;
+      } else if (field.field === 'range') {
+        picker.range = option.id;
+        this.studyFilters = picker;
+      } else if (field.field === 'degree') {
+        picker.degree = Number(option.id) || 0;
+        this.studyFilters = picker;
+      } else if (field.field === 'types') {
+        const set = new Set(picker.types);
+        if (set.has(option.id)) set.delete(option.id); else set.add(option.id);
+        picker.types = [...set];
+        this.studyFilters = picker;
+      }
+      return true;
+    }
+    if (key.name === 'return' || key.name === 'enter') {
+      this.studyFilters = null;
+      this.studyGradeId = picker.gradeId;
+      this.studyClassIds = [...picker.classIds];
+      this.studySubjectId = picker.subjectId;
+      if (picker.bookId !== this.studyBookId) { this.studyBookId = picker.bookId; this.studyChapterId = 0; this.studyChapterName = ''; }
+      this.studyRange = picker.range;
+      this.studyDegree = picker.degree;
+      this.studyTypes = [...picker.types];
+      this.studyBegin = '';
+      this.studyEnd = '';
+      this.studyStudent = null;
+      this.studyIndex = 0;
+      return this.loadStudyPage();
+    }
+    return true;
+  }
+
+  flattenStudyCatalog(nodes, depth = 0, out = []) {
+    (nodes || []).forEach(node => {
+      out.push({ id: Number(node.id), name: node.name || `章节 ${node.id}`, depth });
+      if (node.children?.length) this.flattenStudyCatalog(node.children, depth + 1, out);
+    });
+    return out;
+  }
+
+  async openStudyChapterPicker() {
+    if (!this.live) { this.message = '测试模式不能切换章节'; return true; }
+    if (this.studyChapterPicker) { this.studyChapterPicker = null; return true; }
+    if (!this.studyBookId) { this.message = '请先按 F 选择教材'; return true; }
+    return this.operation(async () => {
+      const catalog = await this.features.loadBookCatalog(this.studyBookId);
+      const items = [{ id: 0, name: '全部章节', depth: 0 }, ...this.flattenStudyCatalog(catalog)];
+      this.studyChapterPicker = { items, index: 0 };
+      this.message = `选择章节 · ${items.length} 项 · ↑↓ 移动 · Enter 应用 · Esc 取消`;
+    });
+  }
+
+  handleStudyChapterPicker(str, key = {}) {
+    const picker = this.studyChapterPicker;
+    if (!picker) return true;
+    if (key.name === 'escape') { this.studyChapterPicker = null; this.message = '已取消章节选择'; return true; }
+    if (key.name === 'up' || str === 'k') { picker.index = Math.max(0, picker.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { picker.index = Math.min(picker.items.length - 1, picker.index + 1); return true; }
+    if (key.name === 'return' || key.name === 'enter') {
+      const item = picker.items[picker.index];
+      this.studyChapterId = Number(item?.id) || 0;
+      this.studyChapterName = Number(item?.id) ? item.name : '';
+      this.studyChapterPicker = null;
+      return this.loadStudyPage();
+    }
+    return true;
+  }
+
+  flattenStudyStudents(classes) {
+    const rows = [];
+    (classes || []).forEach(cls => {
+      (cls.stu_list || []).forEach(stu => rows.push({
+        class_id: Number(cls.class_id ?? cls.id) || 0,
+        class_name: cls.class_name || cls.name || '',
+        stu_id: Number(stu.id ?? stu.stu_id) || 0,
+        stu_name: stu.stu_name || stu.name || '',
+      }));
+    });
+    return rows.filter(row => row.stu_id && row.class_id);
+  }
+
+  async openStudyStudentPicker() {
+    if (!this.live) { this.message = '测试模式不能选择学生'; return true; }
+    if (this.studyStudentPicker) { this.studyStudentPicker = null; return true; }
+    return this.operation(async () => {
+      let classIds = [...this.studyClassIds];
+      if (!classIds.length) {
+        await this.ensureStudyBase();
+        classIds = [...this.studyClassIds];
+      }
+      const data = await this.features.loadStudyClassStudents(classIds);
+      const students = this.flattenStudyStudents(data.classes);
+      if (!students.length) { this.message = '所选班级暂无学生'; return true; }
+      this.studyFollow = new Set((data.follow || []).map(item => `${item.class_id}:${item.id ?? item.stu_id}`));
+      this.studyStudentPicker = { students, index: 0, follow: this.studyFollow };
+      this.message = `选择学生 · ${students.length} 人 · ↑↓ 移动 · Enter 查看 · f 特别关注 · Esc 取消`;
+    });
+  }
+
+  handleStudyStudentPicker(str, key = {}) {
+    const picker = this.studyStudentPicker;
+    if (!picker) return true;
+    if (key.name === 'escape') { this.studyStudentPicker = null; this.message = '已取消选择学生'; return true; }
+    if (key.name === 'up' || str === 'k') { picker.index = Math.max(0, picker.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { picker.index = Math.min(picker.students.length - 1, picker.index + 1); return true; }
+    const item = picker.students[picker.index];
+    if (!item) return true;
+    if (str === 'f') {
+      const followed = picker.follow.has(`${item.class_id}:${item.stu_id}`);
+      this.confirmAction = { type: 'study-follow', classId: item.class_id, stuId: item.stu_id, name: item.stu_name, status: followed ? -1 : 1 };
+      this.message = followed ? `取消特别关注「${item.stu_name}」？按 y 确认 / n 取消` : `将「${item.stu_name}」设为特别关注？按 y 确认 / n 取消`;
+      return true;
+    }
+    if (key.name === 'return' || key.name === 'enter') {
+      this.studyStudent = { id: item.stu_id, class_id: item.class_id, name: item.stu_name };
+      this.studyStudentPicker = null;
+      this.message = `已切换到学生「${item.stu_name}」 · S 回到全班视图`;
+      return this.loadStudyPage();
+    }
+    return true;
+  }
+
+  async openStudyPointDetail(point) {
+    const node = point?.node || point;
+    if (!node) { this.message = '请先选择知识点'; return true; }
+    return this.operation(async () => {
+      if (!this.features.studyClasses.length) await this.ensureStudyBase();
+      const form = this.studyForm();
+      if (!form.classIds.length) { this.message = '缺少班级：按 F 选择班级'; return true; }
+      if (!form.bookId) { this.message = '缺少教材：按 F 选择教材'; return true; }
+      const detail = await this.features.loadStudyKnowledgeDetail(form, node);
+      const questions = await this.features.loadStudyKnowledgeQuestions(form, node).catch(() => []);
+      this.studyKnowledgeDetail = {
+        point: node, name: node.name || '未命名知识点', score: node.score ?? node.scoring,
+        bookName: (this.studyView === 'kgraph' ? this.studyKGraph : this.studyGraph)?.book?.name || this.studyChapterName || '',
+        tab: 'students', detail, questions, index: 0,
+      };
+      this.message = `知识点「${node.name || ''}」· 年级均分 ${detail.gradeAvgScore || '--'} · a 切换学生/试题 · Esc 返回`;
+    });
+  }
+
+  handleStudyPointDetail(str, key = {}) {
+    const view = this.studyKnowledgeDetail;
+    if (!view) return true;
+    if (key.name === 'escape' || str === 'b') { this.studyKnowledgeDetail = null; this.message = `返回${this.studyViewLabel()}`; return true; }
+    if (str === 'a' || key.name === 'tab') { view.tab = view.tab === 'students' ? 'questions' : 'students'; view.index = 0; return true; }
+    if (str === '1') { view.tab = 'students'; view.index = 0; return true; }
+    if (str === '2') { view.tab = 'questions'; view.index = 0; return true; }
+    if (key.name === 'up' || str === 'k') { view.index = Math.max(0, view.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { view.index += 1; return true; }
+    if (str === 'r') return this.openStudyPointDetail(view.point);
+    return true;
+  }
+
+  async openStudyScoreClass(row) {
+    if (!row) { this.message = '请先选择班级'; return true; }
+    return this.operation(async () => {
+      const f = this.features;
+      const form = this.studyForm();
+      const classId = Number(row.class_id) || 0;
+      if (!classId) { this.message = '该行缺少班级 ID'; return true; }
+      const tasks = await f.loadStudyScoreSubject(form, classId);
+      const stuData = await f.loadStudyScoreStudents(form, classId);
+      this.studyScoreClass = {
+        row, classId, tab: 'subject', tasks,
+        subjects: stuData.subjects || [], students: stuData.students || [], index: 0,
+      };
+      this.message = `${row.class_name || '班级'}成绩 · Tab 按学科/按学生 · Enter 下钻 · Esc 返回成绩表`;
+    });
+  }
+
+  handleStudyScoreClass(str, key = {}) {
+    const view = this.studyScoreClass;
+    if (!view) return true;
+    if (this.studyScoreObject) return this.handleStudyScoreObject(str, key);
+    if (this.studyScoreStudent) return this.handleStudyScoreStudent(str, key);
+    if (key.name === 'escape' || str === 'b') { this.studyScoreClass = null; this.message = '返回成绩表'; return true; }
+    if (str === 'a' || key.name === 'tab' || str === 'v') { view.tab = view.tab === 'subject' ? 'student' : 'subject'; view.index = 0; return true; }
+    if (str === '1') { view.tab = 'subject'; view.index = 0; return true; }
+    if (str === '2') { view.tab = 'student'; view.index = 0; return true; }
+    const rows = view.tab === 'subject' ? view.tasks : view.students;
+    if (key.name === 'up' || str === 'k') { view.index = Math.max(0, view.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { view.index = Math.min(Math.max(0, rows.length - 1), view.index + 1); return true; }
+    if (key.name === 'return' || key.name === 'enter') {
+      const row = rows[view.index];
+      if (!row) { this.message = '当前列表为空'; return true; }
+      if (view.tab === 'subject') return this.openStudyScoreObject(row, view);
+      return this.openStudyScoreStudent(row);
+    }
+    return true;
+  }
+
+  async openStudyScoreObject(test, cls = this.studyScoreClass) {
+    if (!test) { this.message = '请先选择任务'; return true; }
+    return this.operation(async () => {
+      const detail = await this.features.loadStudyScoreObjectDetail({
+        class_id: test.class_id ?? cls?.classId, object_id: test.object_id, object_type: test.object_type, per_id: test.per_id,
+      });
+      this.studyScoreObject = { test, class: cls?.row || {}, detail, index: 0 };
+      this.message = `任务成绩 · ${test.object_name || test.object_id} · ${detail.students.length} 人 · Esc 返回班级成绩`;
+    });
+  }
+
+  handleStudyScoreObject(str, key = {}) {
+    const view = this.studyScoreObject;
+    if (!view) return true;
+    if (key.name === 'escape' || str === 'b') { this.studyScoreObject = null; this.message = '返回班级成绩'; return true; }
+    if (key.name === 'up' || str === 'k') { view.index = Math.max(0, view.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { view.index = Math.min(Math.max(0, view.detail.students.length - 1), view.index + 1); return true; }
+    return true;
+  }
+
+  async openStudyScoreStudent(student, cls = this.studyScoreClass) {
+    if (!student) { this.message = '请先选择学生'; return true; }
+    return this.operation(async () => {
+      const form = this.studyForm();
+      // 网页在打开成绩单前把 current_stu.class_id 换成当前班级的 ID，score/stu 行本身不带 class_id。
+      const target = { ...student, class_id: Number(student.class_id) || Number(cls?.classId) || 0 };
+      const entries = await this.features.loadStudyScoreStudentDetail(form, target);
+      this.studyScoreStudent = { row: target, entries, index: 0 };
+      this.message = `${student.stu_name || '学生'}成绩单 · ${entries.length} 条 · Esc 返回班级成绩`;
+    });
+  }
+
+  handleStudyScoreStudent(str, key = {}) {
+    const view = this.studyScoreStudent;
+    if (!view) return true;
+    if (key.name === 'escape' || str === 'b') { this.studyScoreStudent = null; this.message = '返回班级成绩'; return true; }
+    if (key.name === 'up' || str === 'k') { view.index = Math.max(0, view.index - 1); return true; }
+    if (key.name === 'down' || str === 'j') { view.index = Math.min(Math.max(0, view.entries.length - 1), view.index + 1); return true; }
+    return true;
+  }
+
+  async openStudyWorkDetail() {
+    return this.operation(async () => {
+      if (!this.features.studyClasses.length) await this.ensureStudyBase();
+      const form = this.studyForm();
+      if (!form.classIds.length) { this.message = '缺少班级：按 F 选择班级'; return true; }
+      this.studyWorkDetail = await this.features.loadStudyWorkDetail(form);
+      this.message = `任务统计明细 · ${(this.studyWorkDetail.subjects || []).length} 个学科 · Esc 返回概览`;
+    });
+  }
+
+  handleStudyWorkDetail(str, key = {}) {
+    const view = this.studyWorkDetail;
+    if (!view) return true;
+    if (key.name === 'escape' || str === 'b') { this.studyWorkDetail = null; this.message = '返回任务统计概览'; return true; }
+    return true;
+  }
+
+  handleStudy(str, key = {}) {
+    if (this.studyFilters) return this.handleStudyFilters(str, key);
+    if (this.studyChapterPicker) return this.handleStudyChapterPicker(str, key);
+    if (this.studyStudentPicker) return this.handleStudyStudentPicker(str, key);
+    if (this.studyKnowledgeDetail) return this.handleStudyPointDetail(str, key);
+    if (this.studyScoreClass) return this.handleStudyScoreClass(str, key);
+    if (this.studyScoreObject) return this.handleStudyScoreObject(str, key);
+    if (this.studyScoreStudent) return this.handleStudyScoreStudent(str, key);
+    if (this.studyWorkDetail) return this.handleStudyWorkDetail(str, key);
+    // 学情页 1-5 已被视图占用，Esc/b 回到讲义列表；侧栏页签仍可直接切换。
+    if (key.name === 'escape' || str === 'b') {
+      this.browsePage = 'handouts';
+      this.browseIndex = 0;
+      this.message = '返回讲义列表';
+      return this.loadBrowsePage();
+    }
+    const views = ['graph', 'kgraph', 'knowledge', 'score', 'work'];
+    if (str === 'F') return this.openStudyFilters();
+    if (str === 'c') return this.openStudyChapterPicker();
+    if (str === 's') return this.openStudyStudentPicker();
+    if (str === 'S') {
+      if (!this.studyStudent) { this.message = '当前已是全班视图'; return true; }
+      this.studyStudent = null;
+      this.message = '已回到全班视图';
+      return this.loadStudyPage();
+    }
+    if (str === 'r') return this.loadStudyPage();
+    if (str === 'v') {
+      this.studyView = views[(views.indexOf(this.studyView) + 1) % views.length];
+      this.studyIndex = 0;
+      return this.loadStudyPage();
+    }
+    if (['1', '2', '3', '4', '5'].includes(str)) {
+      this.studyView = views[Number(str) - 1];
+      this.studyIndex = 0;
+      return this.loadStudyPage();
+    }
+    const rows = this.studyRows();
+    if (key.name === 'up' || str === 'k') { this.studyIndex = Math.max(0, this.studyIndex - 1); return true; }
+    if (key.name === 'down' || str === 'j') { this.studyIndex = Math.min(Math.max(0, rows.length - 1), this.studyIndex + 1); return true; }
+    if (key.name === 'return' || key.name === 'enter' || (str === 'd' && this.studyView === 'work')) {
+      if (this.studyView === 'work') return this.openStudyWorkDetail();
+      const row = rows[this.studyIndex];
+      if (!row) { this.message = '当前列表为空'; return true; }
+      if (this.studyView === 'graph' || this.studyView === 'kgraph') {
+        const node = row.node;
+        if (Number(node.is_node) !== 1 || node.score === '' || node.score === null || node.score === undefined) {
+          this.message = '该节点未练习或不是叶子知识点，网页同样不可点开详情';
+          return true;
+        }
+        return this.openStudyPointDetail(row);
+      }
+      if (this.studyView === 'knowledge') {
+        if (row.type !== 1 && Number(row.type) !== 1) { this.message = '该行不是叶子知识点'; return true; }
+        return this.openStudyPointDetail(row);
+      }
+      if (this.studyView === 'score') return this.openStudyScoreClass(row);
+    }
+    return true;
+  }
+
   // ===== 上传录播：网页 upload-recording 弹窗 + RecordedUploadTask =====
   // 终端无法弹出文件选择器，改为输入本地绝对路径；扩展名/空文件/20GB 上限在开始前校验。
   async ensureRecordedUpload() {
@@ -2334,6 +2944,8 @@ class App {
 
   async handleBrowse(str, key = {}) {
     if (this.busy) return true;
+    // 学情分析有自己的筛选、章节、学生与多层下钻覆盖层，整页交给 handleStudy。
+    if (this.browsePage === 'study') return this.handleStudy(str, key);
     if (this.rosterTool) return this.handleRosterTool(str, key);
     // 录播关键词、教学标签与上传文件路径共用单行输入层。
     if (this.recordedKeywordInput !== null || this.recordedTagInput !== null || this.recordedUploadFileInput !== null) {
@@ -2413,7 +3025,12 @@ class App {
     const cardPage = this.browsePage === 'tasks' || this.browsePage === 'exams';
     if (key.name === 'up' || (str === 'k' && !cardPage)) this.browseIndex = Math.max(0, this.browseIndex - 1);
     else if (key.name === 'down' || str === 'j') this.browseIndex = Math.min(Math.max(0, rows.length - 1), this.browseIndex + 1);
-    else if (['1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(str)) {
+    else if (['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].includes(str)) {
+      if (str === '0') {
+        if (!this.live) { this.message = '学情分析仅能连接真实 API'; return true; }
+        this.browsePage = 'study';
+        return this.loadStudyPage();
+      }
       this.browsePage = ['', 'handouts', 'tasks', 'exams', 'lesson-analysis', 'moral', 'moral-templates', 'moral-praise', 'moral-settings', 'recorded'][Number(str)];
       return this.loadBrowsePage();
     }
@@ -4098,7 +4715,9 @@ class App {
       || this.moralEvaluateExport || this.recordedDetail || this.recordedFilterPicker
       || this.recordedUploadForm || this.recordedUploadPanel
       || this.lessonAnalysisFilters || this.lessonAnalysisReport || this.lessonAnalysisToolView
-      || this.lessonAnalysisScorePicker || this.lessonAnalysisScoreDetailView);
+      || this.lessonAnalysisScorePicker || this.lessonAnalysisScoreDetailView
+      || this.studyFilters || this.studyChapterPicker || this.studyStudentPicker || this.studyKnowledgeDetail
+      || this.studyScoreClass || this.studyScoreObject || this.studyScoreStudent || this.studyWorkDetail);
   }
 
   // 讲义发送对话框：网页 send_dialog 的三档收件（1 班级 / 2 小组 / 3 学生）。

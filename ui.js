@@ -99,12 +99,13 @@ function drawSidebar(app, canvas, t, tools, height) {
   canvas.text(3, 1, '✦ 5G 课堂', t.accent, null, true);
   const navTabs = app.live ? [
     ['score', '学生评分'], ['classes', '班级/学生'], ['evaluation', '综合评价'],
-    ['classroom', '上课'], ['browse', '教学资源'], ['notice', app.noticeBadge ? `通知 (${app.noticeBadge})` : '通知'], ['history', '评分记录'], ['workspace', 'API 工作台'],
+    ['classroom', '上课'], ['browse', '教学资源'], ['study', '学情分析'], ['notice', app.noticeBadge ? `通知 (${app.noticeBadge})` : '通知'], ['history', '评分记录'], ['workspace', 'API 工作台'],
   ] : [['score', '学生评分'], ['history', '评分记录']];
   let navY = 3;
-  // 20 行是各页最低高度，侧栏共 8 个业务入口，默认排布会与班级/学科区重叠。
-  // 高度不足以放下完整区块时，压缩班级/学科列表为 1 行，保证每个入口都可点击。
+  // 20 行是各页最低高度，侧栏共 9 个业务入口，默认排布会与班级/学科区重叠。
+  // 高度不足以放下完整区块时，上移入口并压缩班级/学科列表，保证每个入口都可点击。
   const compact = height < 28;
+  if (compact) navY = 2;
   for (const [id, label] of navTabs) {
     const active = (id === 'score' && app.page === 'score' && !app.history) ||
       (id === 'history' && app.page === 'score' && app.history) ||
@@ -112,6 +113,7 @@ function drawSidebar(app, canvas, t, tools, height) {
       (id === 'evaluation' && app.page === 'features' && app.featurePage === 'evaluation') ||
       (id === 'classroom' && app.page === 'features' && app.featurePage === 'classroom') ||
       (id === 'browse' && app.page === 'browse') ||
+      (id === 'study' && app.page === 'browse' && app.browsePage === 'study') ||
       (id === 'notice' && app.page === 'notice') ||
       (id === 'workspace' && app.page === 'workspace');
     if (active) canvas.fill(1, navY, 25, 1, t.select);
@@ -786,6 +788,31 @@ function renderRosterTool(app, canvas, t, x, contentWidth, height) {
   return canvas.output();
 }
 
+function browseTabList(width) {
+  const tabs = [
+    ['handouts', '[1 讲义]'], ['tasks', '[2 作业]'], ['exams', '[3 考试]'],
+    ['lesson-analysis', '[4 课堂分析]'], ['moral', '[5 德育考评]'],
+    ['moral-templates', '[6 模板]'], ['moral-praise', '[7 表扬警示]'],
+  ];
+  if (width >= 80) tabs.push(['moral-settings', '[8 设置]']);
+  tabs.push(['recorded', '[9 录播]']);
+  tabs.push(['study', '[0 学情]']);
+  return tabs;
+}
+
+// 页签超出内容宽度时折行；返回每项坐标和最后一行，页面正文据此让位，避免压到页签。
+function layoutBrowseTabs(tabs, x, contentWidth, startY) {
+  const items = [];
+  let tabX = x, tabY = startY;
+  for (const [id, label] of tabs) {
+    const tabWidth = textWidth(label);
+    if (tabX > x && tabX + tabWidth > x + contentWidth) { tabX = x; tabY += 1; }
+    items.push({ id, label, x: tabX, y: tabY });
+    tabX += tabWidth + 2;
+  }
+  return { items, bottom: tabY };
+}
+
 function renderBrowse(app, width = 100, height = 30) {
   app.hits = [];
   app.classRegion = null;
@@ -797,24 +824,16 @@ function renderBrowse(app, width = 100, height = 30) {
   if (sidebar) drawSidebar(app, canvas, t, tools, height);
   const x = sidebar + 2, contentWidth = canvas.width - x - 2;
   const button = tools.button;
-  const tabs = [
-    ['handouts', '[1 讲义]'], ['tasks', '[2 作业]'], ['exams', '[3 考试]'],
-    ['lesson-analysis', '[4 课堂分析]'], ['moral', '[5 德育考评]'],
-    ['moral-templates', '[6 模板]'], ['moral-praise', '[7 表扬警示]'],
-  ];
-  if (width >= 80) tabs.push(['moral-settings', '[8 设置]']);
-  tabs.push(['recorded', '[9 录播]']);
-  const title = app.rosterTool ? '班级与学生' : ({ handouts: '讲义', tasks: '作业', exams: '考试', 'lesson-analysis': '课堂分析', moral: '德育考评', 'moral-templates': '德育模板', 'moral-praise': '表扬警示', 'moral-settings': '德育设置', recorded: '课堂录播' }[app.browsePage] || '教学资源');
+  const tabs = browseTabList(width);
+  const title = app.rosterTool ? '班级与学生' : ({ handouts: '讲义', tasks: '作业', exams: '考试', 'lesson-analysis': '课堂分析', study: '学情分析', moral: '德育考评', 'moral-templates': '德育模板', 'moral-praise': '表扬警示', 'moral-settings': '德育设置', recorded: '课堂录播' }[app.browsePage] || '教学资源');
   canvas.text(x, 1, `5G 高效课堂 / ${title}`, t.accent, null, true);
   canvas.text(x, 2, app.live ? '生产数据来自教师账号授权 API · 删除与保存操作需逐项确认' : '测试数据模式 · 不连接生产业务 API', t.dim);
-  let tabX = x, tabY = 4;
-  for (const [id, label] of tabs) {
-    // 页签超过内容宽度时折到下一行，避免窄终端把后面几个模块裁掉。
-    if (tabX > x && tabX + textWidth(label) > x + contentWidth) { tabX = x; tabY += 1; }
-    canvas.text(tabX, tabY, label, id === app.browsePage ? t.accent : t.dim, null, id === app.browsePage);
-    app.hits.push({ x: tabX, y: tabY, w: textWidth(label), h: 1, action: 'browse-tab', data: id });
-    tabX += textWidth(label) + 2;
-  }
+  const layout = layoutBrowseTabs(tabs, x, contentWidth, 4);
+  layout.items.forEach(item => {
+    canvas.text(item.x, item.y, item.label, item.id === app.browsePage ? t.accent : t.dim, null, item.id === app.browsePage);
+    app.hits.push({ x: item.x, y: item.y, w: textWidth(item.label), h: 1, action: 'browse-tab', data: item.id });
+  });
+  const tabBottom = layout.bottom;
   // 刷新/返回放在标题行右侧，避免与底部 tabs 在窄屏重叠。
   app.hits.push({ x: width - 20, y: 3, w: 8, h: 1, action: 'browse-key', data: 'r' });
   canvas.text(width - 20, 3, '[r 刷新]', t.accent);
@@ -902,6 +921,8 @@ function renderBrowse(app, width = 100, height = 30) {
     drawAccountPicker(app, canvas, t, width);
     drawConfirmDialog(app, canvas, t, width);
     return canvas.output();
+  } else if (app.browsePage === 'study') {
+    return renderStudy(app, canvas, t, x, width, height, tabBottom);
   } else if (app.browsePage === 'recorded') {
     const meta = app.features?.recordedMeta || {};
     const scopeLabel = app.recordedScope === 'mine' ? '我的录播' : '公开课堂';
@@ -2452,6 +2473,433 @@ function renderCorrection(app, canvas, t, x, width, height) {
   put(height - 3, app.message, t.good);
   put(height - 2, '接口：/tea/test/teaching/task/correction/ · /tea/test/teaching/exam/correction/', t.muted);
   put(height - 1, `Coral ${app.theme} · 阅卷列表 · 只读`, t.muted);
+  return canvas.output();
+}
+
+// ===== 学情分析（网页 AnalysisNew）=====
+// 网页用 g2-pie / g2-column 画图；终端只展示同一数组的数值，空值显示 --，不补造数据。
+function studyPercent(value, suffix = '%') {
+  if (value === null || value === undefined || value === '' || Number.isNaN(Number(value))) return '--';
+  return `${value}${suffix}`;
+}
+
+function studyRateColor(t, value) {
+  if (value === null || value === undefined || value === '' || Number.isNaN(Number(value))) return t.muted;
+  const rate = Number(value);
+  return rate <= 60 ? 'fd4810' : rate <= 75 ? 'fe9000' : rate <= 90 ? 'acfc77' : '068e7c';
+}
+
+// 节点色块沿用网页 colorHndle：未练习灰、≤60 红、≤75 橙、≤90 绿、>90 青。
+function studyAreaTag(area) {
+  return { 1: '·', 2: '■', 3: '◆', 4: '▲', 5: '●' }[Number(area)] || '·';
+}
+
+function studyBar(value, total, width = 8) {
+  const max = Math.max(1, ...total);
+  const filled = Math.max(0, Math.min(width, Math.round((Number(value) || 0) / max * width)));
+  return `${'█'.repeat(filled)}${'·'.repeat(width - filled)}`;
+}
+
+function studyChartRows(list, labelKey, valueKey) {
+  const rows = Array.isArray(list) ? list : [];
+  const totals = rows.map(item => Number(item[valueKey]) || 0);
+  return rows.map(item => ({ label: item[labelKey] ?? item.name ?? item.item ?? '-', value: Number(item[valueKey]) || 0, bar: studyBar(item[valueKey], totals) }));
+}
+
+function renderStudy(app, canvas, t, x, width, height, tabBottom = 4) {
+  const contentWidth = canvas.width - x - 2;
+  const put = (y, text, fg = t.fg, bold = false) => canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  if (!app.accountPicker) {
+    if (app.studyFilters) return renderStudyFilters(app, canvas, t, x, width, height);
+    if (app.studyChapterPicker) return renderStudyChapterPicker(app, canvas, t, x, width, height);
+    if (app.studyStudentPicker) return renderStudyStudentPicker(app, canvas, t, x, width, height);
+    if (app.studyKnowledgeDetail) return renderStudyPointDetail(app, canvas, t, x, width, height);
+    if (app.studyScoreObject) return renderStudyScoreObject(app, canvas, t, x, width, height);
+    if (app.studyScoreStudent) return renderStudyScoreStudent(app, canvas, t, x, width, height);
+    if (app.studyScoreClass) return renderStudyScoreClass(app, canvas, t, x, width, height);
+    if (app.studyWorkDetail) return renderStudyWorkDetail(app, canvas, t, x, width, height);
+  }
+  const viewsTop = tabBottom + 1;
+  const views = [['graph', '1 目标图谱'], ['kgraph', '2 知识图谱'], ['knowledge', '3 知识点'], ['score', '4 成绩表'], ['work', '5 任务统计']];
+  let tabX = x;
+  views.forEach(([id, label]) => {
+    canvas.text(tabX, viewsTop, label, id === app.studyView ? t.accent : t.dim, null, id === app.studyView, contentWidth - (tabX - x));
+    app.hits.push({ x: tabX, y: viewsTop, w: textWidth(label), h: 1, action: 'study-view', data: id });
+    tabX += textWidth(label) + 2;
+  });
+  const infoTop = viewsTop + 1;
+  const f = app.features || {};
+  const gradeName = app.studyGradeOptions().find(item => item.id === Number(app.studyGradeId))?.name || '全部年级';
+  const classNames = (f.studyClasses || []).filter(cls => app.studyClassIds.map(Number).includes(Number(cls.class_id)))
+    .map(cls => cls.class_name).filter(Boolean).join('、') || '未选班级';
+  const subjectName = app.studySubjectOptions().find(item => item.id === Number(app.studySubjectId))?.name || '全部学科';
+  const bookName = (f.studyBooks || []).find(book => Number(book.id) === Number(app.studyBookId))?.book_name || '未选教材';
+  const { beginDate, endDate } = app.studyRangeDates();
+  const who = app.studyStudent ? `${app.studyStudent.name}（单人）` : '全班';
+  put(infoTop, `${gradeName} · ${classNames} · ${subjectName} · ${app.studyBegin || beginDate}~${app.studyEnd || endDate} · ${who}`, t.dim);
+  const degreeName = { 0: '全部', 1: '一颗星', 2: '二颗星', 3: '三颗星', 4: '四颗星', 5: '五颗星' }[Number(app.studyDegree)] || '全部';
+  put(infoTop + 1, `教材 ${bookName}${app.studyChapterName ? ` / ${app.studyChapterName}` : ''} · 难度 ${degreeName} · 类型 ${app.studyTypes.map(id => app.studyTypeLabel(id)).join('、') || '未选'}`, t.muted);
+  const top = infoTop + 2;
+  let rows = 0;
+  if (app.studyView === 'graph' || app.studyView === 'kgraph') rows = renderStudyGraphList(app, canvas, t, x, contentWidth, height, top);
+  else if (app.studyView === 'knowledge') rows = renderStudyKnowledgeList(app, canvas, t, x, contentWidth, height, top);
+  else if (app.studyView === 'score') rows = renderStudyScoreTable(app, canvas, t, x, contentWidth, height, top);
+  else rows = renderStudyWorkOverview(app, canvas, t, x, contentWidth, height, top);
+  if (!rows) put(top, app.busy ? '正在读取…' : '暂无数据。F 调整筛选，r 重试。', t.dim);
+  put(height - 4, '1-5/v 切换视图 · F 筛选 · c 章节 · s 选择学生 · Enter 下钻 · r 刷新 · Esc/b 返回', t.muted);
+  put(height - 3, app.message, t.good);
+  put(height - 2, '学情数据来自 /tea/study/new/*（静态前端证据，无真实抓包样本）', t.muted);
+  put(height - 1, `Coral ${app.theme} · 学情分析 · U 切换账号`, t.muted);
+  drawAccountPicker(app, canvas, t, width);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
+function renderStudyGraphList(app, canvas, t, x, contentWidth, height, top) {
+  const data = app.studyView === 'kgraph' ? app.studyKGraph : app.studyGraph;
+  const nodes = app.studyNodes();
+  const book = data?.book || {};
+  const summary = data?.summary || {};
+  canvas.text(x, top, clip(`概述：《${book.name || '未指定教材'}》 综合得分率 ${studyPercent(book.score)} · 答题量 ${book.count ?? '--'} 道`, contentWidth), t.fg, null, true, contentWidth);
+  canvas.text(x, top + 1, clip(`年级平均得分率 ${studyPercent(summary.grade_avg_score)} · 人均题量 ${summary.grade_avg_count ?? '--'} 道 · 班级平均 ${studyPercent(summary.class_avg_score)}`, contentWidth), t.dim, null, false, contentWidth);
+  const good = (data?.good || []).slice(0, 3).map(item => `${item.name} ${studyPercent(item.score)}`).join('  ') || '--';
+  const bad = (data?.bad || []).slice(0, 3).map(item => `${item.name} ${studyPercent(item.score)}`).join('  ') || '--';
+  canvas.text(x, top + 2, clip(`优势：${good}`, contentWidth), t.good, null, false, contentWidth);
+  canvas.text(x, top + 3, clip(`劣势：${bad}`, contentWidth), t.accent, null, false, contentWidth);
+  canvas.text(x, top + 4, '色标：■ ≤60%  ◆ 60~75%  ▲ 75~90%  ● >90%  · 未练习', t.muted);
+  const listTop = top + 6, bottom = height - 5;
+  const visible = Math.max(1, bottom - listTop);
+  const start = Math.max(0, Math.min(app.studyIndex - Math.floor(visible / 2), Math.max(0, nodes.length - visible)));
+  nodes.slice(start, start + visible).forEach((entry, i) => {
+    const idx = start + i, node = entry.node, active = idx === app.studyIndex;
+    const indent = '  '.repeat(Math.max(0, entry.depth));
+    const score = node.score === '' || node.score === null || node.score === undefined ? '--' : `${node.score}%`;
+    const line = `${active ? '›' : ' '} ${indent}${studyAreaTag(node.area)} ${node.name || '未命名'}  ${score}${node.count !== undefined ? `  ${node.count}题` : ''}`;
+    canvas.text(x, listTop + i, clip(line, contentWidth), active ? t.accent : studyRateColor(t, node.score), null, active, contentWidth);
+    app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'study-row', data: idx });
+  });
+  if (nodes.length) canvas.text(x, height - 5, clip(`节点 ${nodes.length} 个 · 仅已练习的叶子知识点可 Enter 查看详情`, contentWidth), t.muted);
+  return nodes.length;
+}
+
+function renderStudyKnowledgeList(app, canvas, t, x, contentWidth, height, top) {
+  const knowledge = app.studyKnowledge || {};
+  const classes = knowledge.classes || [];
+  const points = knowledge.points || [];
+  const classHeader = classes.map(cls => clip(cls.name || `班级 ${cls.class_id}`, 8).padEnd(9)).join('');
+  canvas.text(x, top, clip(`知识点${''.padEnd(18)}${classHeader}`, contentWidth), t.muted);
+  const listTop = top + 1, bottom = height - 5;
+  const visible = Math.max(1, bottom - listTop);
+  const start = Math.max(0, Math.min(app.studyIndex - Math.floor(visible / 2), Math.max(0, points.length - visible)));
+  points.slice(start, start + visible).forEach((row, i) => {
+    const idx = start + i, active = idx === app.studyIndex;
+    const indent = '  '.repeat(Math.max(0, Number(row.level) - 1));
+    const scores = (row.score_list || []).map(cell => clip(studyPercent(cell?.score), 8).padEnd(9)).join('');
+    const tail = classes.length ? scores : studyPercent((row.score_list || []).at(-1)?.score);
+    const line = `${active ? '›' : ' '} ${indent}${clip(row.name || '未命名', 30).padEnd(20)}${tail}`;
+    canvas.text(x, listTop + i, clip(line, contentWidth), active ? t.accent : t.fg, null, active, contentWidth);
+    app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'study-row', data: idx });
+  });
+  if (points.length) canvas.text(x, height - 5, clip(`知识点 ${points.length} 项 · 叶子知识点按 Enter 查看学生/试题明细`, contentWidth), t.muted);
+  return points.length;
+}
+
+function renderStudyScoreTable(app, canvas, t, x, contentWidth, height, top) {
+  const data = app.studyScore || {};
+  const subjects = data.subjects || [];
+  const classes = data.classes || [];
+  const header = subjects.map(subject => clip(subject.name || '学科', 8).padEnd(9)).join('');
+  canvas.text(x, top, clip(`班级${''.padEnd(16)}${header}`, contentWidth), t.muted);
+  const listTop = top + 1, bottom = height - 5;
+  const visible = Math.max(1, bottom - listTop);
+  const start = Math.max(0, Math.min(app.studyIndex - Math.floor(visible / 2), Math.max(0, classes.length - visible)));
+  classes.slice(start, start + visible).forEach((row, i) => {
+    const idx = start + i, active = idx === app.studyIndex;
+    const scores = subjects.map((subject, si) => {
+      const cell = (row.score_list || [])[si];
+      return clip(studyPercent(cell?.score), 8).padEnd(9);
+    }).join('');
+    const line = `${active ? '›' : ' '} ${clip(row.class_name || `班级 ${row.class_id}`, 16).padEnd(18)}${scores}`;
+    canvas.text(x, listTop + i, clip(line, contentWidth), active ? t.accent : t.fg, null, active, contentWidth);
+    app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'study-row', data: idx });
+  });
+  if (classes.length) canvas.text(x, height - 5, clip(`班级 ${classes.length} 个 · 空格值对应网页 formatPercent 的 / · Enter 查看班级成绩`, contentWidth), t.muted);
+  return classes.length;
+}
+
+function renderStudyWorkOverview(app, canvas, t, x, contentWidth, height, top) {
+  const data = app.studyWork || {};
+  const detail = app.studyWorkDetail;
+  if (detail) return renderStudyWorkTable(app, canvas, t, x, contentWidth, height, top);
+  canvas.text(x, top, clip(`主旨数据：任务 ${data.totalWork ?? 0} 次（日均 ${data.avgWork ?? 0}）· 完成率 ${studyPercent(data.finishPercent)} · 总题量 ${data.totalAsk ?? 0} 道`, contentWidth), t.fg, null, true, contentWidth);
+  canvas.text(x, top + 1, clip(`得分率 ${studyPercent(data.rightPercent)} · 主观题 ${data.correctCount ?? 0} 道 · 师阅率 ${studyPercent(data.teacherCorrectPercent)}`, contentWidth), t.dim, null, false, contentWidth);
+  let y = top + 3;
+  const section = (title, list, labelKey, valueKey) => {
+    const rows = studyChartRows(list, labelKey, valueKey).slice(0, 8);
+    canvas.text(x, y, clip(`${title}（${rows.length}）`, contentWidth), t.accent, null, true);
+    y += 1;
+    if (!rows.length) { canvas.text(x, y, '暂无数据', t.muted); y += 1; return; }
+    rows.forEach(row => { canvas.text(x, y, clip(`  ${clip(row.label, 10).padEnd(12)}${row.bar} ${row.value}`, contentWidth), t.dim); y += 1; });
+    y += 1;
+  };
+  const half = Math.floor((height - 5 - y) / 2);
+  section('任务量（按天）', data.days, 'date', 'count');
+  section('任务类型占比', data.types, 'name', 'count');
+  if (y < height - 5 && half > 4) section('学科占比', data.subjects, 'name', 'count');
+  if (y < height - 5 && half > 4) section('班级占比', data.classes, 'name', 'count');
+  canvas.text(x, height - 5, clip('Enter/d 查看学科任务明细（含完成率/得分率/阅卷率）', contentWidth), t.muted);
+  return 1;
+}
+
+function renderStudyWorkTable(app, canvas, t, x, contentWidth, height, top) {
+  const detail = app.studyWorkDetail;
+  const types = detail.types || [];
+  const rows = detail.subjects || [];
+
+  canvas.text(x, top, clip(`学科   任务数 ${types.map(label => clip(label, 6).padEnd(7)).join('')}完成率 习题量 得分率 主观题 阅卷率 师阅率`, contentWidth), t.muted);
+  const listTop = top + 1, bottom = height - 5;
+  const visible = Math.max(1, bottom - listTop);
+  const start = Math.max(0, Math.min(app.studyIndex - Math.floor(visible / 2), Math.max(0, rows.length - visible)));
+  rows.slice(start, start + visible).forEach((row, i) => {
+    const idx = start + i, active = idx === app.studyIndex;
+    const extend = types.map((label, ti) => {
+      const cell = Array.isArray(row.extend_object_list) ? row.extend_object_list[ti] : null;
+      const value = cell && typeof cell === 'object' ? cell.count : cell;
+      return clip(value === undefined || value === null ? '--' : String(value), 6).padEnd(7);
+    }).join('');
+    const line = `${active ? '›' : ' '} ${clip(row.subject_name || '学科', 8).padEnd(8)} ${String(row.total_work_count ?? 0).padEnd(6)} ${extend}${clip(studyPercent(row.finish_work_percent), 6).padEnd(7)}${String(row.total_ask_count ?? 0).padEnd(7)}${clip(studyPercent(row.right_percent), 6).padEnd(7)}${String(row.correct_count ?? 0).padEnd(7)}${clip(studyPercent(row.correct_percent), 6).padEnd(7)}${studyPercent(row.teacher_correct_percent)}`;
+    canvas.text(x, listTop + i, clip(line, contentWidth), active ? t.accent : t.fg, null, active, contentWidth);
+    app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'study-row', data: idx });
+  });
+  if (rows.length) canvas.text(x, height - 5, clip(`学科 ${rows.length} 个 · Esc 返回任务统计概览`, contentWidth), t.muted);
+  return rows.length;
+}
+
+function renderStudyFilters(app, canvas, t, x, width, height) {
+  const picker = app.studyFilters;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => { canvas.fill(x, y, width - x - 1, 1, t.bg); canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth); };
+  put(4, '学情分析 / 筛选', t.accent, true);
+  put(5, '网页 AnalysisNew 筛选：年级、班级（可多选）、学科、教材、难度、时间、任务类型', t.muted);
+  let cursor = 7;
+  picker.fields.forEach((field, fieldIdx) => {
+    const active = fieldIdx === picker.fieldIndex;
+    const chosen = { grade: picker.gradeId, class: picker.classIds, subject: picker.subjectId, book: picker.bookId, degree: picker.degree, range: picker.range, types: picker.types }[field.field];
+    const current = field.multi
+      ? (field.field === 'class' ? `${chosen.length} 个班级` : `${chosen.length} 类`)
+      : field.options.find(option => String(option.id) === String(chosen ?? ''))?.name || '未选';
+    put(cursor, `${active ? '›' : ' '} ${field.label}：${current}`, active ? t.accent : t.fg, active);
+    cursor += 1;
+    if (active) {
+      const visible = Math.max(1, Math.min(field.options.length, height - cursor - 6));
+      const start = Math.max(0, Math.min(picker.cursor - Math.floor(visible / 2), field.options.length - visible));
+      field.options.slice(start, start + visible).forEach((option, i) => {
+        const idx = start + i;
+        const selected = field.multi ? chosen.includes(option.id) : String(option.id) === String(chosen ?? '');
+        const mark = field.multi ? (selected ? '[x]' : '[ ]') : (selected ? '●' : '○');
+        put(cursor + i, `${idx === picker.cursor ? '›' : ' '} ${mark} ${option.name}`, idx === picker.cursor ? t.accent : selected ? t.good : t.dim);
+      });
+      cursor += visible;
+    }
+  });
+  put(height - 3, 'Tab/←→ 切字段 · ↑↓ 选选项 · 空格 选中/多选 · a 全选班级 · Enter 应用 · Esc 取消', t.muted);
+  put(height - 2, app.message, t.good);
+  return canvas.output();
+}
+
+function renderStudyChapterPicker(app, canvas, t, x, width, height) {
+  const picker = app.studyChapterPicker;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => { canvas.fill(x, y, width - x - 1, 1, t.bg); canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth); };
+  put(4, '学情分析 / 选择教材章节', t.accent, true);
+  put(5, `共 ${picker.items.length} 项 · ↑↓ 移动 · Enter 应用 · Esc 取消`, t.dim);
+  const top = 7, visible = Math.max(1, height - 10);
+  const start = Math.max(0, Math.min(picker.index - Math.floor(visible / 2), Math.max(0, picker.items.length - visible)));
+  picker.items.slice(start, start + visible).forEach((item, i) => {
+    const idx = start + i, active = idx === picker.index;
+    put(top + i, `${active ? '›' : ' '} ${'  '.repeat(Math.max(0, item.depth))}${item.name}${item.id ? ` (#${item.id})` : ''}`, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: top + i, w: contentWidth, h: 1, action: 'study-chapter-row', data: idx });
+  });
+  put(height - 2, app.message, t.good);
+  return canvas.output();
+}
+
+function renderStudyStudentPicker(app, canvas, t, x, width, height) {
+  const picker = app.studyStudentPicker;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => { canvas.fill(x, y, width - x - 1, 1, t.bg); canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth); };
+  put(4, '学情分析 / 选择学生', t.accent, true);
+  put(5, `${picker.students.length} 人 · ↑↓ 移动 · Enter 查看单人 · f 特别关注 · Esc 取消`, t.dim);
+  const top = 7, visible = Math.max(1, height - 10);
+  const start = Math.max(0, Math.min(picker.index - Math.floor(visible / 2), Math.max(0, picker.students.length - visible)));
+  let lastClass = '';
+  picker.students.slice(start, start + visible).forEach((stu, i) => {
+    const idx = start + i, active = idx === picker.index;
+    const followed = picker.follow.has(`${stu.class_id}:${stu.stu_id}`);
+    const prefix = stu.class_name !== lastClass ? `${stu.class_name} ` : '';
+    put(top + i, `${active ? '›' : ' '} ${prefix}${stu.stu_name}${followed ? '  ★关注' : ''}`, active ? t.accent : followed ? t.amber : t.fg, active);
+    app.hits.push({ x, y: top + i, w: contentWidth, h: 1, action: 'study-student-row', data: idx });
+  });
+  put(height - 2, app.message, t.good);
+  return canvas.output();
+}
+
+function renderStudyPointDetail(app, canvas, t, x, width, height) {
+  const view = app.studyKnowledgeDetail;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => { canvas.fill(x, y, width - x - 1, 1, t.bg); canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth); };
+  put(4, `知识点：${view.name}（得分率 ${studyPercent(view.score)}）`, t.accent, true);
+  put(5, `年级平均 ${view.detail.gradeAvgScore ?? '--'} 分 · 人均题量 ${view.detail.gradeAvgCount ?? '--'} 道 · a/Tab 切换 学生/试题 · Esc 返回`, t.dim);
+  put(6, `${view.tab === 'students' ? '›按学生查看' : ' 按学生查看'}   ${view.tab === 'questions' ? '›按试题查看' : ' 按试题查看'}`, t.dim);
+  const top = 8, bottom = height - 4;
+  if (view.tab === 'students') {
+    const students = view.detail.students || [];
+    const listTop = top + 1;
+    put(top, `学生                班级        题量  答对  半对  答错  得分率`, t.muted);
+    const visible = Math.max(1, bottom - listTop);
+    const start = Math.max(0, Math.min(view.index - Math.floor(visible / 2), Math.max(0, students.length - visible)));
+    students.slice(start, start + visible).forEach((stu, i) => {
+      const idx = start + i, active = idx === view.index;
+      const line = `${active ? '›' : ' '} ${clip(stu.stu_name || '', 16).padEnd(18)}${clip(stu.class_name || '', 10).padEnd(10)}${String(stu.count ?? 0).padEnd(6)}${String(stu.right_count ?? 0).padEnd(6)}${String(stu.half_count ?? 0).padEnd(6)}${String(stu.wrong_count ?? 0).padEnd(6)}${studyPercent(stu.score)}`;
+      put(listTop + i, line, active ? t.accent : studyRateColor(t, stu.score), active);
+      app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'study-detail-row', data: idx });
+    });
+    if (!students.length) put(listTop, '暂无学生数据', t.muted);
+  } else {
+    const questions = view.questions || [];
+    const listTop = top + 1;
+    put(top, `试题                       上传人     答题数  得分率`, t.muted);
+    const visible = Math.max(1, bottom - listTop);
+    const start = Math.max(0, Math.min(view.index - Math.floor(visible / 2), Math.max(0, questions.length - visible)));
+    questions.slice(start, start + visible).forEach((q, i) => {
+      const idx = start + i, active = idx === view.index;
+      const line = `${active ? '›' : ' '} ${clip(q.content || q.q_id || '', 26).padEnd(26)}${clip(q.add_user || '-', 10).padEnd(10)}${String(q.q_num ?? 0).padEnd(8)}${studyPercent(q.rate)}`;
+      put(listTop + i, line, active ? t.accent : studyRateColor(t, q.rate), active);
+      app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'study-detail-row', data: idx });
+    });
+    if (!questions.length) put(listTop, '暂无试题数据', t.muted);
+  }
+  put(height - 2, app.message, t.good);
+  return canvas.output();
+}
+
+function renderStudyScoreClass(app, canvas, t, x, width, height) {
+  const view = app.studyScoreClass;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => { canvas.fill(x, y, width - x - 1, 1, t.bg); canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth); };
+  put(4, `${view.row.class_name || '班级'}成绩 · Tab/a 切换 按学科/按学生 · Enter 下钻 · Esc 返回成绩表`, t.accent, true);
+  put(5, `${view.tab === 'subject' ? '›按学科查看' : ' 按学科查看'}   ${view.tab === 'student' ? '›按学生查看' : ' 按学生查看'}`, t.dim);
+  const top = 7, bottom = height - 4;
+  if (view.tab === 'subject') {
+    put(top, '时间        标题                   类型     提交人数  平均分', t.muted);
+    const rows = view.tasks || [];
+    const listTop = top + 1, visible = Math.max(1, bottom - listTop);
+    const start = Math.max(0, Math.min(view.index - Math.floor(visible / 2), Math.max(0, rows.length - visible)));
+    rows.slice(start, start + visible).forEach((row, i) => {
+      const idx = start + i, active = idx === view.index;
+      const line = `${active ? '›' : ' '} ${clip(row.object_time || '-', 12).padEnd(12)}${clip(row.object_name || '-', 22).padEnd(23)}${clip(row.object_display || '-', 8).padEnd(9)}${String(row.count ?? 0).padEnd(9)}${row.avg_score ?? '-'}`;
+      put(listTop + i, line, active ? t.accent : t.fg, active);
+      app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'study-score-row', data: idx });
+    });
+    if (!rows.length) put(listTop, '暂无任务成绩', t.muted);
+  } else {
+    const subjects = view.subjects || [];
+    const header = subjects.map(subject => clip(subject.name || '', 6).padEnd(8)).join('');
+    put(top, `学生${''.padEnd(14)}${header}综合`, t.muted);
+    const rows = view.students || [];
+    const listTop = top + 1, visible = Math.max(1, bottom - listTop);
+    const start = Math.max(0, Math.min(view.index - Math.floor(visible / 2), Math.max(0, rows.length - visible)));
+    rows.slice(start, start + visible).forEach((row, i) => {
+      const idx = start + i, active = idx === view.index;
+      const scores = (row.score_list || []).map(cell => clip(cell?.score ?? '-', 6).padEnd(8)).join('');
+      const line = `${active ? '›' : ' '} ${clip(row.stu_name || '', 14).padEnd(15)}${scores}${row.sum_score ?? '-'}`;
+      put(listTop + i, line, active ? t.accent : t.fg, active);
+      app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'study-score-row', data: idx });
+    });
+    if (!rows.length) put(listTop, '暂无学生成绩', t.muted);
+  }
+  put(height - 2, app.message, t.good);
+  return canvas.output();
+}
+
+function renderStudyScoreObject(app, canvas, t, x, width, height) {
+  const view = app.studyScoreObject;
+  const test = view.test;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => { canvas.fill(x, y, width - x - 1, 1, t.bg); canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth); };
+  put(4, `任务成绩 · ${test.object_name || test.object_id} · ${test.class_name || view.class?.class_name || ''}`, t.accent, true);
+  const sections = (view.detail.sections || []).map(sec => `${sec.section || '-'} ${sec.count ?? 0}人`).join('  ');
+  put(5, clip(`班级平均 ${test.avg_score ?? '-'} 分 · 分段：${sections || '暂无分布'}`, contentWidth), t.dim);
+  put(7, '姓名                      成绩   排名', t.muted);
+  const rows = view.detail.students || [];
+  const listTop = 8, bottom = height - 4;
+  const visible = Math.max(1, bottom - listTop);
+  const start = Math.max(0, Math.min(view.index - Math.floor(visible / 2), Math.max(0, rows.length - visible)));
+  rows.slice(start, start + visible).forEach((stu, i) => {
+    const idx = start + i, active = idx === view.index;
+    put(listTop + i, `${active ? '›' : ' '} ${clip(stu.stu_name || '', 22).padEnd(24)}${String(stu.score ?? '-').padEnd(7)}${stu.sequence ?? '-'}`, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'study-score-row', data: idx });
+  });
+  if (!rows.length) put(listTop, '暂无作答记录', t.muted);
+  put(height - 2, app.message, t.good);
+  return canvas.output();
+}
+
+function renderStudyScoreStudent(app, canvas, t, x, width, height) {
+  const view = app.studyScoreStudent;
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => { canvas.fill(x, y, width - x - 1, 1, t.bg); canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth); };
+  put(4, `${view.row.stu_name || '学生'}的成绩单`, t.accent, true);
+  put(5, '↑↓ 浏览 · Esc 返回班级成绩', t.dim);
+  put(7, '时间        标题                   类型     成绩  排名  平均', t.muted);
+  const rows = view.entries || [];
+  const listTop = 8, bottom = height - 4;
+  const visible = Math.max(1, bottom - listTop);
+  const start = Math.max(0, Math.min(view.index - Math.floor(visible / 2), Math.max(0, rows.length - visible)));
+  rows.slice(start, start + visible).forEach((row, i) => {
+    const idx = start + i, active = idx === view.index;
+    const line = `${active ? '›' : ' '} ${clip(row.object_time || '-', 12).padEnd(12)}${clip(row.object_name || '-', 22).padEnd(23)}${clip(row.object_display || '-', 8).padEnd(9)}${String(row.dis_score ?? row.score ?? '-').padEnd(6)}${String(row.sequence ?? '-').padEnd(6)}${row.avg_score ?? '-'}`;
+    put(listTop + i, line, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'study-score-row', data: idx });
+  });
+  if (!rows.length) put(listTop, '暂无成绩记录', t.muted);
+  put(height - 2, app.message, t.good);
+  return canvas.output();
+}
+
+function renderStudyWorkDetail(app, canvas, t, x, width, height) {
+  const contentWidth = canvas.width - x - 2;
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  const put = (y, text, fg = t.fg, bold = false) => { canvas.fill(x, y, width - x - 1, 1, t.bg); canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth); };
+  put(4, '任务统计明细 · 按学科', t.accent, true);
+  put(5, `${(app.studyWorkDetail.subjects || []).length} 个学科 · ↑↓ 浏览 · Esc 返回概览`, t.dim);
+  const top = 7, bottom = height - 3;
+  const types = app.studyWorkDetail.types || [];
+  const rows = app.studyWorkDetail.subjects || [];
+  const header = `学科     任务数 ${types.map(label => clip(label, 6).padEnd(7)).join('')}完成率 习题量 得分率 主观题 阅卷率 师阅率`;
+  put(top, header, t.muted);
+  const listTop = top + 1, visible = Math.max(1, bottom - listTop);
+  const start = Math.max(0, Math.min(app.studyIndex - Math.floor(visible / 2), Math.max(0, rows.length - visible)));
+  rows.slice(start, start + visible).forEach((row, i) => {
+    const idx = start + i, active = idx === app.studyIndex;
+    const extend = types.map((label, ti) => {
+      const cell = Array.isArray(row.extend_object_list) ? row.extend_object_list[ti] : null;
+      const value = cell && typeof cell === 'object' ? cell.count : cell;
+      return clip(value === undefined || value === null ? '--' : String(value), 6).padEnd(7);
+    }).join('');
+    const line = `${active ? '›' : ' '} ${clip(row.subject_name || '学科', 8).padEnd(8)} ${String(row.total_work_count ?? 0).padEnd(6)} ${extend}${clip(studyPercent(row.finish_work_percent), 6).padEnd(7)}${String(row.total_ask_count ?? 0).padEnd(7)}${clip(studyPercent(row.right_percent), 6).padEnd(7)}${String(row.correct_count ?? 0).padEnd(7)}${clip(studyPercent(row.correct_percent), 6).padEnd(7)}${studyPercent(row.teacher_correct_percent)}`;
+    put(listTop + i, line, active ? t.accent : t.fg, active);
+    app.hits.push({ x, y: listTop + i, w: contentWidth, h: 1, action: 'study-row', data: idx });
+  });
+  if (!rows.length) put(listTop, '暂无学科任务数据', t.muted);
+  put(height - 2, app.message, t.good);
   return canvas.output();
 }
 

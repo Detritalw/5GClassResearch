@@ -47,6 +47,13 @@ class FeatureStore {
     this.lessonAnalysisToolUse = null;
     this.lessonAnalysisRanks = [];
     this.lessonAnalysisScoreDetail = [];
+    this.studyClasses = [];
+    this.studyBooks = [];
+    this.studyRole = 1;
+    this.studyDuty = 0;
+    this.studyKnowledge = null;
+    this.studyScore = null;
+    this.studyWork = null;
     this.moralEvaluations = [];
     this.moralMeta = null;
     this.msgUnread = [];
@@ -865,6 +872,215 @@ class FeatureStore {
     const data = await this.client.request('/tea/lesson_analysis/score_detail/', { params: { lesson_id: lessonId, obj_id: objectId, type: Number(type) === 2 ? 2 : 1 } });
     this.lessonAnalysisScoreDetail = Array.isArray(data?.kt_score_list) ? data.kt_score_list : [];
     return this.lessonAnalysisScoreDetail;
+  }
+
+  // ===== 学情分析（网页 AnalysisNew）：筛选、知识点、图谱、成绩表、任务统计 =====
+  // 网页 STUDY_CLASS_LIST_NEW_V2(1,1) 同时返回 duty 与 book_list，年级/班级/学科/教材选项都由此生成。
+  async loadStudyClasses() {
+    const data = await this.client.request('/tea/study/new/class/list/v2/', { params: { role: 1, query_book: 1 } });
+    this.studyClasses = checkedArray(data, 'class_list', '学情班级');
+    this.studyBooks = Array.isArray(data?.book_list) ? data.book_list : [];
+    this.studyRole = Number(data?.role) || 1;
+    this.studyDuty = Number(data?.duty) || 0;
+    return this.studyClasses;
+  }
+
+  // 网页 validForm：grade_id/catalog_id/degree/class_ids/begin_date/end_date/object_types/subject_id/book_id。
+  // 学生视图把 class_ids 收窄到该生班级并加 stu_id。
+  studyKnowledgeBody(form = {}) {
+    const body = {
+      grade_id: Number(form.gradeId) || 0,
+      catalog_id: Number(form.catalogId) || 0,
+      degree: Number(form.degree) || 0,
+      class_ids: (form.classIds || []).map(Number).filter(id => id > 0),
+      begin_date: form.beginDate || '',
+      end_date: form.endDate || '',
+      object_types: (form.objectTypes || []).map(Number),
+      subject_id: Number(form.subjectId) || 0,
+      book_id: Number(form.bookId) || 0,
+    };
+    if (form.student && Number(form.student.id)) {
+      body.class_ids = [Number(form.student.class_id)].filter(id => id > 0);
+      body.stu_id = Number(form.student.id);
+    }
+    if (!body.class_ids.length) throw new ApiError('请选择班级');
+    if (!body.book_id) throw new ApiError('请选择教材');
+    return body;
+  }
+
+  // 知识点得分率：POST knowledge/list，读取 cls_list / k_list / rate_list。
+  async loadStudyKnowledgeList(form) {
+    const data = await this.client.request('/tea/study/new/knowledge/list/', { body: this.studyKnowledgeBody(form) });
+    this.studyKnowledge = {
+      classes: Array.isArray(data?.cls_list) ? data.cls_list : [],
+      points: Array.isArray(data?.k_list) ? data.k_list : [],
+      rates: Array.isArray(data?.rate_list) ? data.rate_list : [],
+    };
+    return this.studyKnowledge;
+  }
+
+  // 学习目标图谱：POST knowledge/graph，读取 book/summary/good_list/bad_list/tree_list/rate_list。
+  async loadStudyGraph(form) {
+    const data = await this.client.request('/tea/study/new/knowledge/graph/', { body: this.studyKnowledgeBody(form) });
+    return this.normalizeStudyGraph(data);
+  }
+
+  // 知识图谱：POST k/graph，读取同样的节点树。
+  async loadStudyKGraph(form) {
+    const data = await this.client.request('/tea/study/new/k/graph/', { body: this.studyKnowledgeBody(form) });
+    return this.normalizeStudyGraph(data);
+  }
+
+  normalizeStudyGraph(data) {
+    const info = data && typeof data === 'object' ? data : {};
+    return {
+      book: info.book && typeof info.book === 'object' ? info.book : {},
+      summary: info.summary && typeof info.summary === 'object' ? info.summary : {},
+      good: Array.isArray(info.good_list) ? info.good_list : [],
+      bad: Array.isArray(info.bad_list) ? info.bad_list : [],
+      tree: Array.isArray(info.tree_list) ? info.tree_list : [],
+      rates: Array.isArray(info.rate_list) ? info.rate_list : [],
+    };
+  }
+
+  // 知识点详情：POST knowledge/detail，读取年级均分、得分率分布与逐生统计。
+  // 参数 = 列表筛选参数 + ask_list（该知识点的题目 ID 列表）。
+  async loadStudyKnowledgeDetail(form, point) {
+    const body = { ...this.studyKnowledgeBody(form), ask_list: Array.isArray(point?.ask_list) ? point.ask_list : [] };
+    const data = await this.client.request('/tea/study/new/knowledge/detail/', { body });
+    return {
+      gradeAvgScore: Number(data?.grade_avg_score) || 0,
+      gradeAvgCount: Number(data?.grade_avg_count) || 0,
+      sections: Array.isArray(data?.section_list) ? data.section_list : [],
+      students: Array.isArray(data?.stu_list) ? data.stu_list : [],
+    };
+  }
+
+  // 知识点试题：POST knowledge/detail/ques，同一组 ask_list 读取题目得分率。
+  async loadStudyKnowledgeQuestions(form, point) {
+    const body = { ...this.studyKnowledgeBody(form), ask_list: Array.isArray(point?.ask_list) ? point.ask_list : [] };
+    const data = await this.client.request('/tea/study/new/knowledge/detail/ques/', { body });
+    return Array.isArray(data?.q_list) ? data.q_list : [];
+  }
+
+  // 成绩表：POST score/list，读取 subject_list / class_score_list（每班按学科顺序的 score_list）。
+  async loadStudyScoreList(form, subjectIds) {
+    const body = {
+      class_ids: (form.classIds || []).map(Number).filter(id => id > 0),
+      begin_date: form.beginDate || '', end_date: form.endDate || '',
+      subject_ids: (subjectIds || form.subjectIds || []).map(Number),
+      object_types: (form.objectTypes || []).map(Number),
+    };
+    const data = await this.client.request('/tea/study/new/score/list/', { body });
+    return {
+      subjects: Array.isArray(data?.subject_list) ? data.subject_list : [],
+      classes: Array.isArray(data?.class_score_list) ? data.class_score_list : [],
+    };
+  }
+
+  // 班级成绩详情：按学科的任务成绩列表。
+  async loadStudyScoreSubject(form, classId) {
+    const data = await this.client.request('/tea/study/new/score/subject/', { body: { ...this.studyScoreBody(form), class_ids: [Number(classId)] } });
+    return Array.isArray(data?.score_list) ? data.score_list : [];
+  }
+
+  // 班级成绩详情：按学生的综合成绩。
+  async loadStudyScoreStudents(form, classId) {
+    const data = await this.client.request('/tea/study/new/score/stu/', { body: { ...this.studyScoreBody(form), class_ids: [Number(classId)] } });
+    return {
+      subjects: Array.isArray(data?.subject_list) ? data.subject_list : [],
+      students: Array.isArray(data?.stu_list) ? data.stu_list : [],
+    };
+  }
+
+  studyScoreBody(form) {
+    return {
+      begin_date: form.beginDate || '', end_date: form.endDate || '',
+      subject_ids: (form.subjectIds || []).map(Number),
+      object_types: (form.objectTypes || []).map(Number),
+    };
+  }
+
+  // 某次任务成绩单：POST score/subject/detail，读取得分分布 section_list 与逐生排名。
+  async loadStudyScoreObjectDetail(test) {
+    const body = {
+      object_id: Number(test.object_id) || 0, cls_id: Number(test.class_id) || 0,
+      object_type: Number(test.object_type) || 0, per_id: Number(test.per_id) || 0,
+    };
+    const data = await this.client.request('/tea/study/new/score/subject/detail/', { body });
+    return {
+      sections: Array.isArray(data?.section_list) ? data.section_list : [],
+      students: Array.isArray(data?.stu_list) ? data.stu_list : [],
+    };
+  }
+
+  // 学生成绩单：POST score/stu/detail，读取该生各任务成绩与平均分。
+  async loadStudyScoreStudentDetail(form, student) {
+    const body = {
+      begin_date: form.beginDate || '', end_date: form.endDate || '',
+      object_types: (form.objectTypes || []).map(Number),
+      class_id: Number(student.class_id) || 0, stu_id: Number(student.stu_id) || 0,
+      subject_ids: (form.subjectIds || []).map(Number),
+    };
+    const data = await this.client.request('/tea/study/new/score/stu/detail/', { body });
+    return Array.isArray(data?.score_list) ? data.score_list : [];
+  }
+
+  // 任务统计概览：POST work，读取总任务数、完成率、题量、得分率与图表序列。
+  async loadStudyWork(form) {
+    const data = await this.client.request('/tea/study/new/work/', { body: this.studyWorkBody(form) });
+    return this.normalizeStudyWork(data);
+  }
+
+  // 任务统计明细：POST work/detail，读取 type_list 与逐学科工作列表。
+  async loadStudyWorkDetail(form) {
+    const data = await this.client.request('/tea/study/new/work/detail/', { body: this.studyWorkBody(form) });
+    const info = this.normalizeStudyWork(data);
+    info.types = Array.isArray(data?.type_list) ? data.type_list : [];
+    info.subjects = Array.isArray(data?.work_list) ? data.work_list : [];
+    return info;
+  }
+
+  studyWorkBody(form) {
+    return {
+      grade_id: Number(form.gradeId) || 0,
+      class_ids: (form.classIds || []).map(Number).filter(id => id > 0),
+      begin_date: form.beginDate || '', end_date: form.endDate || '',
+      subject_ids: (form.subjectIds || []).map(Number),
+      object_types: (form.objectTypes || []).map(Number),
+    };
+  }
+
+  normalizeStudyWork(data) {
+    const info = data && typeof data === 'object' ? data : {};
+    return {
+      totalWork: Number(info.total_work_count) || 0,
+      avgWork: Number(info.avg_work_count) || 0,
+      finishPercent: info.finish_work_percent,
+      totalAsk: Number(info.total_ask_count) || 0,
+      avgAsk: Number(info.avg_ask_count) || 0,
+      rightPercent: info.right_percent,
+      correctCount: Number(info.correct_count) || 0,
+      teacherCorrectPercent: info.teacher_correct_percent,
+      days: Array.isArray(info.day_count_list) ? info.day_count_list : [],
+      types: Array.isArray(info.type_count_list) ? info.type_count_list : [],
+      subjects: Array.isArray(info.subject_count_list) ? info.subject_count_list : [],
+      classes: Array.isArray(info.class_count_list) ? info.class_count_list : [],
+    };
+  }
+
+  // 知识图谱的学生选择与特别关注：GET class/stu 取班级学生，POST follow/set 写入关注。
+  async loadStudyClassStudents(classIds) {
+    const data = await this.client.request('/tea/study/class/stu/', { body: { class_ids: (classIds || []).map(Number).filter(id => id > 0) } });
+    return {
+      classes: Array.isArray(data?.class_list) ? data.class_list : [],
+      follow: Array.isArray(data?.follow_list) ? data.follow_list : [],
+    };
+  }
+
+  async setStudyFollow({ classId, stuId, status = 1 }) {
+    if (!classId || !stuId) throw new ApiError('设置关注缺少班级或学生 ID');
+    return this.client.request('/tea/study/new/follow/set/', { body: { class_id: Number(classId), stu_id: Number(stuId), ...(status === -1 ? { status: -1 } : {}) } });
   }
 
   async loadMoralEvaluations({ type = 0, teaId, beginTime = '', endTime = '', curPage = 1, perPage = 10 } = {}) {
