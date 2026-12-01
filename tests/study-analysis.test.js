@@ -1,6 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const { ApiClient } = require('../api');
 const { FeatureStore } = require('../features');
 const { App } = require('../tui');
@@ -111,6 +114,12 @@ function studyApp(overrides = {}) {
           }],
         };
         break;
+      case '/tea/study/work/':
+        data = overrides.legacyWork || { total_work_count: 9, avg_work_count: 1, finish_work_percent: 80, total_ask_count: 20, avg_ask_count: 2, right_percent: 75, correct_count: 3, correct_percent: 70, teacher_correct_percent: 60, day_count_list: [{ date: '11-30', count: 2 }], type_count_list: [{ name: '作业', count: 4 }], subject_count_list: [{ name: '语文', count: 5 }], class_count_list: [{ name: '17班', count: 4 }] };
+        break;
+      case '/tea/study/work/detail/':
+        data = overrides.legacyWorkDetail || { type_list: ['作业', '考试'], work_list: [{ subject_name: '语文', total_work_count: 4, extend_object_list: [{ count: 3 }, { count: 1 }], finish_work_percent: 80, total_ask_count: 20, right_percent: 75, correct_count: 3, correct_percent: 70, teacher_correct_percent: 60 }] };
+        break;
       case '/tea/study/class/stu/':
         data = {
           class_list: [{ class_id: 39834, class_name: '17班', stu_list: [{ id: 7, stu_name: '林同学' }, { id: 8, stu_name: '周同学' }] }],
@@ -118,6 +127,29 @@ function studyApp(overrides = {}) {
         };
         break;
       case '/tea/study/new/follow/set/': data = {}; break;
+      case '/tea/study/stu/': data = { count_list: [{ cell: '2026-11-25', stu_name: '林同学', count: 4 }], score_list: [{ cell: '2026-11-25', stu_name: '林同学', score: 82 }], right_list: [{ cell: '2026-11-25', stu_name: '林同学', right: 75 }] }; break;
+      case '/tea/study/class/group_label/': data = { group_list: [{ id: 12, class_id: 39834, class_name: '17班', group_name: '第一组', type: 2 }] }; break;
+      case '/tea/study/group/': data = { count_list: [{ cell: '2026-11-25', group_name: '第一组', count: 12 }], score_list: [{ cell: '2026-11-25', group_name: '第一组', score: 82 }], right_list: [{ cell: '2026-11-25', group_name: '第一组', type_name: '作业', right: 75 }] }; break;
+      case '/tea/study/knowledge/graph/': data = {
+        book: { name: '思想政治必修一', label: '思想政治必修一' },
+        summary: { class_avg_score: 78, class_avg_count: 12, grade_avg_score: 72, grade_avg_count: 10 },
+        good_list: [{ id: 31, name: '国家制度', score: 91 }], bad_list: [{ id: 32, name: '经济制度', score: 53 }],
+        tree_list: [{ id: 1, name: '中国特色社会主义', count: 12, score: 78, children: [{ id: 2, name: '国家制度', count: 4, score: 91 }] }],
+      }; break;
+      case '/tea/study/knowledge/list/': data = {
+        cls_list: [{ id: 39834, name: '高二17班' }],
+        k_list: [{ id: 32, name: '经济制度', type: 1, level: 2, score_list: [{ score: 67 }], q_list: [501, 502] }],
+        params: { grade_id: 7, class_ids: [39834], begin_date: '2026-11-01', end_date: '2026-12-01', object_types: [100], subject_id: 20, book_id: 501 },
+      }; break;
+      case '/tea/study/knowledge/detail/': data = { grade_avg_score: 72, grade_avg_count: 10, section_list: [{ section: '60-80', count: 4 }], stu_list: [{ stu_name: '林同学', grade_name: '高二', class_name: '17班', count: 5, right_count: 4, wrong_count: 1, score: 80 }] }; break;
+      case '/tea/study/score/list/': data = {
+        subject_list: [{ id: 20, name: '思想政治' }, { id: 21, name: '历史' }],
+        class_score_list: [{ class_id: 39834, class_name: '高二17班', score_list: [{ score: 82 }, { score: 76 }] }],
+      }; break;
+      case '/tea/study/score/subject/': data = { score_list: [{ subject_id: 20, subject_name: '思想政治', object_name: '月考', object_time: '2026-11-20', object_display: '考试', avg_score: 78, count: 30, test_ids: [501, 502] }] }; break;
+      case '/tea/study/score/stu/': data = { subject_list: [{ id: 20, name: '思想政治' }, { id: 21, name: '历史' }], stu_list: [{ stu_id: 7, stu_name: '林同学', score_list: [{ score: 82, sequence: 3 }, { score: 76, sequence: 8 }], sum_score: 158 }] }; break;
+      case '/tea/study/score/stu/detail/': data = { subject_list: [{ id: 20, name: '思想政治' }], score_list: [{ subject_id: 20, object_id: 88, object_name: '月考', object_time: '2026-11-20', score: 82, sequence: 3, avg_score: 78 }] }; break;
+      case '/tea/study/score/subject/detail/': data = { section_list: [{ section: '80-100', count: 18 }, { section: '60-80', count: 9 }] }; break;
       case '/tea/test/teaching/book/catalog/':
         data = { catalog_list: [{ id: 1, name: '第一课', is_node: 1, parent: 0, children: [{ id: 2, name: '1.1 国家性质', is_node: 1, parent: 1 }] }] };
         break;
@@ -407,6 +439,28 @@ test('study overlays stay within bounds at 64x20, 80x24, 100x30 and 120x36', asy
     await app.handle(key);
     check(label);
   }
+  await app.handle('8'); check('legacy knowledge graph');
+  await app.handle('9'); check('legacy knowledge list');
+  await app.handle('', { name: 'return' }); check('legacy knowledge detail');
+  await app.handle('', { name: 'escape' });
+  await app.handle('9'); check('legacy knowledge list');
+  await app.handle('0'); check('legacy score');
+  await app.handle('v'); check('legacy work');
+  await app.handle('', { name: 'return' }); check('legacy work detail');
+  await app.handle('e'); check('legacy work export path');
+  for (const character of 'x.csv') await app.handle(character);
+  await app.handle('', { name: 'escape' });
+  assert.equal(app.legacyStudyWorkExportPathInput, null);
+  await app.handle('', { name: 'escape' });
+  await app.handle('0'); check('legacy score');
+  await app.handle('', { name: 'return' }); check('legacy score class');
+  await app.handle('t'); check('legacy score subjects');
+  await app.handle('', { name: 'return' }); check('legacy score distribution');
+  await app.handle('', { name: 'escape' });
+  await app.handle('t');
+  await app.handle('', { name: 'return' }); check('legacy score student');
+  await app.handle('', { name: 'escape' });
+  await app.handle('', { name: 'escape' });
   await app.handle('3'); check('knowledge');
   await app.handle('', { name: 'down' }); await app.handle('', { name: 'down' });
   await app.handle('', { name: 'return' }); check('point detail');
@@ -437,4 +491,339 @@ test('study mouse row click drills down like the keyboard', async () => {
   const scoreRow = app.hits.find(hit => hit.action === 'study-row');
   await app.mouse({ action: 'click', x: scoreRow.x, y: scoreRow.y });
   assert.ok(app.studyScoreClass, 'score row click opens class detail');
+});
+
+test('legacy student study uses its own exact read-only contract and renders all three time series', async () => {
+  const calls = [];
+  const client = new ApiClient({ uid: '71', sessionid: 'study-session', fetchImpl: async (url, options) => {
+    calls.push({ url, options });
+    return { ok: true, json: async () => ({ response: 'ok', data: {
+      count_list: [{ cell: '2026-11-25', stu_name: '陈雨菲', count: 4 }],
+      score_list: [{ cell: '2026-11-25', stu_name: '陈雨菲', score: 82 }],
+      right_list: [{ cell: '2026-11-25', stu_name: '陈雨菲', right: 75 }],
+    } }) };
+  } });
+  const features = new FeatureStore(client);
+  const result = await features.loadLegacyStudyStudent({ subjectId: 20, classId: 39834, studentId: 101, beginDate: '2026-11-25', endDate: '2026-12-01' });
+  assert.deepEqual(JSON.parse(calls[0].options.body), { subject_id: 20, class_id: 39834, stu_id: 101, format: 'day', begin_date: '2026-11-25', end_date: '2026-12-01' });
+  assert.equal(calls[0].url.pathname, '/tea/study/stu/');
+  assert.deepEqual(result.right, [{ cell: '2026-11-25', stu_name: '陈雨菲', right: 75 }]);
+  await assert.rejects(features.loadLegacyStudyStudent({ subjectId: 20, classId: 39834, studentId: 101, beginDate: '2026-12-02', endDate: '2026-12-01' }), /无效/);
+  assert.equal(calls.length, 1);
+});
+
+test('legacy student trend is a separate view with explicit student and date controls', async () => {
+  const { app, calls } = studyApp();
+  app.studyView = 'legacy-student';
+  await app.ensureStudyBase();
+  app.studyStudent = { id: 7, class_id: 39834, name: '林同学' };
+  await app.loadStudyPage();
+  const request = calls.find(call => call.path === '/tea/study/stu/');
+  assert.equal(request.body.format, 'day');
+  assert.equal(request.body.stu_id, 7);
+  assert.match(app.message, /旧版学生学情趋势已加载/);
+  let frame = clean(app, 64, 20);
+  assert.match(frame, /题量序列/);
+  assert.match(frame, /得分序列/);
+  assert.match(frame, /正确率序列/);
+  await app.handleStudy('D');
+  for (const char of '2026-11-20,2026-11-27') await app.handleStudy(char);
+  await app.handleStudy('', { name: 'enter' });
+  assert.equal(calls.filter(call => call.path === '/tea/study/stu/').length, 2);
+  assert.equal(calls.filter(call => call.path === '/tea/study/new/knowledge/graph/').length, 0);
+});
+
+test('legacy group trends use server-provided group identity and exact old endpoints', async () => {
+  const { app, calls } = studyApp();
+  app.studyView = 'legacy-group';
+  app.studyClassIds = [39834];
+  app.studySubjectId = 20;
+  await app.openLegacyStudyGroupPicker();
+  const pickerRequest = calls.find(call => call.path === '/tea/study/class/group_label/');
+  assert.deepEqual(pickerRequest.body, { class_ids: [39834], subject_id: 20 });
+  assert.ok(app.legacyStudyGroupPicker);
+  await app.handleLegacyStudyGroupPicker('', { name: 'enter' });
+  const trendRequest = calls.find(call => call.path === '/tea/study/group/');
+  assert.deepEqual(trendRequest.body, {
+    subject_id: 20, class_id: 39834, group_id: 12, type: 2, format: 'day', begin_date: trendRequest.body.begin_date, end_date: trendRequest.body.end_date,
+  });
+  assert.equal(app.legacyStudyGroup.group_name, '第一组');
+  assert.match(clean(app, 80, 24), /旧版小组趋势/);
+  await app.handleStudy('D');
+  for (const character of '2026-11-20,2026-11-27') await app.handleStudy(character);
+  await app.handleStudy('', { name: 'enter' });
+  assert.equal(calls.filter(call => call.path === '/tea/study/group/').length, 2);
+  assert.equal(calls.some(call => call.path === '/tea/study/new/score/list/'), false);
+});
+
+test('legacy knowledge graph uses the separate old endpoint and exact filters', async () => {
+  const { app, calls } = studyApp();
+  app.studyView = 'legacy-knowledge-graph';
+  app.studyClassIds = [39834];
+  app.studySubjectId = 20;
+  await app.loadStudyPage();
+  const request = calls.find(call => call.path === '/tea/study/knowledge/graph/');
+  assert.deepEqual(request.body, {
+    grade_id: app.studyGradeId, class_ids: [39834], begin_date: request.body.begin_date, end_date: request.body.end_date,
+    object_types: [401, 100, 200, 1020, 1030, 1010, 1000], subject_id: 20, book_id: app.studyBookId,
+  });
+  assert.equal(calls.some(call => call.path === '/tea/study/new/knowledge/graph/'), false);
+  assert.match(clean(app, 100, 30), /旧版班级均分率/);
+  assert.match(clean(app, 100, 30), /中国特色社会主义/);
+  assert.match(clean(app, 64, 20), /旧版知识图谱/);
+});
+
+test('legacy knowledge rate table uses the old list response and renders per-class columns', async () => {
+  const { app, calls } = studyApp();
+  app.studyView = 'legacy-knowledge-list';
+  await app.loadStudyPage();
+  const request = calls.find(call => call.path === '/tea/study/knowledge/list/');
+  assert.deepEqual(request.body.class_ids, app.studyClassIds);
+  assert.equal(request.body.book_id, app.studyBookId);
+  assert.deepEqual(app.legacyStudyKnowledgeList.classes.map(item => item.name), ['高二17班']);
+  const frame = clean(app, 100, 30);
+  assert.match(frame, /经济制度/);
+  assert.match(frame, /高二17班 67%/);
+  assert.equal(calls.some(call => call.path === '/tea/study/new/knowledge/list/'), false);
+  await app.handle('', { name: 'return' });
+  const detailRequest = calls.find(call => call.path === '/tea/study/knowledge/detail/');
+  assert.deepEqual(detailRequest.body, {
+    ...app.legacyStudyKnowledgeList.params, q_list: [501, 502],
+  });
+  assert.match(clean(app, 64, 20), /林同学/);
+  assert.match(clean(app, 100, 30), /60-80/);
+  await app.handle('', { name: 'escape' });
+  assert.equal(app.legacyStudyKnowledgeDetail, null);
+});
+
+test('legacy knowledge detail requires captured question IDs and validates student rows', async () => {
+  const form = { gradeId: 7, classIds: [39834], beginDate: '2026-11-01', endDate: '2026-12-01', objectTypes: [100], subjectId: 20, bookId: 501 };
+  const calls = [];
+  const features = new FeatureStore({ request: async (path, { body }) => { calls.push({ path, body }); return { grade_avg_score: 75, grade_avg_count: 8, section_list: [], stu_list: [] }; } });
+  await assert.rejects(features.loadLegacyStudyKnowledgeDetail(form, {}), /q_list/);
+  assert.equal(calls.length, 0);
+  await features.loadLegacyStudyKnowledgeDetail(form, { q_list: [501] });
+  assert.deepEqual(calls[0].body, { grade_id: 7, class_ids: [39834], begin_date: '2026-11-01', end_date: '2026-12-01', object_types: [100], subject_id: 20, book_id: 501, q_list: [501] });
+  const invalid = new FeatureStore({ request: async () => ({ grade_avg_score: 75, grade_avg_count: 8, section_list: [], stu_list: [{ stu_name: '缺字段' }] }) });
+  await assert.rejects(invalid.loadLegacyStudyKnowledgeDetail(form, { q_list: [501] }), /学生结构无效/);
+});
+
+test('legacy and current study follow writes use separate exact routes and lock uncertain retries', async () => {
+  const calls = [];
+  const features = new FeatureStore({ request: async (path, options) => { calls.push({ path, body: options.body }); return {}; } });
+  await features.setStudyFollow({ classId: 39834, stuId: 7, legacy: true });
+  await features.setStudyFollow({ classId: 39834, stuId: 8, status: -1, legacy: true });
+  await features.setStudyFollow({ classId: 39834, stuId: 7 });
+  assert.deepEqual(calls, [
+    { path: '/tea/study/follow/set/', body: { class_id: 39834, stu_id: 7 } },
+    { path: '/tea/study/follow/set/', body: { class_id: 39834, stu_id: 8, status: -1 } },
+    { path: '/tea/study/new/follow/set/', body: { class_id: 39834, stu_id: 7 } },
+  ]);
+  const uncertain = new FeatureStore({ request: async () => { const error = new Error('timeout'); error.uncertain = true; throw error; } });
+  await assert.rejects(uncertain.setStudyFollow({ classId: 1, stuId: 2, legacy: true }), /timeout/);
+  await assert.rejects(uncertain.setStudyFollow({ classId: 1, stuId: 2, legacy: true }), /结果未知/);
+  await assert.rejects(uncertain.setStudyFollow({ classId: 0, stuId: 2 }), /有效/);
+});
+
+test('legacy follow picker requires confirmation and posts to legacy endpoint', async () => {
+  const { app, calls } = studyApp();
+  app.studyView = 'legacy-knowledge-list';
+  await app.loadStudyPage();
+  await app.handle('s');
+  await app.handle('f');
+  assert.equal(app.confirmAction?.type, 'study-follow');
+  assert.equal(app.confirmAction?.legacy, true);
+  await app.handle('n');
+  assert.equal(calls.some(call => call.path === '/tea/study/follow/set/'), false);
+  await app.handle('f');
+  await app.handle('y');
+  assert.deepEqual(calls.find(call => call.path === '/tea/study/follow/set/').body, { class_id: 39834, stu_id: 7 });
+  assert.equal(calls.some(call => call.path === '/tea/study/new/follow/set/'), false);
+});
+
+test('legacy knowledge endpoints reject malformed node and class score structures', async () => {
+  const client = { request: async path => path.endsWith('/graph/') ? {
+    book: {}, summary: {}, good_list: [], bad_list: [], tree_list: [{ id: 1, children: 'not-an-array' }],
+  } : { cls_list: [{ id: 1 }], k_list: [{ name: '知识点', score_list: [] }] } };
+  const features = new FeatureStore(client);
+  const form = { gradeId: 1, classIds: [1], beginDate: '2026-01-01', endDate: '2026-01-02', objectTypes: [100], subjectId: 1, bookId: 1 };
+  await assert.rejects(features.loadLegacyStudyKnowledgeGraph(form), /节点结构无效/);
+  await assert.rejects(features.loadLegacyStudyKnowledgeList(form), /行结构无效/);
+});
+
+test('legacy score distribution requires server test IDs and validates its section list', async () => {
+  const calls = [];
+  const features = new FeatureStore({ request: async (path, { body }) => { calls.push({ path, body }); return { section_list: [{ section: '0-20', count: 2 }] }; } });
+  await assert.rejects(features.loadLegacyStudyScoreDistribution({ object_name: 'No IDs' }), /test_ids/);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await features.loadLegacyStudyScoreDistribution({ test_ids: [11] }), [{ section: '0-20', count: 2 }]);
+  assert.deepEqual(calls, [{ path: '/tea/study/score/subject/detail/', body: { test_ids: [11] } }]);
+  const malformed = new FeatureStore({ request: async () => ({ section_list: [{ count: 2 }] }) });
+  await assert.rejects(malformed.loadLegacyStudyScoreDistribution({ test_ids: [11] }), /section_list/);
+});
+
+test('legacy score list uses its historical route and validates the class-subject matrix', async () => {
+  const { app, calls } = studyApp();
+  app.studyView = 'legacy-score';
+  await app.loadStudyPage();
+  const request = calls.find(call => call.path === '/tea/study/score/list/');
+  assert.deepEqual(Object.keys(request.body).sort(), ['begin_date', 'class_ids', 'end_date', 'object_types', 'subject_ids']);
+  assert.deepEqual(request.body.class_ids, app.studyClassIds);
+  assert.deepEqual(app.legacyStudyScore.subjects.map(item => item.name), ['思想政治', '历史']);
+  assert.match(clean(app, 100, 30), /高二17班/);
+  assert.match(clean(app, 100, 30), /思想政治 82/);
+  assert.equal(calls.some(call => call.path === '/tea/study/new/score/list/'), false);
+  await app.handle('', { name: 'return' });
+  assert.ok(app.legacyStudyScoreClass);
+  assert.deepEqual(calls.filter(call => ['/tea/study/score/subject/', '/tea/study/score/stu/'].includes(call.path)).map(call => call.body.class_ids), [[39834], [39834]]);
+  assert.match(clean(app, 100, 30), /林同学/);
+  await app.handle('t');
+  assert.equal(app.studyIndex, 0);
+  await app.handle('', { name: 'return' });
+  assert.ok(app.legacyStudyScoreDistribution);
+  const distribution = calls.find(call => call.path === '/tea/study/score/subject/detail/');
+  assert.deepEqual(distribution.body, { test_ids: [501, 502] });
+  assert.match(clean(app, 100, 30), /80-100/);
+  await app.handle('', { name: 'escape' });
+  assert.equal(app.legacyStudyScoreDistribution, null);
+  await app.handle('t');
+  await app.handle('', { name: 'return' });
+  assert.ok(app.legacyStudyScoreStudent);
+  const personal = calls.find(call => call.path === '/tea/study/score/stu/detail/');
+  assert.deepEqual(personal.body, { begin_date: request.body.begin_date, end_date: request.body.end_date, object_types: request.body.object_types, class_id: 39834, stu_id: 7 });
+  assert.match(clean(app, 100, 30), /月考/);
+  await app.handle('', { name: 'escape' });
+  assert.equal(app.legacyStudyScoreStudent, null);
+  await app.handle('', { name: 'escape' });
+  assert.equal(app.legacyStudyScoreClass, null);
+});
+
+test('legacy class score export matches historical student columns and refuses overwrite', async () => {
+  const { app } = studyApp();
+  app.studyView = 'legacy-score';
+  await app.loadStudyPage();
+  await app.handle('', { name: 'return' });
+  app.legacyStudyScoreClass.mode = 'students';
+  await app.handle('e');
+  assert.ok(app.legacyStudyScoreExportPathInput !== null);
+  assert.match(clean(app, 64, 20), /导出 CSV/);
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'legacy-score-'));
+  try {
+    const filePath = path.join(directory, '成绩.csv');
+    for (const character of filePath) await app.handle(character);
+    await app.handle('', { name: 'return' });
+    const csv = await fs.readFile(filePath, 'utf8');
+    assert.ok(csv.startsWith('\uFEFF'));
+    assert.match(csv, /\"姓名\",\"思想政治\",\"历史\",\"综合成绩\"/);
+    assert.match(csv, /\"林同学\",\"82 \(3\)\",\"76 \(8\)\",\"158\"/);
+    await assert.rejects(app.features.saveLegacyStudyScoreCsv(csv, filePath), { code: 'EEXIST' });
+    assert.match(app.message, /已导出/);
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test('legacy subject score export matches historical task columns and refuses overwrite', async () => {
+  const { app } = studyApp();
+  app.studyView = 'legacy-score';
+  await app.loadStudyPage();
+  await app.handle('', { name: 'return' });
+  app.legacyStudyScoreClass.mode = 'subjects';
+  await app.handle('e');
+  assert.match(clean(app, 64, 20), /导出当前成绩表/);
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'legacy-subject-score-'));
+  try {
+    const filePath = path.join(directory, '学科成绩.csv');
+    for (const character of filePath) await app.handle(character);
+    await app.handle('', { name: 'return' });
+    const csv = await fs.readFile(filePath, 'utf8');
+    assert.ok(csv.startsWith('\uFEFF'));
+    assert.match(csv, /"时间","标题","类型","提交人数","平均成绩"/);
+    assert.match(csv, /"2026-11-20","月考","考试","30","78"/);
+    await assert.rejects(app.features.saveLegacyStudyScoreCsv(csv, filePath), { code: 'EEXIST' });
+    assert.match(app.message, /学科任务成绩已导出/);
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test('AI teaching tool generation projects the exact web body and locks unknown results', async () => {
+  const calls = [];
+  const features = new FeatureStore({ request: async (route, options) => { calls.push({ route, options }); return { chat_id: 95, html: 'https://tools.example.edu/generated/95' }; } });
+  const result = await features.generateTeachingTool({ assistantId: 46, prompt: '问题描述', params: { q_list: ['题一', '题二'], ans_list: ['答一', '答二'], rule: '同义词', en: ['ignore'], cn: ['ignore'] } });
+  assert.deepEqual(result, { chatId: 95, html: 'https://tools.example.edu/generated/95' });
+  assert.equal(calls[0].route, '/tea/test/AI/make_tool/');
+  assert.deepEqual(calls[0].options.body, { assistant_id: 46, q_list: ['题一', '题二'], ans_list: ['答一', '答二'], rule: '同义词', en: ['ignore'], cn: ['ignore'] });
+  assert.equal(calls[0].options.writeIntent, true);
+  await assert.rejects(features.generateTeachingTool({ assistantId: 46, params: { q_list: ['孤项'], ans_list: [], rule: '' } }), /问题\/答案和匹配规则/);
+  await assert.rejects(features.generateTeachingTool({ assistantId: 4, params: {} }), /仅允许 45、46、47/);
+  const unsafe = new FeatureStore({ request: async () => ({ chat_id: 96, html: 'javascript:alert(1)' }) });
+  await assert.rejects(unsafe.generateTeachingTool({ assistantId: 47, params: { en: ['cat'], cn: ['猫'] } }), /有效 chat_id\/html URL/);
+  await assert.rejects(unsafe.generateTeachingTool({ assistantId: 47, params: { en: ['cat'], cn: ['猫'] } }), /结果未知/);
+
+  let attempts = 0;
+  const interrupted = new FeatureStore({ request: async () => { attempts++; const error = new Error('断连'); error.uncertain = true; throw error; } });
+  await assert.rejects(interrupted.generateTeachingTool({ assistantId: 45, params: { en: ['book'], cn: ['书'] } }), /断连/);
+  await assert.rejects(interrupted.generateTeachingTool({ assistantId: 45, params: { en: ['book'], cn: ['书'] } }), /结果未知/);
+  assert.equal(attempts, 1);
+});
+
+test('legacy work statistics use their historical read routes and exact filter body', async () => {
+  const { app, calls } = studyApp();
+  app.studyView = 'legacy-work';
+  await app.loadStudyPage();
+  const request = calls.find(call => call.path === '/tea/study/work/');
+  assert.deepEqual(Object.keys(request.body).sort(), ['begin_date', 'class_ids', 'end_date', 'grade_id', 'object_types', 'subject_ids']);
+  assert.deepEqual(request.body.class_ids, app.studyClassIds);
+  assert.match(clean(app, 64, 20), /旧版任务统计/);
+  assert.match(clean(app, 100, 30), /完成率/);
+  await app.handle('', { name: 'return' });
+  assert.equal(app.legacyStudyWorkMode, 'detail');
+  const detail = calls.find(call => call.path === '/tea/study/work/detail/');
+  assert.deepEqual(detail.body, request.body);
+  assert.match(clean(app, 100, 30), /语文/);
+  await app.handle('', { name: 'escape' });
+  assert.equal(app.legacyStudyWorkMode, 'overview');
+  assert.equal(calls.some(call => call.path.includes('/new/work/')), false);
+});
+
+test('legacy work rejects missing chart arrays and malformed subject details', async () => {
+  const invalidOverview = new FeatureStore({ request: async () => ({ total_work_count: 3 }) });
+  await assert.rejects(invalidOverview.loadLegacyStudyWork({ gradeId: 7, classIds: [1], subjectIds: [2], objectTypes: [100], beginDate: '2026-11-01', endDate: '2026-12-01' }), /图表数据/);
+  const invalidDetail = new FeatureStore({ request: async () => ({ type_list: [], work_list: [{ subject_name: '语文' }] }) });
+  await assert.rejects(invalidDetail.loadLegacyStudyWorkDetail({ gradeId: 7, classIds: [1], subjectIds: [2], objectTypes: [100], beginDate: '2026-11-01', endDate: '2026-12-01' }), /结构无效/);
+});
+
+test('legacy work detail exports web-shaped UTF-8 CSV without overwriting files', async () => {
+  const { app } = studyApp();
+  app.studyView = 'legacy-work';
+  app.legacyStudyWorkMode = 'detail';
+  app.studyGradeId = 7;
+  app.studyClassIds = [39834];
+  app.studyBegin = '2026-11-01'; app.studyEnd = '2026-12-01';
+  app.legacyStudyWorkDetail = {
+    types: ['作业', '考试'],
+    subjects: [{ subject_name: '=恶意', total_work_count: 4, extend_object_list: [{ count: 3 }, { count: 1 }], finish_work_percent: 80, total_ask_count: 20, right_percent: 75, correct_count: 3, correct_percent: 70, teacher_correct_percent: 60 }],
+  };
+  await app.handle('e');
+  assert.ok(app.legacyStudyWorkExportPathInput !== null);
+  assert.match(clean(app, 80, 24), /导出 CSV/);
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'study-work-'));
+  try {
+    const filePath = path.join(directory, '统计.csv');
+    for (const character of filePath) await app.handle(character, { name: character === ' ' ? 'space' : undefined });
+    await app.handle('', { name: 'return' });
+    const content = await fs.readFile(filePath, 'utf8');
+    assert.ok(content.startsWith('\uFEFF'));
+    assert.match(content, /\"学科\",\"任务数\",\"作业\",\"考试\",\"完成率\"/);
+    assert.match(content, /\"'=恶意\",\"4\",\"3\",\"1\",\"80%\"/);
+    await assert.rejects(app.features.saveLegacyStudyWorkCsv(content, filePath), { code: 'EEXIST' });
+    assert.match(app.message, /已导出/);
+  } finally { await fs.rm(directory, { recursive: true, force: true }); }
+});
+
+test('study view key 0 always selects the legacy score view', async () => {
+  const { app } = studyApp();
+  app.studyView = 'graph';
+  await app.handle('0');
+  assert.equal(app.studyView, 'legacy-score');
+  app.studyView = 'legacy-knowledge-list';
+  await app.handle('0');
+  assert.equal(app.studyView, 'legacy-score');
 });

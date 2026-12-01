@@ -1,0 +1,1266 @@
+{
+  "generated": "2026-11-30",
+  "source": "https://tea.5gzhike.com/js/app.21414588.js",
+  "note": "Current public exam-domain API definitions absent from the older app.6af97ecf catalog. Route resolver maps /exam/* to PAPER_CUT, but this is a dedicated tt.i client, not the generic paper API wrapper. Static evidence only; not an allowlist.",
+  "entries": [
+    {
+      "id": "EXAM_COMMON_INFO",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/common/info/{query}",
+      "params": [],
+      "definition": "EXAM_COMMON_INFO(t){return\"/exam/common/info/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_COMMON_INFO({stage_id:this.examStageId}),!0)",
+          "context": "置\",e.marking_config,{processing:\"配置中\",done:\"已配置\",publish:\"已配置\",published:\"已配置\"},[\"done\",\"publish\",\"published\"],\"processing\",\"题\",\"configuring\"),t(\"批改\",e.correct_status,{processing:\"批改中\",done:\"已完成\"},\"done\",\"processing\",\"题\")]},async loadExamFilters(){const e=++this.examFiltersRequestId;this.examFiltersLoading=!0,this.examFiltersError=\"\",this.examFilters={grade_list:[],subject_list:[]};try{if(!this.examStageId)throw new Error(\"请先选择学段\");const t=await tt[\"i\"].get(tt[\"g\"].EXAM_COMMON_INFO({stage_id:this.examStageId}),!0);e===this.examFiltersRequestId&&(this.examFilters=t)}catch(t){e===this.examFiltersRequestId&&(this.examFiltersError=He(t))}finally{e===this.examFiltersRequestId&&(this.examFiltersLoading=!1)}},async l"
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_COMMON_INFO({stage_id:this.venueStageId}),!0,\"\",1,{},{silentError:!0})",
+          "context": "absent\"):void 0},searchRooms(){return this.roomFilter.name=this.roomFilter.name.trim(),this.appliedRoomFilter={...this.roomFilter},this.roomPage=1,this.loadRooms()},changeRoomPage(e){return this.roomPage=e,this.loadRooms()},async loadVenueFilters(){const e=++this.venueFiltersRun;this.venueFiltersLoading=!0,this.venueFiltersError=\"\",this.venueFilters={grade_list:[],subject_list:[]};try{if(!this.venueStageId)throw new Error(\"请先选择学段\");const t=await tt[\"i\"].get(tt[\"g\"].EXAM_COMMON_INFO({stage_id:this.venueStageId}),!0,\"\",1,{},{silentError:!0});e===this.venueFiltersRun&&(this.venueFilters=t)}catch(t){e===this.venueFiltersRun&&(this.venueFiltersError=He(t))}finally{e===this.venueFiltersRun&&(this.venueFiltersLoading=!1)}},async loadRooms(){c"
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_COMMON_INFO({stage_id:this.scoreStageId}))",
+          "context": "eListBusy)return this.scoreFiltersError?this.initializeScoreList():this.loadScoreList()},async initializeScoreList(){const e=await this.loadScoreFilters();return!(!e||\"scores\"!==this.view)&&this.loadScoreList()},async loadScoreFilters(){const e=++this.scoreFiltersRequestId;this.scoreFiltersLoading=!0,this.scoreFiltersError=\"\",this.scoreFilterOptions={grade_list:[],subject_list:[]};try{if(!this.scoreStageId)throw new Error(\"请先选择学段\");const t=await tt[\"i\"].get(tt[\"g\"].EXAM_COMMON_INFO({stage_id:this.scoreStageId}));return e===this.scoreFiltersRequestId&&!this._isDestroyed&&(this.scoreFilterOptions=t,!0)}catch(t){return e===this.scoreFiltersRequestId&&(this.scoreFiltersError=He(t)),!1}finally{e===this.scoreFilte"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "已由独立只读考试成绩页调用；只读取筛选元数据，不读取学生成绩明细。"
+      }
+    },
+    {
+      "id": "EXAM_COMMON_TEACHER",
+      "origin": "teacher",
+      "module": "班级与学生",
+      "template": "/exam/common/teacher/{query}",
+      "params": [],
+      "definition": "EXAM_COMMON_TEACHER(t){return\"/exam/common/teacher/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_COMMON_TEACHER({grade_id:s.grade_id,subject_id:i[0].id,origin:\"make_paper_tea\",exam_id:t.exam_id}),!0,\"\",1,{},{silentError:!0})",
+          "context": "gnmentSubject,s=this.detailExam;try{if(!t||!s||s.id!==t.exam_id)throw new Error(\"请返回考试列表重新选择考试后再分配组卷人\");if(this.examFilters.subject_list.length||await this.loadExamFilters(),e!==this.teacherListRequestId)return;if(this.examFiltersError)throw new Error(this.examFiltersError);const i=this.examFilters.subject_list.filter(e=>e.name===t.subject_name&&s.subject_ids.includes(e.id));if(1!==i.length)throw new Error(\"无法确定当前考试科目的 ID，请核对科目数据\");const r=await tt[\"i\"].get(tt[\"g\"].EXAM_COMMON_TEACHER({grade_id:s.grade_id,subject_id:i[0].id,origin:\"make_paper_tea\",exam_id:t.exam_id}),!0,\"\",1,{},{silentError:!0});e===this.teacherListRequestId&&(this.teacherList=r)}catch(i){e===this.teacherListRequestId&&(this.teacherListError=i.message||String(i||\"教师列表加载失败\"),this.$message.error(this.teacherListError))}finally"
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "In.get(tt[\"g\"].EXAM_COMMON_TEACHER({grade_id:r,subject_id:a}),!0)",
+          "context": "ngsTeacherRun)return;const l=o.find(e=>e.exam_subject_id===r&&e.paper_id===n);if(a=l&&l.subject_id,!s(a))throw new Error}if(!s(r)){let t=1,s=1;while(t<=s){const a=await In.get(tt[\"g\"].EXAM_PAPER_LIST({stage_id:this.$store.state.stageInfo.stage_id,cur_page:t,per_page:100}),!0);if(e!==this.settingsTeacherRun)return;const n=a.exam_paper_list.find(e=>e.id===i);if(n){r=n.grade_id;break}s=a.total_page,t++}}if(!s(r)||!s(a))throw new Error;const n=await In.get(tt[\"g\"].EXAM_COMMON_TEACHER({grade_id:r,subject_id:a}),!0);e===this.settingsTeacherRun&&(this.settingsTeachers=n)}catch(t){e===this.settingsTeacherRun&&(this.settingsTeacherError=!0,this.$message.error(\"string\"===typeof t?t:t.message||\"教师列表加载失败\"))}finally{e="
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_COMMON_CLASS",
+      "origin": "teacher",
+      "module": "班级与学生",
+      "template": "/exam/common/class/{query}",
+      "params": [],
+      "definition": "EXAM_COMMON_CLASS(t){return\"/exam/common/class/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_COMMON_CLASS({grade_id:this.roomForm.grade_id,class_type:this.roomForm.class_type}),!0,\"\",1,{},{silentError:!0})",
+          "context": "e.roomFlow&&!this.state.roomFlow.selectedRoomId&&(this.state.roomFlow=null),this.generating=!1,this.classLoadRun++,this.classLoading=!1},changeRoomGrade(){return this.loadRoomClasses()},changeClassType(){return this.loadRoomClasses()},async loadRoomClasses(){const e=++this.classLoadRun;if(this.roomForm.class_ids=[],this.loadedRoomClasses=[],this.classLoadError=\"\",this.classLoading=!!this.roomForm.grade_id,this.roomForm.grade_id)try{const t=await tt[\"i\"].get(tt[\"g\"].EXAM_COMMON_CLASS({grade_id:this.roomForm.grade_id,class_type:this.roomForm.class_type}),!0,\"\",1,{},{silentError:!0});e===this.classLoadRun&&(this.loadedRoomClasses=t)}catch(t){e===this.classLoadRun&&(this.classLoadError=this.notifyIntakeError(t,\"班级加载失败\"))}finally{e===this.classLoadRun&&(this.classLoading=!1)}},togg"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_PAPER_LIST",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/list/{query}",
+      "params": [],
+      "definition": "EXAM_PAPER_LIST(t){return\"/exam/exam_paper/list/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_PAPER_LIST(t),!0)",
+          "context": "estroyed||\"exams\"!==this.view)return;const e=++this.examListRequestId;this.examListLoading=!0,this.examListError=\"\";const t={stage_id:this.examStageId,cur_page:this.examPage,per_page:this.examPageSize};\"\"!==this.applied.grade_id&&(t.grade_id=this.applied.grade_id),\"\"!==this.applied.subject_id&&(t.subject_id=this.applied.subject_id),this.applied.dates&&2===this.applied.dates.length&&([t.start_date,t.end_date]=this.applied.dates);try{const s=await tt[\"i\"].get(tt[\"g\"].EXAM_PAPER_LIST(t),!0);if(e!==this.examListRequestId)return;this.examList=s,this.examPage=s.cur_page}catch(s){e===this.examListRequestId&&(this.examListError=He(s))}finally{e===this.examListRequestId&&(this.examListLoading"
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "In.get(tt[\"g\"].EXAM_PAPER_LIST({stage_id:this.$store.state.stageInfo.stage_id,cur_page:t,per_page:100}),!0)",
+          "context": "er(t.exam_id);let r=Number(t.grade_id),a=Number(t.subject_id);if((!s(r)||!s(a))&&!s(i))throw new Error;if(!s(a)){const r=Number(t.exam_subject_id),n=Number(t.paper_id);if(!s(r)||!s(n))throw new Error;const o=await In.get(tt[\"g\"].EXAM_PAPER_DETAIL({exam_id:i}),!0);if(e!==this.settingsTeacherRun)return;const l=o.find(e=>e.exam_subject_id===r&&e.paper_id===n);if(a=l&&l.subject_id,!s(a))throw new Error}if(!s(r)){let t=1,s=1;while(t<=s){const a=await In.get(tt[\"g\"].EXAM_PAPER_LIST({stage_id:this.$store.state.stageInfo.stage_id,cur_page:t,per_page:100}),!0);if(e!==this.settingsTeacherRun)return;const n=a.exam_paper_list.find(e=>e.id===i);if(n){r=n.grade_id;break}s=a.total_page,t++}}if(!s(r)||!s(a))throw new Error;const n=await In.get(tt[\"g\"].EXAM_COMMON"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_PAPER_SAVE",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/save/",
+      "params": [],
+      "definition": "EXAM_PAPER_SAVE:\"/exam/exam_paper/save/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].post(tt[\"g\"].EXAM_PAPER_SAVE,n)",
+          "context": "早于开始日期\");if(this.form.dates.some(e=>this.creationDateOptions.disabledDate(new Date(e+\"T00:00:00\"))))return this.$message.warning(\"考试日期不能早于今天，无法保存\");const n={id:e?t.id:0,name:this.form.name.trim(),exam_type:this.form.exam_type,grade_id:this.form.grade_id,subject_ids:i,start_date:r,end_date:a},o=e?{...t,...n,exam_type_name:this.examTypes.find(e=>e.id===n.exam_type).name,subject_names:i.map(e=>this.subjectOptions.find(t=>t.id===e).name)}:null;await tt[\"i\"].post(tt[\"g\"].EXAM_PAPER_SAVE,n),this.guide=!1,this.$message.success(e?\"考试信息已保存\":\"创建成功\"),e?(this.$emit(\"exam-updated\",o),await this.loadExamDetail({keepCurrent:!0})):await this.resetFilters()}catch(s){this.$message.error(s.message||"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_PAPER_DETAIL",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/detail/{query}",
+      "params": [],
+      "definition": "EXAM_PAPER_DETAIL(t){return\"/exam/exam_paper/detail/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_PAPER_DETAIL({exam_id:this.detailExamId}),!0,\"\",1,{},{silentError:!0})",
+          "context": "ent&&(this.$el.parentElement.scrollTop=0)}),t},createPaper(e,t){return{...ze(e,t),demoFlow:!0,scoreViewers:{[this.state.currentTeacher]:\"all\"},scoreEditors:[this.state.currentTeacher]}},async loadExamDetail({keepCurrent:e=!1}={}){const t=++this.examDetailRequestId;e||(this.examDetails=[]),this.examDetailError=\"\",this.examDetailLoading=!0;try{if(!Number.isInteger(this.detailExamId)||this.detailExamId<=0)throw new Error(\"请从考试列表选择考试\");const e=await tt[\"i\"].get(tt[\"g\"].EXAM_PAPER_DETAIL({exam_id:this.detailExamId}),!0,\"\",1,{},{silentError:!0});t===this.examDetailRequestId&&(this.examDetails=e)}catch(s){t===this.examDetailRequestId&&(this.examDetailError=He(s))}finally{t===this.examDetailRequestId&&(this.examDetailLoading=!1)}},detailMockPa"
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "kr.get(tt[\"g\"].EXAM_PAPER_DETAIL({exam_id:Number(s.exam_id)}))",
+          "context": "keStudents=[],this.intakeRoom=\"\",this.intakeBatches=[],this.intakePendingUpload=null,this.intakeStorageKey=\"\",this.intakePollError=\"\",this.intakeViewRefreshPending=!1,this.intakeBackgroundErrors={},this.intakeStudentsError=\"\",this.intakeStudentsLoading=!1,this.intakeMutationBusy=!1,this.intakeLoading=!0,this.intakeLoadError=\"\";try{const s=this.$route.query;if(!Ir(s.exam_id)||!Ir(s.exam_subject_id))throw new Error(\"请从考试详情选择需要收录的科目\");const i=await kr.get(tt[\"g\"].EXAM_PAPER_DETAIL({exam_id:Number(s.exam_id)}));if(!this.isIntakeContext(e,t))return;const r=i.find(e=>String(e.exam_subject_id)===String(s.exam_subject_id)&&String(e.exam_id)===String(s.exam_id));if(!r)throw new Error(\"当前考试下未找到该科目，请返回考试详情核对\");if("
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "In.get(tt[\"g\"].EXAM_PAPER_DETAIL({exam_id:i}),!0)",
+          "context": "sTeachers()},async loadSettingsTeachers(){const e=++this.settingsTeacherRun;this.settingsTeacherLoading=!0,this.settingsTeacherError=!1,this.settingsTeachers=[];try{const t={...this.$route.query},s=e=>Number.isSafeInteger(e)&&e>0,i=Number(t.exam_id);let r=Number(t.grade_id),a=Number(t.subject_id);if((!s(r)||!s(a))&&!s(i))throw new Error;if(!s(a)){const r=Number(t.exam_subject_id),n=Number(t.paper_id);if(!s(r)||!s(n))throw new Error;const o=await In.get(tt[\"g\"].EXAM_PAPER_DETAIL({exam_id:i}),!0);if(e!==this.settingsTeacherRun)return;const l=o.find(e=>e.exam_subject_id===r&&e.paper_id===n);if(a=l&&l.subject_id,!s(a))throw new Error}if(!s(r)){let t=1,s=1;while(t<=s){const a=await In.get(tt[\"g\""
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_PAPER_MAKE_PAPER_TEACHER",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/make_paper_teacher/",
+      "params": [],
+      "definition": "EXAM_PAPER_MAKE_PAPER_TEACHER:\"/exam/exam_paper/make_paper_teacher/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].post(tt[\"g\"].EXAM_PAPER_MAKE_PAPER_TEACHER,{exam_subject_id:e.exam_subject_id,teacher_id:t.id},!1,\"\",1,{},!1,{silentError:!0})",
+          "context": ".teacherListError)return;if(!this.selectedTeacher)return this.$message.warning(\"请选择组卷人\");this.savingAssignment=!0,this.assignmentError=\"\";const e=this.assignmentSubject;try{if(!e||e.exam_id!==this.detailExamId||!e.exam_subject_id)throw new Error(\"考试科目信息已变化，请重新打开弹窗\");const t=this.assignmentTeachers.find(e=>e.id===this.selectedTeacher);if(!t)throw new Error(\"所选教师已失效或不在当前学校、年级、科目范围内，请重新选择\");if(t.is_configured)throw new Error(\"该教师已配置，请选择其他教师\");await tt[\"i\"].post(tt[\"g\"].EXAM_PAPER_MAKE_PAPER_TEACHER,{exam_subject_id:e.exam_subject_id,teacher_id:t.id},!1,\"\",1,{},!1,{silentError:!0}),this.assignment=!1,this.$message.success(\"组卷人已保存\"),await this.loadExamDetail({keepCurrent:!0})}catch(t){this.assignmentError=t.message||String(t||\"保存失败，当前选择已保留，请重试\"),this.$message.error(this.assignme"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_VENUE_PLAN_LIST",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/venue_plan/list/{query}",
+      "params": [],
+      "definition": "EXAM_VENUE_PLAN_LIST(t){return\"/exam/venue_plan/list/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_VENUE_PLAN_LIST(t),!0,\"\",1,{},{silentError:!0})",
+          "context": "ngRoom||this.roomAssociationLocked||(this.roomId=e.id,this.associationRoomSelection=e)},async loadAssociationRooms(){const e=++this.roomListRequestId;this.associationRooms=[],this.associationRoomTotal=0,this.roomListLoading=!0,this.roomListError=\"\";const t=rt({stage_id:this.examStageId,name:this.appliedRoomSearch,page:this.associationRoomPage,per_page:this.associationRoomPageSize});try{if(!this.examStageId)throw new Error(\"请先选择学段\");const s=await tt[\"i\"].get(tt[\"g\"].EXAM_VENUE_PLAN_LIST(t),!0,\"\",1,{},{silentError:!0});if(e!==this.roomListRequestId)return;const i=at(s,t);this.associationRooms=i.items,this.associationRoomTotal=i.total,this.associationRoomPage=i.page,this.associationRoomPageSize=i.perPage;const r=i.i"
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_VENUE_PLAN_LIST({...e,stage_id:s}),!0,\"\",1,{},{silentError:!0})",
+          "context": "tersRun&&(this.venueFilters=t)}catch(t){e===this.venueFiltersRun&&(this.venueFiltersError=He(t))}finally{e===this.venueFiltersRun&&(this.venueFiltersLoading=!1)}},async loadRooms(){const e=++this.roomLoadRun;this.roomListLoading=!0,this.roomListError=\"\",this.venuePlans=[],this.roomTotal=0,this.roomTotalPages=0;const t={...this.appliedRoomFilter},s=this.venueStageId,i=rt({stage_id:s,name:t.name,page:this.roomPage,per_page:this.roomPageSize}),r=e=>tt[\"i\"].get(tt[\"g\"].EXAM_VENUE_PLAN_LIST({...e,stage_id:s}),!0,\"\",1,{},{silentError:!0});try{if(!s)throw new Error(\"请先选择学段\");let a;if(t.grade_id){const s=await nt(r,t.name,()=>e===this.roomLoadRun);a=at(s.filter(e=>String(e.grade_id)===String(t.grade_id)),i)}else a=at(await r(i),i);if(e!"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_VENUE_PLAN_ADD",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/venue_plan/add/",
+      "params": [],
+      "definition": "EXAM_VENUE_PLAN_ADD:\"/exam/venue_plan/add/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].post(tt[\"g\"].EXAM_VENUE_PLAN_ADD,{name:this.roomForm.name.trim(),grade_id:this.roomForm.grade_id,class_type:this.roomForm.class_type,class_ids:[...new Set(this.roomForm.class_ids)],stu_num_per:Number(this.roomForm.stu_num_per),pref:this.roomForm.pref,begin_no:Number(this.roomForm.begin_no),rule:\"random\"},!0,\"\",1,{},!1,{silentError:!0})",
+          "context": "):this.generateRoomPlan():this.canGoRoomRule?(this.roomForm.name=this.roomForm.name.trim(),void(this.roomStep=1)):void this.$message.warning(\"请输入方案名称并选择有有效学生的班级\")},async generateRoomPlan(){if(this.generating||this.generationDone)return;if(this.roomRuleError)return this.roomStep=1,this.$message.warning(this.roomRuleError);const e=++this.generationRun;this.roomStep=2,this.generating=!0,this.generationError=\"\",this.generationProgress=0;try{if(await tt[\"i\"].post(tt[\"g\"].EXAM_VENUE_PLAN_ADD,{name:this.roomForm.name.trim(),grade_id:this.roomForm.grade_id,class_type:this.roomForm.class_type,class_ids:[...new Set(this.roomForm.class_ids)],stu_num_per:Number(this.roomForm.stu_num_per),pref:this.roomForm.pref,begin_no:Number(this.roomForm.begin_no),rule:\"random\"},!0,\"\",1,{},!1,{silentError:!0}),e!==this.generationRun)return;this.generationProgress=100,this.generationDone=!0,this.$message.success(\"考场方案生成完成\"),await this.finishRoomCreation()}catch(t){e===this.generationRun&&(this.generationErr"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_VENUE_PLAN_DETAIL",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/venue_plan/detail/{query}",
+      "params": [],
+      "definition": "EXAM_VENUE_PLAN_DETAIL(t){return\"/exam/venue_plan/detail/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_VENUE_PLAN_DETAIL({plan_id:e}),!0,\"\",1,{},{silentError:!0})",
+          "context": "this.roomFilter={name:\"\",grade_id:\"\"},this.appliedRoomFilter={...this.roomFilter},this.roomPage=1,await this.loadRooms())},reloadRoomDetail(){return this.openVenuePlan(this.activePlanId,{keepSelection:!0})},async openVenuePlan(e,t={}){const s=++this.roomDetailRun;this.activePlanId=e,this.activePlan=null,this.roomDetail=!0,this.roomDetailLoading=!0,this.roomDetailError=\"\",t.keepSelection||(this.activeRoom=\"全部\",this.detailPage=1);try{const t=await tt[\"i\"].get(tt[\"g\"].EXAM_VENUE_PLAN_DETAIL({plan_id:e}),!0,\"\",1,{},{silentError:!0});s===this.roomDetailRun&&(this.activePlan=t)}catch(i){s===this.roomDetailRun&&(this.roomDetailError=He(i))}finally{s===this.roomDetailRun&&(this.roomDetailLoading=!1)}},backRoomResult(){this.roomDetai"
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_VENUE_PLAN_DETAIL(e),!0)",
+          "context": "ortListError||(this.exportSelection=e?this.exportOptions.map(e=>e.id):[])},async confirmExport(){if(!(this.exportingRooms||this.exportListLoading||this.exportListError)&&this.exportDialog){if(!this.exportSelection.length)return this.$message.warning(\"请至少选择一项\");this.exportingRooms=!0;try{const e={plan_id:this.exportTargetPlan.plan_id};e[\"class\"===this.exportMode?\"class_ids\":\"rooms\"]=encodeURIComponent(this.exportSelection.join(\"|\"));const t=await tt[\"i\"].get(tt[\"g\"].EXAM_VENUE_PLAN_DETAIL(e),!0);if(!t.venue_rooms_list.length||!t.venue_rooms_list.some(e=>e.stu_list.length))throw new Error(\"所选范围暂无可导出的学生\");const s=is[\"utils\"].book_new(),i=[\"序号\",\"学生姓名\",\"行政班\",\"教学班\",\"考号\",\"考场号\",\"座位号\"],r=new Set;t.v"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_PAPER_VENUE_PLAN_SET",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/venue_plan/set/",
+      "params": [],
+      "definition": "EXAM_PAPER_VENUE_PLAN_SET:\"/exam/exam_paper/venue_plan/set/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].post(tt[\"g\"].EXAM_PAPER_VENUE_PLAN_SET,{exam_subject_id:e.exam_subject_id,venue_plan_id:t.id},!0,\"\",1,{},!1,{silentError:!0})",
+          "context": "his.roomListLoading||this.roomListError||this.roomAssociationLocked)return;const e=this.roomSubject,t=this.selectedRoom;if(t){this.savingRoom=!0,this.roomError=\"\";try{if(!e||e.exam_id!==this.detailExamId||!e.exam_subject_id)throw new Error(\"考试科目信息已变化，请重新打开弹窗\");if(e.venue_plan_id&&e.venue_plan_id!==t.id)try{await this.$confirm(\"更换后仅影响当前学科场次，确定更换考场方案吗？\",\"更换考场方案\",{confirmButtonText:\"确认更换\",cancelButtonText:\"取消\",type:\"warning\"})}catch(s){return}await tt[\"i\"].post(tt[\"g\"].EXAM_PAPER_VENUE_PLAN_SET,{exam_subject_id:e.exam_subject_id,venue_plan_id:t.id},!0,\"\",1,{},!1,{silentError:!0}),this.associate=!1,this.$message.success(\"考场方案已关联\"),await this.loadExamDetail({keepCurrent:!0})}catch(i){this.roomError=i.message||String(i||\"关联失败，当前选择已保留，请重试\"),this.$message.error(this.roomError)}fin"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_PAPER_TIME_SET",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/time/set/",
+      "params": [],
+      "definition": "EXAM_PAPER_TIME_SET:\"/exam/exam_paper/time/set/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].post(tt[\"g\"].EXAM_PAPER_TIME_SET,{exam_subject_list:e},!0,\"\",1,{},!1,{silentError:!0})",
+          "context": "sue(e)}`,this.focusScheduleRow(e),this.$message.warning(this.scheduleError);this.savingSchedule=!0,this.scheduleError=\"\";try{if(this.scheduleExamId!==this.detailExamId)throw new Error(\"考试已变化，请重新打开时间设置\");const e=this.scheduleDraft.filter(e=>e.date&&e.start&&e.end).map(e=>({exam_subject_id:e.exam_subject_id,exam_date:e.date,start_time:`${e.date} ${e.start}:00`,end_time:`${e.date} ${e.end}:00`}));if(!e.length)throw new Error(\"请至少设置一个科目的考试时间\");await tt[\"i\"].post(tt[\"g\"].EXAM_PAPER_TIME_SET,{exam_subject_list:e},!0,\"\",1,{},!1,{silentError:!0}),this.schedule=!1,this.$message.success(\"考试时间已保存\"),await this.loadExamDetail({keepCurrent:!0})}catch(t){this.scheduleError=t.message||String(t||\"排期保存失败，输入已保留，请重试\"),this.$message.error(this.scheduleErr"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_VENUE_PLAN_BRIEF_INFO",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/venue_plan/brief_info/{query}",
+      "params": [],
+      "definition": "EXAM_VENUE_PLAN_BRIEF_INFO(t){return\"/exam/venue_plan/brief_info/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_VENUE_PLAN_BRIEF_INFO({plan_id:this.exportTargetPlan.plan_id,type:\"class\"===this.exportMode?1:2}),!0,\"\",1,{},{silentError:!0})",
+          "context": "an=e?{plan_id:e.id,name:e.venue_name}:this.activePlan&&{plan_id:this.activePlanId,name:this.activePlan.name},this.exportTargetPlan))return this.exportMode=\"room\",this.exportDialog=!0,this.loadExportOptions(e||\"全部\"===this.activeRoom?null:this.activeRoom)},async loadExportOptions(e=null){const t=++this.exportListRun;this.exportBrief={stu_num:0,data_list:[]},this.exportSelection=[],this.exportListLoading=!0,this.exportListError=\"\";try{const s=await tt[\"i\"].get(tt[\"g\"].EXAM_VENUE_PLAN_BRIEF_INFO({plan_id:this.exportTargetPlan.plan_id,type:\"class\"===this.exportMode?1:2}),!0,\"\",1,{},{silentError:!0});if(t!==this.exportListRun)return;this.exportBrief=s,this.exportSelection=s.data_list.filter(t=>null===e||t.id===e).map(e=>e.id)}catch(s){t===this.exportListRun&&(this.exportListError=this.notifyIntak"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_SCORE_ADMIN_CLASSES",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/score/make_admin_cls_list/{query}",
+      "params": [],
+      "definition": "EXAM_SCORE_ADMIN_CLASSES(t){return\"/exam/score/make_admin_cls_list/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [],
+      "methods": [],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_SCORE_ALL_SUBJECTS",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/score/stu_subject_score/{query}",
+      "params": [],
+      "definition": "EXAM_SCORE_ALL_SUBJECTS(t){return\"/exam/score/stu_subject_score/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [],
+      "methods": [],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_SCORE_LIST",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/score/list/{query}",
+      "params": [],
+      "definition": "EXAM_SCORE_LIST(t){return\"/exam/score/list/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_LIST(s))",
+          "context": "FiltersLoading=!1)}},async loadScoreList(){if(\"scores\"!==this.view)return;const e=++this.scoreListRequestId;this.scoreListLoading=!0,this.scoreListError=\"\";const t=()=>e===this.scoreListRequestId&&!this._isDestroyed;try{const s=Wn({stageId:this.scoreStageId,page:this.scoreListPage,perPage:this.scoreListPerPage,gradeId:this.appliedScoreFilters.grade_id,subjectId:this.appliedScoreFilters.subject_id,dates:this.appliedScoreFilters.dates}),i=Yn(await tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_LIST(s)));if(!t())return;this.scoreListItems=i.items,this.scoreListPage=i.page,this.scoreListTotal=i.total,this.scoreListTotalPage=i.totalPage}catch(s){if(e!==this.scoreListRequestId)return;this.scoreListItem"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "已由独立只读考试成绩页调用；只显示考试与科目元数据，不读取学生成绩明细。"
+      }
+    },
+    {
+      "id": "EXAM_SCORE_CLASSES",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/score/venue_plan_cls/{query}",
+      "params": [],
+      "definition": "EXAM_SCORE_CLASSES(t){return\"/exam/score/venue_plan_cls/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_CLASSES(t(1)))",
+          "context": "mId}:${e.examSubjectId}:${e.venuePlanId}`;if(this.apiReportLoading&&t===this.apiLoadedKey)return!0;this.apiLoadedKey=t,this.apiSubject=e,this.apiReport=Xt(e.fullScore),this.apiClassLists={admin:[],teaching:[]},this.apiReportError=\"\",this.apiReportLoading=!0,this.studentDrawer=!1,this.student=null,this.studentScoresNeedRefresh=!1;const s=++this.apiReportRequestId;try{const t=t=>({venue_plan_id:e.venuePlanId,class_type:t}),[i,r]=await Promise.all([tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_CLASSES(t(1))),tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_CLASSES(t(3)))]);return s===this.apiReportRequestId&&!this._isDestroyed&&(this.apiClassLists={admin:Ut(i),teaching:Ut(r)},this.classType=this.apiClassLists.admin.length"
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_CLASSES(t(3)))",
+          "context": "his.apiReportLoading&&t===this.apiLoadedKey)return!0;this.apiLoadedKey=t,this.apiSubject=e,this.apiReport=Xt(e.fullScore),this.apiClassLists={admin:[],teaching:[]},this.apiReportError=\"\",this.apiReportLoading=!0,this.studentDrawer=!1,this.student=null,this.studentScoresNeedRefresh=!1;const s=++this.apiReportRequestId;try{const t=t=>({venue_plan_id:e.venuePlanId,class_type:t}),[i,r]=await Promise.all([tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_CLASSES(t(1))),tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_CLASSES(t(3)))]);return s===this.apiReportRequestId&&!this._isDestroyed&&(this.apiClassLists={admin:Ut(i),teaching:Ut(r)},this.classType=this.apiClassLists.admin.length?\"admin\":\"teaching\",this.selectedClasses=this."
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "考试成绩只读分析页按网页 class_type=1/3 加载班级选项；不进入学生个人成绩或写操作。"
+      }
+    },
+    {
+      "id": "EXAM_SCORE_CLASS_SUMMARY",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/score/class_score/{query}",
+      "params": [],
+      "definition": "EXAM_SCORE_CLASS_SUMMARY(t){return\"/exam/score/class_score/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_CLASS_SUMMARY(t))",
+          "context": "electedClasses.slice(),this.selectedClasses.length&&await this.loadApiReportTab(this.tab,s,!1),!0)}catch(i){return s===this.apiReportRequestId&&(this.apiReportError=He(i)),!1}finally{s===this.apiReportRequestId&&(this.apiReportLoading=!1)}},apiReportParams(){return{exam_subject_id:this.apiSubject.examSubjectId,venue_plan_id:this.apiSubject.venuePlanId,class_ids:this.selectedClasses.join(\"|\")}},requestApiReportModule(e,t){return\"distribution\"===e?tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_CLASS_SUMMARY(t)).then(Gt):\"questions\"===e?tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_QUESTIONS(t)).then(Vt):\"knowledge\"===e?tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_KNOWLEDGE(t)).then(Wt):tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_STUDENTS(t)).then(H"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "考试成绩只读分析页按已选科目、考场方案和班级读取分数段统计。"
+      }
+    },
+    {
+      "id": "EXAM_SCORE_STUDENTS",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/score/student_score/{query}",
+      "params": [],
+      "definition": "EXAM_SCORE_STUDENTS(t){return\"/exam/score/student_score/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_STUDENTS(t))",
+          "context": "ortRequestId&&(this.apiReportLoading=!1)}},apiReportParams(){return{exam_subject_id:this.apiSubject.examSubjectId,venue_plan_id:this.apiSubject.venuePlanId,class_ids:this.selectedClasses.join(\"|\")}},requestApiReportModule(e,t){return\"distribution\"===e?tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_CLASS_SUMMARY(t)).then(Gt):\"questions\"===e?tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_QUESTIONS(t)).then(Vt):\"knowledge\"===e?tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_KNOWLEDGE(t)).then(Wt):tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_STUDENTS(t)).then(Ht)},applyApiReportModule(e,t){\"distribution\"===e?(this.apiReport.classRows=t.rows.map(e=>({cls:e.className,classId:e.classId,bands:e.bands})),this.apiReport.distribution={studentCount:t.student"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_SCORE_STUDENT_DETAIL",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/score/student_score_detail/{query}",
+      "params": [],
+      "definition": "EXAM_SCORE_STUDENT_DETAIL(t){return\"/exam/score/student_score_detail/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_STUDENT_DETAIL({exam_subject_id:this.apiSubject.examSubjectId,venue_plan_id:this.apiSubject.venuePlanId,stu_id:e.id}))",
+          "context": "eport){const s=t?e.classRank:e.gradeRank;return null==s?\"—\":s}return(t?this.report.roster:this.allRoster).filter(s=>null!==s.total&&(!t||s.reportClass===e.reportClass)&&s.total>e.total).length+1},async openStudent(e){if(this.student=e,this.studentDrawer=!0,this.studentDetailRows=[],this.studentDetailDrafts={},this.studentDetailError=\"\",!this.isApiReport)return!0;const t=++this.studentDetailRequestId;this.studentDetailLoading=!0;try{const s=await tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_STUDENT_DETAIL({exam_subject_id:this.apiSubject.examSubjectId,venue_plan_id:this.apiSubject.venuePlanId,stu_id:e.id}));return!(t!==this.studentDetailRequestId||this._isDestroyed||!this.student||this.student.id!==e.id)&&(this.studentDetailRows=Jt(s),this.studentDetailDrafts=this.studentDetailRows.reduce((e,t)=>(e[t.id"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_SCORE_QUESTIONS",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/score/question_score_rate/{query}",
+      "params": [],
+      "definition": "EXAM_SCORE_QUESTIONS(t){return\"/exam/score/question_score_rate/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_QUESTIONS(t))",
+          "context": "rtTab(this.tab,s,!1),!0)}catch(i){return s===this.apiReportRequestId&&(this.apiReportError=He(i)),!1}finally{s===this.apiReportRequestId&&(this.apiReportLoading=!1)}},apiReportParams(){return{exam_subject_id:this.apiSubject.examSubjectId,venue_plan_id:this.apiSubject.venuePlanId,class_ids:this.selectedClasses.join(\"|\")}},requestApiReportModule(e,t){return\"distribution\"===e?tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_CLASS_SUMMARY(t)).then(Gt):\"questions\"===e?tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_QUESTIONS(t)).then(Vt):\"knowledge\"===e?tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_KNOWLEDGE(t)).then(Wt):tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_STUDENTS(t)).then(Ht)},applyApiReportModule(e,t){\"distribution\"===e?(this.apiReport.class"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "考试成绩只读分析页读取题目得分率统计，不进入题目/学生编辑。"
+      }
+    },
+    {
+      "id": "EXAM_SCORE_KNOWLEDGE",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/score/knowledge_score_rate/{query}",
+      "params": [],
+      "definition": "EXAM_SCORE_KNOWLEDGE(t){return\"/exam/score/knowledge_score_rate/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_KNOWLEDGE(t))",
+          "context": "(this.apiReportError=He(i)),!1}finally{s===this.apiReportRequestId&&(this.apiReportLoading=!1)}},apiReportParams(){return{exam_subject_id:this.apiSubject.examSubjectId,venue_plan_id:this.apiSubject.venuePlanId,class_ids:this.selectedClasses.join(\"|\")}},requestApiReportModule(e,t){return\"distribution\"===e?tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_CLASS_SUMMARY(t)).then(Gt):\"questions\"===e?tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_QUESTIONS(t)).then(Vt):\"knowledge\"===e?tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_KNOWLEDGE(t)).then(Wt):tt[\"i\"].get(tt[\"g\"].EXAM_SCORE_STUDENTS(t)).then(Ht)},applyApiReportModule(e,t){\"distribution\"===e?(this.apiReport.classRows=t.rows.map(e=>({cls:e.className,classId:e.classId,bands:e.bands})"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "考试成绩只读分析页读取知识点掌握率统计，不进入学生个人成绩或写操作。"
+      }
+    },
+    {
+      "id": "EXAM_SHEET_VENUE",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/sheet/venue/{query}",
+      "params": [],
+      "definition": "EXAM_SHEET_VENUE(t){return\"/exam/exam_paper/sheet/venue/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "kr.get(tt[\"g\"].EXAM_SHEET_VENUE({exam_subject_id:this.realIntakeSubject.exam_subject_id}))",
+          "context": "s&&s.scrollIntoView({block:\"center\",behavior:\"smooth\"})}))}},isPublicationIntakeProblem(e){if(\"absent\"===e.sub_status)return!1;const t=e.scan_pages||[],s=t.map(e=>qr(e)).filter(Boolean);return\"done\"!==e.sub_status||!Ir(e.all_pages)||Number(e.processed_pages)!==Number(e.all_pages)||t.length>Number(e.all_pages)||new Set(s).size!==s.length},async refreshIntakeRooms(){const e=this.intakeLoadRun,t=this.intakeContextKey,s=++this.intakeRoomsRun,i=await kr.get(tt[\"g\"].EXAM_SHEET_VENUE({exam_subject_id:this.realIntakeSubject.exam_subject_id}));this.isIntakeContext(e,t)&&s===this.intakeRoomsRun&&(this.realIntakeRooms=(i.rooms||[]).map(Tr))},async loadIntakeStudents(e=this.intakeRoom,t=!1){const s=this.realIntakeRooms.find(t=>t.name===e);if("
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_SHEET_STUDENTS",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/sheet/venue/stu/{query}",
+      "params": [],
+      "definition": "EXAM_SHEET_STUDENTS(t){return\"/exam/exam_paper/sheet/venue/stu/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "kr.get(tt[\"g\"].EXAM_SHEET_STUDENTS({exam_subject_id:this.realIntakeSubject.exam_subject_id,plan_id:s.plan_id,room_id:s.room_id}))",
+          "context": "ubject_id}));this.isIntakeContext(e,t)&&s===this.intakeRoomsRun&&(this.realIntakeRooms=(i.rooms||[]).map(Tr))},async loadIntakeStudents(e=this.intakeRoom,t=!1){const s=this.realIntakeRooms.find(t=>t.name===e);if(!s||!this.realIntakeSubject)return;const i=this.intakeLoadRun,r=this.intakeContextKey,a=++this.intakeStudentRun;this.intakeRoom=e,this.intakeStudentsError=\"\",t||(this.intakeStudentsLoading=!0,this.realIntakeStudents=[]);try{const t=await kr.get(tt[\"g\"].EXAM_SHEET_STUDENTS({exam_subject_id:this.realIntakeSubject.exam_subject_id,plan_id:s.plan_id,room_id:s.room_id}));if(!this.isIntakeContext(i,r)||a!==this.intakeStudentRun||e!==this.intakeRoom)return;return this.realIntakeStudents=(t.stu_list||[]).map((t,s)=>Pr(t,e,s)),delete this.intakeBackgroundErrors[\"students"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_SHEET_DELETE",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/sheet/stu/delete/",
+      "params": [],
+      "definition": "EXAM_SHEET_DELETE:\"/exam/exam_paper/sheet/stu/delete/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "kr.post(\"absent\"===t?tt[\"g\"].EXAM_SHEET_SET_ABSENT:tt[\"g\"].EXAM_SHEET_DELETE,n)",
+          "context": "irm(\"restore\"===t?`确认取消${e.name}的缺考标记？`:\"delete\"===t?\"删除后该考生将恢复为未录入状态。\":`确认将${e.name}标记为缺考？已有答卷将作废，相关批改记录将清除。`,\"restore\"===t?\"取消缺考\":\"delete\"===t?\"删除答题卡\":\"确认缺考\",{type:\"warning\",confirmButtonText:\"确认\",cancelButtonText:\"取消\"})}catch(a){return}if(!this.isIntakeContext(s,i)||r!==this.intakeRoom||this.intakePublished)return;const n={exam_subject_id:this.realIntakeSubject.exam_subject_id,stu_id:e.id};if(\"absent\"===t&&e.number&&(n.exam_no=e.number),await kr.post(\"absent\"===t?tt[\"g\"].EXAM_SHEET_SET_ABSENT:tt[\"g\"].EXAM_SHEET_DELETE,n),!this.isIntakeContext(s,i))return;this.$message.success(\"restore\"===t?\"已取消缺考\":\"delete\"===t?\"答题卡已删除\":\"已标记缺考\"),await this.loadIntakeStudents(r,!0),this.isIntakeContext(s,i)&&await this.refreshIntakeRoo"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_SHEET_SET_ABSENT",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/sheet/stu/set_absent/",
+      "params": [],
+      "definition": "EXAM_SHEET_SET_ABSENT:\"/exam/exam_paper/sheet/stu/set_absent/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "kr.post(\"absent\"===t?tt[\"g\"].EXAM_SHEET_SET_ABSENT:tt[\"g\"].EXAM_SHEET_DELETE,n)",
+          "context": "irm(\"restore\"===t?`确认取消${e.name}的缺考标记？`:\"delete\"===t?\"删除后该考生将恢复为未录入状态。\":`确认将${e.name}标记为缺考？已有答卷将作废，相关批改记录将清除。`,\"restore\"===t?\"取消缺考\":\"delete\"===t?\"删除答题卡\":\"确认缺考\",{type:\"warning\",confirmButtonText:\"确认\",cancelButtonText:\"取消\"})}catch(a){return}if(!this.isIntakeContext(s,i)||r!==this.intakeRoom||this.intakePublished)return;const n={exam_subject_id:this.realIntakeSubject.exam_subject_id,stu_id:e.id};if(\"absent\"===t&&e.number&&(n.exam_no=e.number),await kr.post(\"absent\"===t?tt[\"g\"].EXAM_SHEET_SET_ABSENT:tt[\"g\"].EXAM_SHEET_DELETE,n),!this.isIntakeContext(s,i))return;this.$message.success(\"restore\"===t?\"已取消缺考\":\"delete\"===t?\"答题卡已删除\":\"已标记缺考\"),await this.loadIntakeStudents(r,!0),this.isIntakeContext(s,i)&&await this.refreshIntakeRoo"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_SHEET_COLLECT",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/sheet/collect/",
+      "params": [],
+      "definition": "EXAM_SHEET_COLLECT:\"/exam/exam_paper/sheet/collect/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "kr.post(tt[\"g\"].EXAM_SHEET_COLLECT,{exam_subject_id:this.realIntakeSubject.exam_subject_id,...e})",
+          "context": "ubject||this.intakePublished||this.intakeMutationBusy||\"submitting\"===this.scanPhase||this.scanBatchId)return;const e=this.intakePendingUpload||this.scanOssUrl&&{room_id:this.intakeRoom,file_url:this.scanOssUrl,total_pages:this.scanImages.length};if(!e||!Ir(e.total_pages))return;this.intakePendingUpload=e,this.persistIntakeBatches();const t=this.intakeLoadRun,s=this.intakeContextKey;this.scanPhase=\"submitting\",this.scanError=\"\";try{const i=await kr.post(tt[\"g\"].EXAM_SHEET_COLLECT,{exam_subject_id:this.realIntakeSubject.exam_subject_id,...e});if(!this.isIntakeContext(t,s))return;if(!Ir(i.scan_batch_id))throw new Error(\"接口未返回有效扫描批次编号，请核对提交结果后重试\");this.scanBatchId=i.scan_batch_id,this.intakeBatches.push({id:i.scan_batch_id,room:String(e.roo"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_SHEET_REFRESH",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/sheet/task/refresh/{query}",
+      "params": [],
+      "definition": "EXAM_SHEET_REFRESH(t){return\"/exam/exam_paper/sheet/task/refresh/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "kr.get(tt[\"g\"].EXAM_SHEET_REFRESH({exam_subject_id:r,scan_batch_id:o.id}))",
+          "context": "sh(0)},async refreshIntakeBatches(){if(this.intakePollBusy||!this.realIntakeSubject)return;const e=this.intakeLoadRun,t=this.intakeContextKey,s=this.intakeStorageKey,i=this.intakeBatches,r=this.realIntakeSubject.exam_subject_id;this.intakePollBusy=!0,this.intakePollError=\"\";try{for(const o of i.filter(e=>!e.paused&&!Cr(e))){if(!this.isIntakeContext(e,t))break;let i;Number(o.recognitionStartedAt)>0||(o.recognitionStartedAt=Date.now());try{i=await kr.get(tt[\"g\"].EXAM_SHEET_REFRESH({exam_subject_id:r,scan_batch_id:o.id}))}catch(a){this.isIntakeContext(e,t)&&(this.intakePollError=`批次 ${o.id}：${Er(a,\"识别状态刷新失败\")}`);continue}if(String(i.scan_batch_id)!==String(o.id)||String(i.exam_subject_id)!==String(r))throw new Error(\""
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_MY_TASK_LIST",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/my_task/list/",
+      "params": [],
+      "definition": "EXAM_MY_TASK_LIST:\"/exam/my_task/list/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_MY_TASK_LIST+\"?stage_id=\"+this.examStageId)",
+          "context": "},methods:{async reloadExamList(){this.examListBusy||await Promise.all([this.examFiltersError?this.loadExamFilters():Promise.resolve(),this.loadExamList()])},async loadGradingTasks(){const e=++this.gradingTasksRequestId;this.gradingTasksLoading=!0,this.gradingTasksError=\"\",this.remoteGradingTasks=[];const t=()=>!this._isDestroyed&&\"tasks\"===this.view&&e===this.gradingTasksRequestId;try{if(!this.examStageId)throw new Error(\"请先选择学段\");const e=await tt[\"i\"].get(tt[\"g\"].EXAM_MY_TASK_LIST+\"?stage_id=\"+this.examStageId);return!!t()&&(this.remoteGradingTasks=ut(e),!0)}catch(s){return t()&&(this.gradingTasksError=He(s)),!1}finally{t()&&(this.gradingTasksLoading=!1)}},async loadMyPapers(e={}){const t=++this.myPapersReq"
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_MY_TASK_LIST+\"?status=all&stage_id=\"+t)",
+          "context": "requestId;this.loading=!0,this.loadError=\"\",this.batchError=\"\",this.task=null,this.responses=[],this.responseIndex=0,this.batchStart=0,this.furthestIndex=0,this.showCompletion=!1,this.completeDialog=!1;try{const e=Qa(this.$route.query),t=e.paperId+\":\"+e.model;let i=this.state.apiGradingTask;if(!i||!i.apiSource||i.paper_id!==e.paperId||i.model!==e.model){const t=this.$store.state.stageInfo.stage_id;if(!t)throw new Error(\"请先选择学段\");const r=ut(await tt[\"i\"].get(tt[\"g\"].EXAM_MY_TASK_LIST+\"?status=all&stage_id=\"+t));if(!s())return!1;if(i=r.find(t=>t.paper_id===e.paperId&&t.model===e.model),!i)throw new Error(\"当前试卷不在本人阅卷任务中，请返回我的任务重新选择\")}if(this.loadedQuestionListKey!==t){const t=await tt[\"i\"].get(tt[\"g\"].EXAM_M"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_MY_TASK_QUESTION_LIST",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/my_task/q_list/{query}",
+      "params": [],
+      "definition": "EXAM_MY_TASK_QUESTION_LIST(t){return\"/exam/my_task/q_list/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_MY_TASK_QUESTION_LIST({paper_id:e.paperId,model:e.model}))",
+          "context": "e.paperId+\":\"+e.model;let i=this.state.apiGradingTask;if(!i||!i.apiSource||i.paper_id!==e.paperId||i.model!==e.model){const t=this.$store.state.stageInfo.stage_id;if(!t)throw new Error(\"请先选择学段\");const r=ut(await tt[\"i\"].get(tt[\"g\"].EXAM_MY_TASK_LIST+\"?status=all&stage_id=\"+t));if(!s())return!1;if(i=r.find(t=>t.paper_id===e.paperId&&t.model===e.model),!i)throw new Error(\"当前试卷不在本人阅卷任务中，请返回我的任务重新选择\")}if(this.loadedQuestionListKey!==t){const t=await tt[\"i\"].get(tt[\"g\"].EXAM_MY_TASK_QUESTION_LIST({paper_id:e.paperId,model:e.model}));if(!s())return!1;i={...i,rows:ct(t)}}if(!i.rows.some(t=>t.id===e.questionId))throw new Error(\"当前题目不在本人阅卷任务中，请返回我的任务重新选择\");if(this.task=i,this.loadedQuestionListKey=t,this.$set(this.state,\"apiGradingT"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_MY_TASK_DETAIL",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/my_task/detail/{query}",
+      "params": [],
+      "definition": "EXAM_MY_TASK_DETAIL(t){return\"/exam/my_task/detail/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_MY_TASK_DETAIL({paper_id:e.paperId,q_id:e.questionId}))",
+          "context": "===e.questionId))throw new Error(\"当前题目不在本人阅卷任务中，请返回我的任务重新选择\");if(this.task=i,this.loadedQuestionListKey=t,this.$set(this.state,\"apiGradingTask\",i),this.selectedRow.count>0&&this.selectedRow.done>=this.selectedRow.count)return this.showCompletion=!0,!0;const r=this.queues[e.key];if(r)return this.responses=r.responses,this.responseIndex=r.index,this.batchStart=r.batchStart,this.furthestIndex=r.furthestIndex,this.ensureScoreDraft(),!0;const a=await tt[\"i\"].get(tt[\"g\"].EXAM_MY_TASK_DETAIL({paper_id:e.paperId,q_id:e.questionId}));return!!s()&&(this.responses=Ua(a,e,void 0,this.selectedRow.q_info),this.ensureScoreDraft(),this.rememberQueue(e.key),!0)}catch(i){return s()&&(this.loadError=He(i)),!1}finally{s()&&(this.loading=!1)"
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_MY_TASK_DETAIL({paper_id:t.paperId,q_id:t.questionId}))",
+          "context": "this.queues,e,{responses:this.responses,index:this.responseIndex,batchStart:this.batchStart,furthestIndex:this.furthestIndex})},async fetchBatch(e){if(this.loading||this.interactionBlocked||!this.task||this.pendingRecords.length)return!1;const t=Qa(this.$route.query),s=++this.requestId,i=this.routeKey,r=()=>!this._isDestroyed&&i===this.routeKey&&s===this.requestId;this.loading=!0,this.batchError=\"\";const a=this.responses.length;try{const s=await tt[\"i\"].get(tt[\"g\"].EXAM_MY_TASK_DETAIL({paper_id:t.paperId,q_id:t.questionId}));return!!r()&&(this.responses=Ga(this.responses,Ua(s,t,void 0,this.selectedRow.q_info)),this.responses.length>a?(this.batchStart=a,e&&(this.responseIndex=a),this.furthestIndex=Math.max(this.furthestIn"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_MY_TASK_SUBMIT",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/my_task/submit_batch/",
+      "params": [],
+      "definition": "EXAM_MY_TASK_SUBMIT:\"/exam/my_task/submit_batch/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].post(tt[\"g\"].EXAM_MY_TASK_SUBMIT,a)",
+          "context": "re)&&await this.advanceAfterSubmit(),!0},async submitPending(e=this.pendingRecords){if(this.interactionBlocked||this.loading)return!1;if(!e.length)return!0;const t=Qa(this.$route.query),s=this.routeKey,i=this.scoringKey,r=this.task;let a;try{a=Za(e,t)}catch(o){return this.$set(this.submitErrors,i,o.message),!1}const n=()=>!this._isDestroyed&&this.routeKey===s&&this.scoringKey===i;this.saving=!0,this.$set(this.submitErrors,i,\"\");try{const t=await tt[\"i\"].post(tt[\"g\"].EXAM_MY_TASK_SUBMIT,a),s=Ya(t,a);e.forEach(({entry:e,key:t,draft:i},r)=>{if(s.failures.has(r))return void this.$set(this.submitErrors,t,s.failures.get(r));const n=a.items[r].stu_score;this.$set(this.submitted,t,n.slice()),"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_MY_PAPER_LIST",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/my_paper/list/{query}",
+      "params": [],
+      "definition": "EXAM_MY_PAPER_LIST(t={}){return\"/exam/my_paper/list/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_MY_PAPER_LIST({page:this.myPaperPagination.cur_page,per_page:this.myPaperPagination.per_page,stage_id:this.examStageId}))",
+          "context": "r(\"请先选择学段\");const e=await tt[\"i\"].get(tt[\"g\"].EXAM_MY_TASK_LIST+\"?stage_id=\"+this.examStageId);return!!t()&&(this.remoteGradingTasks=ut(e),!0)}catch(s){return t()&&(this.gradingTasksError=He(s)),!1}finally{t()&&(this.gradingTasksLoading=!1)}},async loadMyPapers(e={}){const t=++this.myPapersRequestId;this.myPapersLoading=!0,this.myPapersError=\"\",e.keepCurrent||(this.myPaperTasks=[]);try{if(!this.examStageId)throw new Error(\"请先选择学段\");const e=await tt[\"i\"].get(tt[\"g\"].EXAM_MY_PAPER_LIST({page:this.myPaperPagination.cur_page,per_page:this.myPaperPagination.per_page,stage_id:this.examStageId}));if(this._isDestroyed||t!==this.myPapersRequestId)return!1;const{rows:s,...i}=ne(e);return this.myPaperTasks=s,this.myPaperPagination=i,this.$set(this.state,\"myPapersPagination\",{cur_page:i.cur_page,p"
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_MY_PAPER_LIST({page:r,per_page:100,stage_id:e}))",
+          "context": "i&&i.apiSource&&Number(i.exam_id)===a&&Number(i.exam_subject_id)===n&&(null==o||Number(i.paper_id||0)===o))return(\"sheet\"!==s.view||!await this.rejectUnsupportedSheet(this.state.questions,s))&&(this.paperRouteReady=!0,this.syncPaperRoute(),!0);this.paperRouteReady=!1;const l=()=>!this._isDestroyed&&t===this.paperRouteRequestId;try{const e=this.$store.state.stageInfo.stage_id;if(!e)throw new Error(\"请先选择学段\");let t,i,r=1;while(l()){const s=ne(await tt[\"i\"].get(tt[\"g\"].EXAM_MY_PAPER_LIST({page:r,per_page:100,stage_id:e})));if(!l())return!1;if(t=s.rows.find(e=>Number(e.exam_id)===a&&Number(e.exam_subject_id)===n),t||!s.rows.length||s.cur_page>=s.total_page||s.cur_page<r)break;r=s.cur_page+1}if(!t)throw new Error(\"当前组卷任"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_MY_PAPER_FINISHED",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/my_paper/finished/",
+      "params": [],
+      "definition": "EXAM_MY_PAPER_FINISHED:\"/exam/my_paper/finished/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].post(tt[\"g\"].EXAM_MY_PAPER_FINISHED,{paper_id:i,c_ids:r})",
+          "context": "er.isSafeInteger(t)||t<=0?(this.$message.warning(\"试卷 ID 无效，请重新加载列表\"),!1):!(!e.saved||\"papering\"!==e.status)||(this.$message.warning(\"请先生成并保存试卷\"),!1)},async finishRemotePaper(e,t=[],s={}){if(!this.canFinishRemotePaper(e))return!1;const i=Number(e.paper_id),r=[...new Set(t.map(e=>e.id))];if(!s.book_id||!r.length||r.some(e=>!Number.isSafeInteger(e)||e<=0))return this.$message.warning(\"请选择关联章节\"),!1;this.$set(this.finishingPaperIds,i,!0);try{if(await tt[\"i\"].post(tt[\"g\"].EXAM_MY_PAPER_FINISHED,{paper_id:i,c_ids:r}),this._isDestroyed)return!0;const a=t=>t.apiSource&&t.id===e.id&&Number(t.paper_id)===i&&\"examed\"!==t.status;return[e,...this.myPaperTasks,...this.state.paperTasks].filter(a).forEach(e=>{this.$set(e,\""
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_MY_PAPER_MAKE_PAPER",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/my_paper/make_paper/",
+      "params": [],
+      "definition": "EXAM_MY_PAPER_MAKE_PAPER:\"/exam/my_paper/make_paper/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].post(tt[\"g\"].EXAM_MY_PAPER_MAKE_PAPER,t)",
+          "context": "gPaper)return!1;if(Js(this.groups.flatMap(e=>e.items),this.$notify))return!1;let t;try{t=Vs({task:e,groups:this.groups,template:this.template,sort:this.sort,text:this.paperText})}catch(r){return this.$message.warning(r.message),!1}const s=JSON.parse(JSON.stringify(this.state.questions)),i=JSON.parse(JSON.stringify({...this.state.editor,template:this.template.slice(),sort:this.sort,paperText:this.paperText}));this.savingPaper=!0;try{const r=await tt[\"i\"].post(tt[\"g\"].EXAM_MY_PAPER_MAKE_PAPER,t),a=Nt(r&&r.data?r.data:r);if(t.paper_id&&a!==t.paper_id)throw new Error(\"保存返回的试卷 ID 与当前试卷不一致\");const n=this.state.paperTasks.find(s=>s.id===e.id&&Number(s.paper_id||0)===t.paper_id&&Number(s.exam_subj"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_MY_PAPER_SUBMIT_SHEET",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/my_paper/submit_sheet/",
+      "params": [],
+      "definition": "EXAM_MY_PAPER_SUBMIT_SHEET:\"/exam/my_paper/submit_sheet/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].post(tt[\"g\"].EXAM_MY_PAPER_SUBMIT_SHEET,P(t,l))",
+          "context": "stringify(a);this.saving=!0;try{await this.$nextTick();const o=await this.collectCoordinates(i,a);if(this._isDestroyed||s!==this.state.activeTaskId)return!1;if(this.state.published||e.locked||me(this.state,e)||e.apiSource&&(\"papering\"!==e.status||Number(e.paper_id)!==t))return!1;if(r!==K(this.draft)||n!==JSON.stringify(this.state.questions)||i.signature!==x(this.state.questions))throw new Error(\"试卷已变化，请重新保存答题卡\");const l=A(i,o);e.apiSource&&await tt[\"i\"].post(tt[\"g\"].EXAM_MY_PAPER_SUBMIT_SHEET,P(t,l));const c=this.state.paperTasks.find(i=>i.id===s&&(!e.apiSource||Number(i.paper_id)===t));return c&&this.$set(c,\"sheet\",l),this._isDestroyed||s!==this.state.activeTaskId||!c?!0:(this.state.sheet=sl(l),"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_MY_PAPER_ANSWERSHEET",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/my_paper/answersheet/{query}",
+      "params": [],
+      "definition": "EXAM_MY_PAPER_ANSWERSHEET(t){return\"/exam/my_paper/answersheet/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_MY_PAPER_ANSWERSHEET({paper_id:i}))",
+          "context": " t=e.apiSource&&e.saved&&\"draft\"!==e.status&&Number(e.paper_id)>0,s=()=>!this._isDestroyed&&\"editor\"===this.view&&!this.editorLocked&&this.state.activeTaskId===e.id&&this.state.paperTasks.includes(e);this.openingAnswerSheet=!0;try{if(!await this.savePaper()||!s()||!e.saved)return!1;if(Js(this.state.questions,this.$notify))return!1;if(e.apiSource){const i=Number(e.paper_id);if(!Number.isSafeInteger(i)||i<=0)return!1;let r=null;if(t){const t=await tt[\"i\"].get(tt[\"g\"].EXAM_MY_PAPER_ANSWERSHEET({paper_id:i}));if(!s()||Number(e.paper_id)!==i)return!1;r=T(t&&t.data?t.data:t,this.state.questions)}this.$set(e,\"sheet\",r),this.$set(this.state,\"sheet\",r),this.$set(this.state,\"sheetTaskId\",e.id)}return!!s()&&(!Js"
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_MY_PAPER_ANSWERSHEET({paper_id:e}))",
+          "context": "SafeInteger(e)||e<=0)throw new Error(\"试卷 ID 无效，请返回我的组卷\");const r=await tt[\"i\"].get(tt[\"g\"].EXAM_MY_PAPER_PREVIEW({paper_id:e}));if(!l())return!1;const a=It(r,e,this.getFillRightAnswer&&this.getFillRightAnswer.bind(this));if(\"sheet\"===s.view&&Ws(a.questions).length)return i=At(this.state,t,e,a,this.$set.bind(this)),fe(this.state,i),this.paperRouteReady=!0,await this.rejectUnsupportedSheet(a.questions,s),!1;let n;if(\"sheet\"===s.view){const t=await tt[\"i\"].get(tt[\"g\"].EXAM_MY_PAPER_ANSWERSHEET({paper_id:e}));if(!l())return!1;n=T(t&&t.data?t.data:t,a.questions)}i=At(this.state,t,e,a,this.$set.bind(this)),\"sheet\"===s.view&&this.$set(i,\"sheet\",n)}return fe(this.state,i),this.paperRouteReady=!0,this.syncPape"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_MY_PAPER_MAKE_AI",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/my_paper/make_ai/",
+      "params": [],
+      "definition": "EXAM_MY_PAPER_MAKE_AI:\"/exam/my_paper/make_ai/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].post(tt[\"g\"].EXAM_MY_PAPER_MAKE_AI,t)",
+          "context": "ntries,ratios:this.ratios,quantities:this.quantities,sources:this.sources})}}catch(r){return this.$message.warning(r.message),!1}const s=++this.generationRequestId,i=()=>!this._isDestroyed&&s===this.generationRequestId&&\"smart\"===this.view&&this.state.activeTaskId===e.id&&this.state.paperTasks.find(t=>t.id===e.id)===e;this.generating=!0,this.generationError=\"\";try{let r=e.pendingGeneratedPaperId;if(!r){this.generationPhase=\"正在生成试卷\";const s=await tt[\"i\"].post(tt[\"g\"].EXAM_MY_PAPER_MAKE_AI,t);if(r=Nt(s),this.state.paperTasks.find(t=>t.id===e.id)!==e)return!1;this.$set(e,\"pendingGeneratedPaperId\",r),this.$set(e,\"paper_id\",r),this.$set(e,\"status\",\"papering\"),this.$set(e,\"smartConfig\",JSON.p"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_MY_PAPER_PREVIEW",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/my_paper/preview/{query}",
+      "params": [],
+      "definition": "EXAM_MY_PAPER_PREVIEW(t){return\"/exam/my_paper/preview/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_MY_PAPER_PREVIEW({paper_id:s}))",
+          "context": "ores\"===e?\"report\":e)},async selectPaper(e){if(this.finishingPaperIds[e.paper_id])return;if(this.paperOpeningId===e.id)return;const t=++this.paperOpenRequestId;if(this.paperOpeningId=\"\",this.pendingPaperTask=null,e.apiSource){const s=this.taskReason(e);if(s)return this.$message.warning(s);if(\"draft\"===e.status)return this.pendingPaperTask=e,this.method=\"smart\",void(this.methodDialog=!0);this.paperOpeningId=e.id;try{const s=Nt(e.paper_id),i=await tt[\"i\"].get(tt[\"g\"].EXAM_MY_PAPER_PREVIEW({paper_id:s}));if(this._isDestroyed||\"papers\"!==this.view||t!==this.paperOpenRequestId)return;const r=It(i,s,this.getFillRightAnswer&&this.getFillRightAnswer.bind(this)),a=At(this.state,e,s,r,this.$set.bind(this));"
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_MY_PAPER_PREVIEW({paper_id:r}))",
+          "context": "ng=!0,this.generationError=\"\";try{let r=e.pendingGeneratedPaperId;if(!r){this.generationPhase=\"正在生成试卷\";const s=await tt[\"i\"].post(tt[\"g\"].EXAM_MY_PAPER_MAKE_AI,t);if(r=Nt(s),this.state.paperTasks.find(t=>t.id===e.id)!==e)return!1;this.$set(e,\"pendingGeneratedPaperId\",r),this.$set(e,\"paper_id\",r),this.$set(e,\"status\",\"papering\"),this.$set(e,\"smartConfig\",JSON.parse(JSON.stringify(t)))}if(!i())return!1;this.generationPhase=\"正在读取试卷内容\";const a=await tt[\"i\"].get(tt[\"g\"].EXAM_MY_PAPER_PREVIEW({paper_id:r}));if(!i())return!1;const n=It(a,r,this.getFillRightAnswer&&this.getFillRightAnswer.bind(this)),o=At(this.state,e,r,n,this.$set.bind(this),!0);return fe(this.state,o),this.template=this.state.editor.tem"
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_MY_PAPER_PREVIEW({paper_id:e}))",
+          "context": "(\"试卷已变化，请从我的组卷重新进入\");if(\"draft\"===t.status){if(\"sheet\"===s.view)return await this.$router.replace({path:\"/exam_workbench\",query:{...s,view:\"editor\"}}).catch(()=>{}),!1;i=le(t,this.state.paperEditorDefaults);const e=this.state.paperTasks.findIndex(e=>e.id===i.id);e<0?this.state.paperTasks.push(i):this.$set(this.state.paperTasks,e,i)}else{const e=Number(t.paper_id);if(!Number.isSafeInteger(e)||e<=0)throw new Error(\"试卷 ID 无效，请返回我的组卷\");const r=await tt[\"i\"].get(tt[\"g\"].EXAM_MY_PAPER_PREVIEW({paper_id:e}));if(!l())return!1;const a=It(r,e,this.getFillRightAnswer&&this.getFillRightAnswer.bind(this));if(\"sheet\"===s.view&&Ws(a.questions).length)return i=At(this.state,t,e,a,this.$set.bind(this)),fe(this.sta"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_PAPER_MARKING_CONFIG",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/marking_config/{query}",
+      "params": [],
+      "definition": "EXAM_PAPER_MARKING_CONFIG(t){return\"/exam/exam_paper/marking_config/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG(t))",
+          "context": "k_info,targets:[]},{key:\"teachers\",ok:0===s.tea_status,title:0===s.tea_status?\"教师分配完整\":\"部分题目未配置老师\",details:s.tea_check_info,questionIds:t.q_list.filter(e=>i.has(String(e.q_no))).map(e=>e.q_id)}];return{checks:r,settings:t,query:{...e},version:JSON.stringify({data:s,settings:t}),ok:r.every(e=>e.ok)}}async function Cn(e){if(![e.exam_id,e.exam_subject_id,e.paper_id].every(vn))throw new Error(\"当前试卷标识无效\");const t={paper_id:Number(e.paper_id)},s=await tt[\"i\"].get(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG(t)),i=wn(s,e.paper_id);if(\"published\"===i)throw new Error(\"当前试卷已开始阅卷\");if(![\"pending\",\"processing\",\"done\"].includes(i))throw new Error(\"当前试卷状态不可发布\");if(s.q_list.some(e=>!vn(e.q_id)||null===e.q_no||void 0"
+        },
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "In.get(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG({paper_id:s}),!0)",
+          "context": "ettingsLoading=!0,this.realTransferDialog=!1,this.settingsTeacherRun++;try{const t=qn(this.$route.query);if((Object.keys(this.$route.query).length!==Object.keys(t).length||Object.keys(t).some(e=>String(this.$route.query[e])!==String(t[e])))&&(await this.$router.replace({path:\"/exam_workbench\",query:t}).catch(()=>{}),e!==this.settingsRun))return;const s=Number(t.paper_id);if(!Number.isInteger(s)||s<=0)throw new Error(\"请从考试详情进入阅卷设置\");const i=await In.get(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG({paper_id:s}),!0),r=wn(i,s);e===this.settingsRun&&(this.settingsData=i,this.settingsStatus=r,this.settingsDirty=[])}catch(t){e===this.settingsRun&&(this.settingsError=He(t))}finally{e===this.settingsRun&&(this.setting"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_PAPER_MARKING_CONFIG_CHECK",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/marking_config/check/{query}",
+      "params": [],
+      "definition": "EXAM_PAPER_MARKING_CONFIG_CHECK(t){return\"/exam/exam_paper/marking_config/check/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].get(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_CHECK(t))",
+          "context": "y(vn))throw new Error(\"当前试卷标识无效\");const t={paper_id:Number(e.paper_id)},s=await tt[\"i\"].get(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG(t)),i=wn(s,e.paper_id);if(\"published\"===i)throw new Error(\"当前试卷已开始阅卷\");if(![\"pending\",\"processing\",\"done\"].includes(i))throw new Error(\"当前试卷状态不可发布\");if(s.q_list.some(e=>!vn(e.q_id)||null===e.q_no||void 0===e.q_no)||new Set(s.q_list.map(e=>String(e.q_id))).size!==s.q_list.length)throw new Error(\"检查数据不完整，请重试\");const r=await tt[\"i\"].get(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_CHECK(t));return xn({query:e,settings:s,data:r})}function En(e,t=2e4){let s;return Promise.race([e,new Promise((e,i)=>{s=setTimeout(()=>i(new Error(\"检查超时\")),t)})]).finally(()=>clearTimeout(s))}var Rn={data(){r"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_PAPER_MARKING_CONFIG_VENUE",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/marking_config/venue/{query}",
+      "params": [],
+      "definition": "EXAM_PAPER_MARKING_CONFIG_VENUE(t){return\"/exam/exam_paper/marking_config/venue/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "In.get(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_VENUE(t))",
+          "context": ";try{if(![s.paper_id,s.q_id].every(r))throw new Error(\"请从阅卷设置进入批改详情\");const e=Tn(s,s);if([\"venue_id\",\"stu_id\"].forEach(t=>{null!=this.$route.query[t]&&(e[t]=this.$route.query[t])}),(Object.keys(this.$route.query).length!==Object.keys(e).length||Object.keys(e).some(t=>String(this.$route.query[t])!==String(e[t])))&&(await this.$router.replace({path:\"/exam_workbench\",query:e}).catch(()=>{}),!i()))return;const t={paper_id:Number(s.paper_id)},a=await In.get(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_VENUE(t));if(!i())return;if(!a||String(a.paper_id)!==String(s.paper_id)||!Array.isArray(a.venue_list)||a.venue_list.some(e=>null==e.venue_id||\"\"===String(e.venue_id)||!Array.isArray(e.seat_list)))throw new Err"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_PAPER_MARKING_CONFIG_DETAIL",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/marking_config/detail/{query}",
+      "params": [],
+      "definition": "EXAM_PAPER_MARKING_CONFIG_DETAIL(t){return\"/exam/exam_paper/marking_config/detail/\"+Object(c[\"d\"])(t)}",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "In.get(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_DETAIL(a))",
+          "context": "ilRun,i=this.realResultKey,r=()=>!this._isDestroyed&&this.realResult&&s===this.realDetailRun&&i===this.realResultKey&&t===this.resultRoom;if(this.realDetailError=\"\",this.realResultDetail=null,this.realResultDetailRoom=t,this.realDetailLoading=!1,this.loadScore(),!this.realResultQuestion||!t)return;const a={paper_id:Number(this.$route.query.paper_id),q_id:Number(this.realResultQuestion.q_id),venue_id:t};this.realDetailLoading=!0;try{const e=await In.get(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_DETAIL(a));if(!r())return;if(!e||[\"paper_id\",\"q_id\"].some(t=>String(e[t])!==String(a[t]))||!e.q_info||\"object\"!==typeof e.q_info||!Array.isArray(e.q_info.ask_list)||!Array.isArray(e.stu_list)||e.stu_list.some(e"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+      }
+    },
+    {
+      "id": "EXAM_PAPER_MARKING_CONFIG_EDIT",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/marking_config/edit/",
+      "params": [],
+      "definition": "EXAM_PAPER_MARKING_CONFIG_EDIT:\"/exam/exam_paper/marking_config/edit/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "In.post(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_EDIT,{paper_id:Number(this.$route.query.paper_id),q_id:s.q_id,mode:s.mode,rule:s.rule,need_all_num:s.need_all_num,tea_correct_info:s.tea_correct_info.map(({tea_id:e,tea_name:t,need_num:s})=>({tea_id:e,tea_name:t,need_num:s}))},!0)",
+          "context": "ngsDirty.push(this.realDraft.q_id),this.realConfigDialog=!1,this.saveRealSettings())},async saveRealSettings(){if(this.realSettingsLocked||!this.settingsDirty.length||this.realConfigDialog||this.realTransferDialog)return;this.settingsSaving=!0,this.settingsSaveError=\"\";const e=[];try{for(const t of[...this.settingsDirty]){const s=this.settingsData.q_list.find(e=>e.q_id===t),i=this.realConfigIssue(s);if(i)throw new Error(`第${s.q_no}题：${i}`);await In.post(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_EDIT,{paper_id:Number(this.$route.query.paper_id),q_id:s.q_id,mode:s.mode,rule:s.rule,need_all_num:s.need_all_num,tea_correct_info:s.tea_correct_info.map(({tea_id:e,tea_name:t,need_num:s})=>({tea_id:e,tea_name:t,need_num:s}))},!0),this.settingsDirty=this.settingsDirty.filter(e=>e!==t),e.push(t)}this.$message.success(\"阅卷配置已保存\"),await this.loadSettings(),this.finishPublicationQuestion(e)}catch(t){this.settingsSaveError=t.message"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_PAPER_MARKING_CONFIG_PUBLISH",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/marking_config/publish/",
+      "params": [],
+      "definition": "EXAM_PAPER_MARKING_CONFIG_PUBLISH:\"/exam/exam_paper/marking_config/publish/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].post(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_PUBLISH,{paper_id:Number(t.query.paper_id)},!1,\"\",1,{},!1,{silentError:!0,preserveError:!0})",
+          "context": ".publicationResult,r=()=>!this._isDestroyed&&t===this.publicationRun&&s===this.publicationContextKey();this.publicationChecking=!0,this.publicationDialog=!1,this.publicationResult=null,this.publicationForbidden=!1;try{const t=await En(Cn({...this.$route.query}));if(!r())return;if(this.publicationResult=t,!e||!t.ok||!i||i.version!==t.version)return void(this.publicationDialog=!0);this.publicationChecking=!1,this.settingsPublishing=!0;try{if(await tt[\"i\"].post(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_PUBLISH,{paper_id:Number(t.query.paper_id)},!1,\"\",1,{},!1,{silentError:!0,preserveError:!0}),!r())return;this.settingsStatus=\"published\",this.publicationResult=null,this.$message.success(\"已发布并开始阅卷\"),await this.loadSettings()}catch(a){if(!r())return;this.publicationResult=null,this.publicatio"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_PAPER_MARKING_CONFIG_SWITCH",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/marking_config/switch/",
+      "params": [],
+      "definition": "EXAM_PAPER_MARKING_CONFIG_SWITCH:\"/exam/exam_paper/marking_config/switch/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "In.post(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_SWITCH,{paper_id:t,q_id:s,tea_id:i,tea_info:e},!0)",
+          "context": "择教师并填写正整数转交份数\");if(e.some(e=>e.tea_id===this.realTransferSource.tea_id||!this.settingsTeachers.some(t=>t.id===e.tea_id)))return this.$message.warning(\"所选教师不可接收任务，请重新选择\");const t=e.reduce((e,t)=>e+t.num,0);if(t>this.realTransferRemaining)return this.$message.warning(\"转交份数不能超过剩余批改量\");this.realTransferSaving=!0,this.realTransferError=\"\";try{const t=Number(this.$route.query.paper_id),s=this.realTransferRow.q_id,i=this.realTransferSource.tea_id;await In.post(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_SWITCH,{paper_id:t,q_id:s,tea_id:i,tea_info:e},!0),this.realTransferDialog=!1,this.$message.success(\"转交成功\"),await this.loadSettings()}catch(s){this.realTransferError=s.message||String(s||\"转交失败，请重试\"),this.$message.error(this.realTransferError)}finally"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    },
+    {
+      "id": "EXAM_PAPER_MARKING_CONFIG_RE_SUBMIT",
+      "origin": "teacher",
+      "module": "考试与阅卷",
+      "template": "/exam/exam_paper/marking_config/re_submit/",
+      "params": [],
+      "definition": "EXAM_PAPER_MARKING_CONFIG_RE_SUBMIT:\"/exam/exam_paper/marking_config/re_submit/\"",
+      "source": "app.21414588.js + current public chunks",
+      "calls": [
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "In.post(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_RE_SUBMIT,e)",
+          "context": "ltStudent||!Number.isSafeInteger(Number(this.realResultStudent.response_id))||Number(this.realResultStudent.response_id)<=0)return!1;const e={paper_id:Number(this.$route.query.paper_id),q_id:Number(this.realResultQuestion.q_id),response_id:Number(this.realResultStudent.response_id),stu_score:this.scoringParts.length?this.partScores.map(Number):[Number(this.score)]};this.scoreSaving=!0,this.scoreSaveError=\"\",this.scoreConflict=!1;try{return await In.post(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_RE_SUBMIT,e),this.$message.success(\"分数已修改\"),await this.loadRealResultDetail(!0),!0}catch(i){return this.scoreSaveError=\"string\"===typeof i?i:i&&i.message||\"改分失败，请重试\",!1}finally{this.scoreSaving=!1}}const e=this.m"
+        },
+        {
+          "method": "post",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "tt[\"i\"].post(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_RE_SUBMIT,{paper_id:t,q_id:e.id,response_id:s,stu_score:r})",
+          "context": "tScoreKey(e),l=this.studentDetailRequestId;try{const t=Number(e.paperId||this.apiSubject&&this.apiSubject.paperId),s=Number(e.responseId);if(!Xn(t)||!Xn(s))throw new Error(\"成绩信息不完整，暂时无法保存\");if(this._isDestroyed||l!==this.studentDetailRequestId||!this.student||this.student.id!==n)return!1;const i=r.findIndex((t,s)=>t>this.apiStudentDetailPartMax(e,s));if(i>=0)throw new Error(`第 ${i+1} 小题得分不能超过 ${this.apiStudentDetailPartMax(e,i)} 分`);return await tt[\"i\"].post(tt[\"g\"].EXAM_PAPER_MARKING_CONFIG_RE_SUBMIT,{paper_id:t,q_id:e.id,response_id:s,stu_score:r}),this.$set(this.modifiedStudentScores,o,!0),this._isDestroyed||l!==this.studentDetailRequestId||!this.student||this.student.id!==n?!0:(this.$set(e,\"partScores\",r.slice()),this.$set(e,\"total\",a),this.$"
+        }
+      ],
+      "methods": [
+        "POST"
+      ],
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+      }
+    }
+  ]
+}

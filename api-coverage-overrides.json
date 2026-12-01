@@ -1,0 +1,1302 @@
+{
+  "PUBLIC_OSS_TOKEN": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /public/get_oss_token/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PUBLIC_CREAT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /public/tts/create/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PUBLIC_TTS_RESULT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /public/tts/result/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PUBLIC_BOOK": {
+    "status": "covered",
+    "reason": "资源域书籍查询在当前 TUI 中使用经核验的 TEACHING_BOOK /catalog 选择器；该路径常量没有调用字段证据，不单独调用。"
+  },
+  "PUBLIC_CATALOG_SEARCH": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /public/catalog/search/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "KNOWLEDGE_DJG_INDEX": {
+    "status": "blocked",
+    "reason": "仅有题库编辑器知识点弹窗调用证据；当前 TUI 未实现对应题库编辑器且没有该请求入口，学情分析图谱是不同接口与用途，不算覆盖。"
+  },
+  "BOOK_GRAPH": {
+    "status": "implemented",
+    "reason": "AI 助手页 G 只读教材知识图谱按公开 bundle type=2 请求 ktzyapi，先校验教师姓名，发送完整教材筛选 body 与资源域 stage_id/subject_id 上下文，校验 graph_list 并支持树浏览；不表示题库编辑器或线上验收已完成。"
+  },
+  "Q_TYPE_SUBJECT_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /config/q_type/subject/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "ABILITY_SUBJECT_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /config/ability/subject/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "QUESTION_EDIT": {
+    "status": "blocked",
+    "reason": "公开 bundle 显示此写入依赖完整题目表单（题干、小问/选项、知识点、题型及图片区域）；当前 TUI 无完整编辑器且没有请求入口，不以部分字段编辑替代。"
+  },
+  "QUESTION_PREVIEW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /question/preview/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MATERIAL_ADD": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /material/add/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MATERIAL_EDIT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /material/edit/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MATERIAL_DETAIL": [
+    {
+      "status": "implemented",
+      "reason": "项目源代码直接请求路由 /rs/zy_21/material_detail/；仅说明存在代码入口，不代表已做线上验收。",
+      "template": "/material/detail/{query}"
+    },
+    {
+      "status": "implemented",
+      "reason": "项目源代码直接请求路由 /rs/zy_21/material_detail/；仅说明存在代码入口，不代表已做线上验收。",
+      "template": "/rs/zy_21/material_detail/{query}"
+    }
+  ],
+  "MATERIAL_TRANSCODE_DELETE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /material/transcode/delete/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "QUESTION_K_CHECK": {
+    "status": "blocked",
+    "reason": "公开 bundle 显示此调用属于题库编辑器的章节知识点校验；当前 TUI 无对应编辑器或调用入口，不能脱离该表单单独构造写请求。"
+  },
+  "QUESTION_BULK_ADD": {
+    "status": "blocked",
+    "reason": "公开 bundle 仅在完整编辑器生成并确认 saved 题目后批量入库；当前 TUI 缺少题目字段编辑、图片 spans/q_points 编辑和完整校验工作流，不开放孤立入库请求。"
+  },
+  "HOME": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "NEWS_LIST": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "NEWS_DETAIL": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "AUTH_SCAN_CODE": {
+    "status": "blocked",
+    "reason": "当前公开登录页在本地生成 32 位字母数字 token 并追加 2，二维码内容直接使用该 token；未发现对 /tea/account/auth/scan/code/?token= 的请求调用。当前 TUI 扫码流程同样本地生成 token 并轮询 SCAN_CODE_CHECK，不需要此未调用端点；不按路径名称补请求。"
+  },
+  "SCAN_CODE_CHECK": {
+    "status": "implemented",
+    "reason": "当前公开登录 chunk-396aa369.71c6d5f0.js 明确在本地生成 32 位指定字符集 token 并追加 2、生成二维码后每 2 秒 GET 此路由，175 秒过期；返回 uid/sessionid/tea_name 时完成登录。TUI login.js 对齐 token 字符集、二维码、串行轮询、过期与登录完成，并测试授权响应和切换模式后的旧响应隔离。静态契约及 mock 测试不代表线上验收。"
+  },
+  "CANCELLATION": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/center/cancellation/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_BOOK": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "COMMON_CLASS_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/class/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_STU_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/stu/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEA_SUBJECT_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/tea/subject_list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEA_STU_LIST": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "TEA_GRADE_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/tea/grade_list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEA_CLS_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/tea/cls_list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_SCHOOL_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/school/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_SCHOOL_TEA_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/school/tea/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_SCHOOL_TEACHER_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/school/teacher/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_SHARE_RESOURCE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/share/resource/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_DELETE_RESOURCE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/delete/resource/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_SEND_HANOUTS_INFO": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/send/teaching/handouts/info/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_GET_HANOUTS_INFO": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/handouts/info/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_COPY_HANOUTS_INFO": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/copy/handouts/info/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_MOVE_OBJECT_INFO": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/move/object/info/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_GET_TASK_INFO": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/task/info/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_EXAM_INFO_NEW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/exam/info/new/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_GET_EXAM_INFO": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/exam/info/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_RANK_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/rank/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_SCORE_SUMMARY": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/score/summary/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_SCORE_DETAIL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/score/detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_SCORE_EXPORT": {
+    "status": "implemented",
+    "reason": "当前评分功能页新增综合评价导出：依据当前 bundle 的 COMMON_SCORE_EXPORT GET 参数生成汇总或当前列表 XLSX，并校验 ZIP/MIME 后以排他方式保存；有契约与交互测试。线上服务端仍需授权验收。"
+  },
+  "COMMON_SCHOOL_GRADE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/school/grade/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_SCHOOL_CLASS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/school/class/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_SCHOOL_SUBJECT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/school/subject/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RECORDED_COURSE_VIDEO_CREATE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/recorded-course/video/create/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RECORDED_COURSE_VIDEO_OSS_CREDENTIALS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/recorded-course/video/oss/credentials/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RECORDED_COURSE_VIDEO_UPLOAD_STATUS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/recorded-course/video/upload/status/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RECORDED_COURSE_VIDEO_LIST": {
+    "status": "implemented",
+    "reason": "当前公开 bundle recorded-course 页面通过 GET 路由加查询串读取视频列表；TUI 有列表功能和契约测试，静态证据不代表线上验收。"
+  },
+  "RECORDED_COURSE_VIDEO_DELETE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/recorded-course/video/delete/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RECORDED_COURSE_VIDEO_VIEW_COUNT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/recorded-course/video/view/count/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_GRADE_SUBMIT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/grade/submit/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_ADD_STU": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/stu/dlg/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_REMOVE_STU": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/stu/remove/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_CLASS_CREATE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/class/create/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_GROUP_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/group/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_GROUP_CREATE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/group/create/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_CLASS_REMOVE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/class/remove/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_COLLECT_TOGGLE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/collect/toggle/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COMMON_COPY_RESOURCE_TO_HANDOUTS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/copy/resource/to/handouts/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_CURRENT_CATALOG": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/user/current/catalog/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_CLASS_GROUP_STU": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/class/group/stu/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_GET_HANOUTS_INFO_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/handouts/info/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_MAKE_HANOUTS_INFO": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/make/handouts/info/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_HANDOUTS_BACK": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/send/teaching/handouts/back/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_GET_TASK_INFO_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/task/info/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_MAKE_TASK_INFO": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "TEACHING_CREATE_UPDATE_TASK_INFO": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/create/update/task/info/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_TASK_CORRECTION": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/task/correction/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_TASK_CORRECTION_QUESTION": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/task/correction/question/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_HOMEWORK_REMINDER": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/homework_reminder/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_GET_EXAM_INFO_LIST": {
+    "status": "covered",
+    "reason": "旧版考试列表路由已被网页当前使用的 POST /tea/test/v2/exam/index/ 替代；项目通过新版路由提供考试列表筛选与分页，不再请求该旧路由。"
+  },
+  "TEACHING_SEND_OBJECT_INFO": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/send/teaching/object/info/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_MAKE_EXAM_INFO": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "TEACHING_CREATE_UPDATE_EXAM_INFO": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/create/update/exam/info/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_EXAM_CORRECTION": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/exam/correction/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_EXAM_CORRECTION_QUESTION": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/exam/correction/question/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_CORRECTION_SUBMIT": {
+    "status": "implemented",
+    "reason": "当前公开阅卷 chunk chunk-189e92df.68413741.js 的 submitCorrectionData 明确构造普通作业/考试 body：object_id/object_type/stu_id/q_id/ask_id/result/score/origin_score/task_detail_id/image_url/remake/answer_new/mark_review；TUI 按该字段集逐学生确认提交并锁定未知结果。无 HAR 在线写入验收，不能据静态契约宣称服务端实测成功。"
+  },
+  "TEACHING_PUSH": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/push/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_PUSH_REMINDER": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/personalise_reminder/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_PUSH_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/push/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_PUSH_CORRECT_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/push/correct/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_PUSH_CORRECT_QUESTION": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/push/correct/question/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_PUSH_CORRECT_SUBMIT": {
+    "status": "implemented",
+    "reason": "当前公开阅卷 chunk chunk-189e92df.68413741.js 的 submitCorrectionData 明确构造推送批改 body：per_id/test_id/test_detail_id/q_id/ask_id/result/remake/image_url/task_detail_id/answer_new/mark_review/score/origin_score；TUI 按该字段集逐学生确认提交并锁定未知结果。无 HAR 在线写入验收，不能据静态契约宣称服务端实测成功。"
+  },
+  "TEACHING_PUSH_LIST_V2": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/push/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PERSONALISE_DEL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/del/personalise/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_OBJECT_STU_RESULT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/object/stu/detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_OBJECT_CLASS_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/object/class/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_BOOK": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/book/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_BOOK_ALL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/book_all/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_BOOK_CATALOG": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/book/catalog/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_TEA_INFO": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/tea/info/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_TEA_STAGE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/stage/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEACHING_STAGE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/stage/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_BOOK_TREE": {
+    "status": "implemented",
+    "reason": "网页教辅生成组件从 book_tree 按 value=subject_id 查学科并取 prefix.slice(0,2) 作为 subject_key；TUI 仅在助手新会话教材行缺 subject_key 时 POST {stage_id}，校验 book_tree[].value/prefix 并要求学科唯一匹配后补齐，之后仍由用户选择教材/章节。不会独立展示或替代 book_all/book/catalog；静态契约测试通过，未授权线上验收。"
+  },
+  "GET_AI_RECORD": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/correction/ai/record/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "CORRECTION_AI_Q_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/correction/ai/q_list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "CORRECTION_AI_Q_SUBMIT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/correction/ai/submit/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "AI_STANDARD": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/correction/ai/standard/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "CORRECTION_AI_DETAIL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/correction/ai/detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "CORRECTION_AI_DETAIL_SAVE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/teaching/correction/ai/detail/save/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_RESULT_STU": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/handout/result/stu/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_RATE_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/handout/graph/area/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_OBJECT_RATE_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/object/graph/area/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_STU_DETAIL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/handout/result/stu/detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_QUESTION_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/handout/result/question/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_KNOWLEDGE_DETAIL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/handout/result/knowledge/detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_HANDOUT_CLS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/get_handout_cls/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_HANDOUT_LIST": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "GRADE_LIST": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "GRADE_LIST_V2": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "EXAM_INDEX": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/exam/index/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "CHANGE_CORRECT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/change_correct/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "SEND_MESSAGE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/send_message/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_EXAM_CLS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/get_exam_cls/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_EXAM_INFO": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/exam/info/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RS_GET_QUESTION": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/get_question/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RS_GET_KNOWLEDGE": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "RS_GET_MATERIAL": {
+    "status": "implemented",
+    "reason": "当前公开 chunk-cf2f1a12.5e35d9f7.js 的素材页以 POST body {ids:[resource_id]} 读取素材数组并使用首项 file_type/name/file_url；TUI 在用户已打开的我的素材详情内按 p 按需读取，若响应含 ID 则校验一致性，展示脱敏的文件类型/主机，仅在用户按 o/c 时通过安全 URL 策略打开或复制净化链接。不自动播放、不提供内嵌播放器；未做授权线上验收。"
+  },
+  "RS_GET_RESOURCE_INFO": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/get_resource_info/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RS_GET_RESOURCE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/get_resource/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RS_REMOVE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/remove/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RS_BIND_CHECK": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/bind/check/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RS_DETAIL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/get_resource_info/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RS_GET_CATALOG_HANDOUTS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/get_catalog_handouts/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RS_GET_BOOK_KNOWLEDGE_SCORE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/get_book_knowledge_score/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RS_INTER_PUSH": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/intel_push/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RS_GRAPH": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/graph/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_QUESTION_SOURCE_TYPE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/zy_21/get_question_source_type/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "QUESTION_LIST_OUT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/zy_21/question_list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "QUESTION_DETAIL_OUT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/zy_21/question_detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "QUESTION_COPY_PREF": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/zy_21/question_copy_pref/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "QUESTION_COPY_OUT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/zy_21/question_copy/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_PROVINCES": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/zy_21/get_provinces/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MATERIAL_LIST_OUT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/zy_21/material_list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MATERIAL_PREVIEW": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "MATERIAL_DOWNLOAD": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/zy_21/material_download/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RS_GET_QERROR_TYPE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/get_qerror_type/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RS_GET_QERROR_MSG": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "RS_SUBMIT_QERROR_MSG": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "RS_SUBMIT_QUES_ERROR": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/submit_ques_error/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RS_GET_QERROR_RES": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/get_qerror_resoure/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MSG_UNREAD": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求 /msg/unread/{stage_id} 并读取 unread；H2 HAR 返回 unread[]，每项字段 id/title/children（样本类别含报错资源、吉仔批改）。HAR HTTP 200 的 Content-Type 为 text/html，但 body 是可解析 JSON；TUI 使用 JSON envelope，字段读取与网页一致，不代表所有阶段/账户已线上验收。"
+  },
+  "MSG_ALL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /msg/all/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MSG_READ": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /msg/read/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "OSS_SIGN": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/oss/sign/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_CLASS_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/class/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_CLASS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/class/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_STU": {
+    "status": "implemented",
+    "reason": "旧版学生趋势独立视图按公开静态契约 POST {subject_id,class_id,stu_id,format,begin_date,end_date}，仅开放已证实 format=day，读取并校验 count_list/score_list/right_list；与新版学情端点隔离。自动化契约测试通过，未授权线上验收。"
+  },
+  "STUDY_GROUP": {
+    "status": "implemented",
+    "reason": "旧版小组趋势独立视图先以网页契约 POST {class_ids,subject_id} 读取服务端 group_list，再按所选项原样 POST {subject_id,class_id,group_id,type,format,begin_date,end_date}；仅开放 format=day，并校验三条返回序列。自动化契约测试通过，未授权线上验收。"
+  },
+  "STUDY_WRONG": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/wrong/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_KNOWLEDGE_GRAPH": {
+    "status": "implemented",
+    "reason": "旧版学情知识图谱独立视图按网页 POST grade_id/class_ids/begin_date/end_date/object_types/subject_id/book_id（单人时传 class_ids=[class_id] 与 stu_id），校验 book/summary/good_list/bad_list/tree_list 后只读展示；与新版图谱接口隔离。自动化契约测试通过，未授权线上验收。"
+  },
+  "STUDY_KNOWLEDGE_LIST": {
+    "status": "implemented",
+    "reason": "旧版学情知识点独立表格按网页 POST grade_id/class_ids/begin_date/end_date/object_types/subject_id/book_id，校验 cls_list/k_list 及逐班 score_list 后只读展示；与新版知识点接口隔离。自动化契约测试通过，未授权线上验收。"
+  },
+  "STUDY_KNOWLEDGE_DETAIL": {
+    "status": "implemented",
+    "reason": "旧版知识点表仅对网页标记 type=1 且携带 q_list 的节点开放详情；按列表响应 params 原样加 q_list POST，校验年级均分、人均题量、section_list 与学生行后只读展示。未授权线上验收。"
+  },
+  "STUDY_SCORE_LIST": {
+    "status": "implemented",
+    "reason": "旧版学情班级成绩矩阵独立视图按网页 POST {class_ids,begin_date,end_date,subject_ids,object_types}，校验 subject_list/class_score_list 与逐班 score_list 列数后只读展示；不混用新版成绩接口。自动化契约测试通过，未授权线上验收。"
+  },
+  "STUDY_SCORE_SUBJECT": {
+    "status": "implemented",
+    "reason": "旧版学情班级成绩详情按网页筛选体将 class_ids 收窄至所选班级，校验 score_list 中学科任务及均分字段后只读展示；与新版成绩详情接口隔离。自动化契约测试通过，未授权线上验收。"
+  },
+  "STUDY_SCORE_SUBJECT_DETAIL": {
+    "status": "implemented",
+    "reason": "旧版学情成绩分布仅从已选班级的网页学科成绩行读取 test_ids，按网页 POST {test_ids}，校验 section_list 后只读展示；无 test_ids 时不请求。自动化契约测试通过，未授权线上验收。"
+  },
+  "STUDY_SCORE_STU": {
+    "status": "implemented",
+    "reason": "旧版学情班级成绩详情按网页筛选体将 class_ids 收窄至所选班级，校验 subject_list 与 stu_list[].score_list/综合分列后只读展示；与新版学生成绩接口隔离。自动化契约测试通过，未授权线上验收。"
+  },
+  "STUDY_SCORE_STU_DETAIL": {
+    "status": "implemented",
+    "reason": "旧版学情学生成绩单从已选班级的网页 stu_list 选择 stu_id，按网页 POST {begin_date,end_date,object_types,class_id,stu_id}，校验 subject_list/score_list 后只读展示；与新版成绩接口隔离。自动化契约测试通过，未授权线上验收。"
+  },
+  "STUDY_WORK": {
+    "status": "implemented",
+    "reason": "旧版任务统计视图按旧组件筛选字段 POST {grade_id,class_ids,begin_date,end_date,subject_ids,object_types}，校验 day/type/subject/class 图表数组及指标并只读显示；专项契约测试通过，未授权线上验收。"
+  },
+  "STUDY_WORK_DETAIL": {
+    "status": "implemented",
+    "reason": "旧版任务统计明细按相同筛选体 POST，校验网页 type_list、work_list 与各学科完成率/题量/阅卷指标后只读显示；未实现原网页 XLS 导出，专项契约测试通过，未授权线上验收。"
+  },
+  "STUDY_CLASS_STU": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/class/stu/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_FOLLOW_SET": {
+    "status": "implemented",
+    "reason": "旧版学生选择器在明确二次确认后按网页字段 POST {class_id,stu_id} 设关注、追加 status=-1 取消；旧视图单独调用此历史路由，新视图使用独立 _NEW 路由。连接中断锁定旧写入、不自动重试。静态契约测试通过，未授权线上验收。"
+  },
+  "STUDY_CLASS_GROUP": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "STUDY_CLASS_GROUP_LABEL": {
+    "status": "implemented",
+    "reason": "旧版学情小组选择器按网页 POST {class_ids,subject_id} 读取并验证 group_list；列表只用于用户显式选择后发起旧版小组趋势查询。自动化契约测试通过，未授权线上验收。"
+  },
+  "STUDY_CLASS_LIST_NEW_V2": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/new/class/list/v2/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_KNOWLEDGE_DETAIL_QUES": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/new/knowledge/detail/ques/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_KNOWLEDGE_DETAIL_NEW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/new/knowledge/detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_FOLLOW_SET_NEW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/new/follow/set/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_KNOWLEDGE_LIST_NEW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/new/knowledge/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_KNOWLEDGE_GRAPH_NEW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/new/knowledge/graph/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_K_GRAPH_NEW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/new/k/graph/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_SCORE_STU_DETAIL_NEW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/new/score/stu/detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_SCORE_SUBJECT_DETAIL_NEW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/new/score/subject/detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_SCORE_STU_NEW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/new/score/stu/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_SCORE_SUBJECT_NEW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/new/score/subject/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_SCORE_LIST_NEW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/new/score/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_WORK_DETAIL_NEW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/new/work/detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_WORK_NEW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/new/work/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_WRONG_SCAN_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/wrong_scan/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_WRONG_SCAN_DETAIL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/wrong_scan/detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_HISTORY_OPTIONS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/history/options/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_HISTORY_STU_OPTIONS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/history/stu/options/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_HISTORY_OVERVIEW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/history/overview/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_HISTORY_CLASSES": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/history/classes/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_HISTORY_STUDENTS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/history/students/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_HISTORY_GRAPH": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/history/graph/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_HISTORY_KNOWLEDGE": {
+    "status": "covered",
+    "reason": "历年学情知识点由 /tea/study/history/graph/ 的 graph_type=knowledge 返回；未使用独立常量路由。"
+  },
+  "STUDY_HISTORY_CLASS_KNOWLEDGE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/history/class_knowledge/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_HISTORY_QUESTIONS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/history/questions/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "STUDY_HISTORY_EXPORT": {
+    "status": "blocked",
+    "reason": "网页历年报告导出由浏览器端生成；TUI 的 JSON 预览不是文件导出等价功能，当前没有导出文件实现，不标记 covered。"
+  },
+  "STUDY_HISTORY_BOOK_OPTIONS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/study/history/book/options/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_HTML_DATA": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/serve/get/html/data/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PDF_PRINT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/serve/make/pdf/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "CHECK_PDF_STATUS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/serve/check/pdf/status/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TASK_QUESTION_BACK": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/task/question/back/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/evaluate/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_EVALUATE_EDIT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/evaluate/edit/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_EVALUATE_SAVE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/evaluate/save/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_EVALUATE_DETAIL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/evaluate/detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_EVALUATE_CLS_DETAIL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/evaluate/cls_detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_EVALUATE_EXPORT_TABLE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/evaluate/export_table/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_TEMP_ADD_TARGET": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/temp/add_target/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_TEMP_SAVE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/temp/save/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_TEMP_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/temp/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_TEMP_DELETE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/temp/delete/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_TEMP_EDIT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/temp/edit/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_PRAISE_WARN_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/praise_warn/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_PRAISE_WARN_CLS_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/praise_warn/cls_list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_PRAISE_WARN_DELETE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/praise_warn/delete/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_PRAISE_WARN_EDIT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/praise_warn/edit/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_PRAISE_WARN_SAVE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/praise_warn/save/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_PRAISE_WARN_STU_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/praise_warn/stu_list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_SET_GET": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/set/get/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_SET_TEA_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/set/tea_list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MORAL_SET_SAVE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /moral/set/save/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_LABEL_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/label/get_label_list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "SAVE_LABEL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/label/save_label/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_STU_LABEL_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/label/get_stu_label_list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "SAVE_STU_LABEL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/label/save_stu_label/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MAKE_TOOL": {
+    "status": "implemented",
+    "reason": "按公开 TeachingTool.makeTool 调用点接入 assistant_id/q_list/ans_list/rule/en/cn 专用表单，仅开放助手 45/46/47；写入前确认，超时/响应结构未知后锁定不重试，返回 html 按网页 iframe/外链处理，仅对 HTTP(S) 安全 URL 提供外开与复制。静态契约，未授权线上验收。"
+  },
+  "GET_ERR_INFO": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /rs/get_err_info/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_HANDOUT_LESSON": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/v2/handout/result/get_handout_lesson/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_RES_FROM": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/get_res_from/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "LESSON_ANALYSIS_GET_SCHOOL_TEA": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/lesson_analysis/get_school_tea/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "LESSON_ANALYSIS_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/lesson_analysis/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "LESSON_ANALYSIS_DETAIL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/lesson_analysis/detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "LESSON_ANALYSIS_RANK_DETAIL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/rank/detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "LESSON_ANALYSIS_TOOL_USE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/lesson_analysis/tool_use/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "LESSON_ANALYSIS_SCORE_DETAIL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/lesson_analysis/score_detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_CLASS_SUBJECT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/common/get_class_subject/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "REVICED_TASK_IMG": {
+    "status": "implemented",
+    "reason": "按公开扫描组件契约接入本机 WebSocket；每张图片单独确认后 POST，固定关闭自动批改，拒绝不安全 URL，写结果未知即停止连接并锁定不重试。仅模拟测试验证，尚未授权设备联测。"
+  },
+  "GET_TASK_STU": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/no_pad/get_task_stu/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "REFRESH_CORRECT_RESULT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/no_pad/refresh_correct_result/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "REFRESH_PARSE_RESULT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/no_pad/refresh_parse_result/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_STU_SCAN_DETAIL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/no_pad/get_stu_scan_detail/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RESAVE_STU_ANSWER": {
+    "status": "implemented",
+    "reason": "完整扫描答案/评分/图片替换流程已实现；图片遵循公开 UpImg 的 type=2 STS、public_easy_mark/scan/ key 与 CDN 返回契约，写入需确认并回读核对，未知结果锁定。仅模拟测试验证，尚未授权线上验收。"
+  },
+  "GET_SCAN_STU": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/no_pad/get_scan_stu/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "DEAL_NOT_STU_DATA": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/no_pad/deal_not_stu_data/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "DEL_STU_ANSWER": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/no_pad/del_stu_answer/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "REPARSE_ANSWER": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/no_pad/reparse_answer/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "SAVE_TASK_POINT": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "DOWNLOAD_PAPER": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/test/no_pad/print_pdf/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "CHANGE_QUESTION_PREVIEW": {
+    "status": "implemented",
+    "reason": "作业编辑器内容项 r 键按静态纸质作业替题流程读取候选，确认后加载题目详情并本地替换；静态契约接入，未授权线上验收。"
+  },
+  "PUBLIC_GET_OSS_TOKEN": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /public/get_oss_token/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PUBLIC_GET_MQTT_TOKEN": {
+    "status": "blocked",
+    "reason": "HAR H1/H2/H3 已实测 GET HTTP 200，响应含 mqtt_host/mqtt_host_ip/mqtt_timeout/mqtt_keepalive/mqtt_topic/mqtt_user/mqtt_password/mqtt_group_id；公开 MQTT 组件 startMqtt() 后接 Paho 连接和订阅。HAR 虽有 WebSocket 101 升级但无帧数据，TUI 缺少消息 schema/课堂 MQTT 父流程，故不能把取令牌单独当作完整功能或开放控制。"
+  },
+  "PUBLIC_SEND_SMS": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "PUBLIC_GET_TIME": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /public/get_time/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PUBLIC_FILE_PARSE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /public/file_parse/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PUBLIC_FILE_PARSE_MODEL": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "GET_SCHOOL_PERMISIONS": {
+    "status": "implemented",
+    "reason": "当前公开 bundle 确认教师 Web 模块授权读取响应 modules[].module_id/is_open；账号管理面板按 p 按需 GET 并只读展示原始模块 ID 与开通状态。与 classroom/index.permission 分开处理，未映射未知模块名称；静态契约已实现，未做授权线上验收。"
+  },
+  "LOGIN": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /base/account/auth/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "USER_BASE": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "RESET_PSW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /base/account/reset_psw/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_CHECK_CODE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /base/account/get_check_code/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "ACCOUT_CHECK": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /base/account/check/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "VERIFICATION_CODE": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "LOGOUT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /base/account/logout/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_GRADE_SUBJECT": {
+    "status": "implemented",
+    "reason": "登录页账号注册模式读取学科/年级级联候选，按公开注册 bundle 请求 GET /base/account/get_grade_subject/ 并使用 subject_list。"
+  },
+  "ACCOUNT_REGISTER_NEW": {
+    "status": "implemented",
+    "reason": "登录界面注册模式按公开注册 chunk 实现姓名/学科年级/手机号/验证码/密码字段、账号检查与验证码冷却；注册 POST 逐次确认并在未知结果时锁定。"
+  },
+  "CHANGE_HEAD": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /base/mySetting/change_head/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "CHANGE_PSW": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /base/mySetting/change_psw/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "CHECK_PSW": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "CHANGE_NAME": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /base/mySetting/change_name/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "SUBMIT_FEEDBACK": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "USER_PRIVACY": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "COMMUNICATE_CHECK_MSG": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "COMMUNICATE_GET_MSG": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "COMMUNICATE_GET_SYS_MSG": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "COMMUNICATE_SEND_MSG": {
+    "status": "blocked",
+    "reason": "公开 bundle 仅有 store sendMessage 将调用方对象原样 POST 的转发点，未发现 TUI 功能、消息对象字段来源或会话/收件人流程；不得据此构造聊天写入。"
+  },
+  "COMMUNICATE_LOOK_SYS_MSG": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "COMMUNICATE_DEL_CHAT": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "COMMUNICATE_GET_USER_CHAT_LIST": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "COMMUNICATE_CHAT_LIST_TEA": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "COMMUNICATE_GET_QUES_SIMPLE": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "COMMUNICATE_GET_HOMEWORK_LIST": {
+    "status": "blocked",
+    "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+  },
+  "GET_SYS_CODE": {
+    "status": "implemented",
+    "reason": "公开教学工具素材编辑组件按 GET_SYS_CODE(\"AI_SET_QUESTION_YY_YD\") 读取 AI 载体字典；API 工作台仅允许用户显式以 key 参数执行此无副作用 GET，不自动请求或将结果用于写入。静态契约，未授权线上验收。"
+  },
+  "GET_PREVIEW_TOKEN": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /public/get_preview_token/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "REFRESH_PREVIEW_TOKEN": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /public/refresh_preview_token/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "CLEAN_OSS_CDN_CACHE": {
+    "status": "blocked",
+    "reason": "当前公开 WebOffice 编辑器仅在 jssdk.save() 返回 ok/nochange 后调用此 POST，并以 {file_path} 分别清理编辑源文件和下载 URL 的缓存；TUI 不包含该 WPS 编辑器保存流程，不能提供无父流程/可信文件路径的独立清理入口。"
+  },
+  "PUBLIC_USAGE_OFFICE_365": {
+    "status": "implemented",
+    "reason": "网页仅在打开 ow365.cn 本身或子域的预览链接时 POST {is_internal:false}。TUI 只在讲义/课堂教学工具外链通过同一主机后缀检查时尝试该埋点；失败不阻断打开，不携带链接或文件字段。静态调用契约测试通过，未授权线上验收。"
+  },
+  "PUBLIC_FILE_PARSE_OCR": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /public/file_parse_ocr/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_ASSISTANT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/ai/get_assistant/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "HISTORY_CHAT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/ai/history_chat/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_COMPLETION": {
+    "status": "covered",
+    "reason": "当前助手使用证据更完整的 V2/V3 SSE 路由；旧版非流式接口无本项目调用入口。"
+  },
+  "GET_COMPLETION_V2_OPENAI": {
+    "status": "implemented",
+    "reason": "当前公开 bundle 的普通助手 V2 通过专用 SSE fetch 流请求；TUI 有 ai-stream.js 流式功能和协议测试，不通过通用 API 工作台执行，线上仍未授权验收。"
+  },
+  "GET_COMPLETION_V3": {
+    "status": "implemented",
+    "reason": "当前公开 bundle 的教辅助手 V3 通过专用 SSE fetch 流请求；TUI 有受限流式续写功能和协议测试，不通过通用 API 工作台执行，线上仍未授权验收。"
+  },
+  "PREF_UPLOAD_FILE": {
+    "status": "covered",
+    "reason": "当前附件上传使用公开 OSS multipart 流程和解析接口；该 AI 域路径缺乏与当前附件流程相符的可验证契约。"
+  },
+  "HISTORY_MESSAGE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/ai/history_message/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MODIFY_TITLE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/ai/modify_title/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "SUBMIT_COMPLETION": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/ai/submit_completion/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "DEL_CHAT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/ai/del_chat/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "MSG_EVALUATE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/ai/msg_evaluate/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "COLLECT_ASSISTANT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/ai/collect_assistant/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "WORD_EXPORT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/ai/word_export/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEMPLATE_LIST": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/ai/teaching_plan/temp/list/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEMPLATE_DEL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/ai/teaching_plan/temp/del/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "RECOMMEND": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/ai/teaching_plan/recommend/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "TEMPLATE_SAVE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /tea/ai/teaching_plan/temp/save/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PLAN_CREATE": {
+    "status": "blocked",
+    "reason": "当前教案生成通过构造提示词后进入助手 SSE 对话，不调用此独立创建路由；TUI 也无与该端点等价的 API 流程，不标记 covered。"
+  },
+  "RECOGNIZE_IMG": {
+    "status": "blocked",
+    "reason": "当前没有证据证明通用图像识别路由对应已实现的教师端功能，也没有可复用调用契约；不以无入口标记 covered。"
+  },
+  "GET_SUBJECT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /setting_manage/aic/get_subject/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_STAGE_GRADE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /setting_manage/aic/get_stage_grade/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_Q_TYPE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /setting_manage/aic/get_q_type/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "SEARCH_CORRECT_STANDARD": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /setting_manage/aic/search_correct_standard/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_MODEL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /setting_manage/aic/get_model/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "GET_ARTICLE_STYLE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /setting_manage/aic/get_article_style/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PREVIEW_STANDARD": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /setting_manage/aic/preview_standard/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "EDIT_STANDARD": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /setting_manage/aic/edit_standard/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "DEL_STANDARD": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /setting_manage/aic/del_standard/；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PARSE_TASKS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /api/tasks；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PARSE_EXTRACT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /api/extract；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PARSE_EXTRACT_DETAIL": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /api/extract/detail；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PARSE_EXTRACT_QUESTIONS": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /api/extract/questions；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PARSE_QUESTION_DELETE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /api/extract/question/delete；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PARSE_QUESTION_PARSE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /api/question-parse；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PARSE_EXTRACT_PARSE": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /api/extract/parse；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PARSE_EXTRACT_PARSE_RESULT": {
+    "status": "implemented",
+    "reason": "项目源代码直接请求路由 /api/extract/parse-result；仅说明存在代码入口，不代表已做线上验收。"
+  },
+  "PARSE_EXTRACT_UPLOAD_COMPLETE": {
+    "status": "blocked",
+    "reason": "网页仅在题目全部完成校验、题库登记及附件上传的解析向导末端调用；TUI 未实现前置完整工作流，不提供独立调用入口。"
+  }
+}

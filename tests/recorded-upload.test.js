@@ -7,7 +7,7 @@ const path = require('node:path');
 const { ApiClient } = require('../api');
 const { FeatureStore } = require('../features');
 const { RecordedUploadTask, uploadStatePath } = require('../recorded-task');
-const { inspectVideoFile, multipartUpload, MAX_FILE_BYTES } = require('../recorded-upload');
+const { inspectVideoFile, readVideoDuration, multipartUpload, MAX_FILE_BYTES } = require('../recorded-upload');
 const { App } = require('../tui');
 
 // 录播上传回归：网页 upload-recording 弹窗 + RecordedUploadTask（class ke）。
@@ -24,6 +24,26 @@ function writeMp4(dir, name = 'lesson.mp4', durationMs = 125000) {
   fs.writeFileSync(file, Buffer.concat([ftyp, moov]));
   return file;
 }
+
+function writeAviHeader(dir, name, { microseconds = 40000, frames = 75, length = 56 } = {}) {
+  const file = path.join(dir, name);
+  const buffer = Buffer.alloc(length);
+  buffer.write('RIFF', 0, 'latin1');
+  buffer.writeUInt32LE(length - 8, 4);
+  buffer.write('AVI ', 8, 'latin1');
+  buffer.write('avih', 12, 'latin1');
+  buffer.writeUInt32LE(56, 16);
+  if (length >= 24) buffer.writeUInt32LE(microseconds, 20);
+  if (length >= 40) buffer.writeUInt32LE(frames, 36);
+  fs.writeFileSync(file, buffer);
+  return file;
+}
+
+test('AVI duration reads AVIMAINHEADER fields and safely ignores truncated headers', async () => {
+  const { dir } = tempState();
+  assert.equal(await readVideoDuration(writeAviHeader(dir, 'valid.avi')), 3);
+  assert.equal(await readVideoDuration(writeAviHeader(dir, 'truncated.avi', { length: 35 })), 0);
+});
 
 function ossResponse(body, { etag = '"0123456789abcdef0123456789abcdef"', ok = true } = {}) {
   return {

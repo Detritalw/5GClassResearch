@@ -73,6 +73,7 @@ function analysisApp(overrides = {}) {
       case '/tea/test/common/rank/list/': data = { rank_list: [{ id: 7, name: '林同学', score: 6 }, { id: 8, name: '周同学', score: 4 }] }; break;
       case '/tea/lesson_analysis/score_detail/': data = { kt_score_list: [{ time: '08:10', name: '课堂答题', value: 2 }, { time: '08:20', name: '抢答', value: -1 }] }; break;
       case '/tea/test/v2/get_handout_cls/': data = { cls_info: [{ id: 39834, name: '17班', grade_name: '高二' }] }; break;
+      case '/tea/test/v2/handout/result/get_handout_lesson/': data = [{ lesson_id: 27, title: '周一课堂' }]; break;
       case '/tea/test/v2/handout/result/stu/':
         data = { stu_list: [{ stu_id: 7, stu_name: '林同学', score: 90 }] };
         break;
@@ -170,6 +171,22 @@ test('lesson analysis report renders base data, TOP5 tabs and escapes', async ()
   await app.handle('l');
   assert.match(clean(app, 120, 36), /林同学 6分/);
   await app.handle('l');
+  assert.match(clean(app, 120, 36), /错题 2（半对 1）/);
+  await app.handle('v');
+  const raw = clean(app, 80, 24);
+  assert.ok(raw.split('\r\n').every(line => textWidth(line) <= 79));
+  for (const [width, height] of [[64, 20], [100, 30], [120, 36]]) {
+    const frame = clean(app, width, height);
+    assert.ok(frame.split('\r\n').every(line => textWidth(line) <= width - 1));
+  }
+  for (let index = 0; index < 60; index += 1) await app.handle('j');
+  const rawBottom = clean(app, 80, 24);
+  assert.match(rawBottom, /question_rate_list/);
+  assert.match(rawBottom, /half_num/);
+  assert.ok(rawBottom.split('\r\n').every(line => textWidth(line) <= 79));
+  await app.handle('l');
+  assert.equal(app.lessonAnalysisReport.tab, 'questions', 'raw view prevents accidental tab changes');
+  await app.handle('v');
   assert.match(clean(app, 120, 36), /错题 2（半对 1）/);
   await app.handle('', { name: 'escape' });
   assert.equal(app.lessonAnalysisReport, null);

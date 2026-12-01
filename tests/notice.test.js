@@ -86,6 +86,19 @@ test('notice tabs switch msg_type and show the correction fields', async () => {
   assert.equal(app.noticeType, 1);
 });
 
+test('switching notice type while viewing detail closes the stale detail', async () => {
+  const { app, requests } = noticeApp();
+  await app.openMainTab('notice');
+  await app.handle('', { name: 'return' });
+  app.noticeDetailScroll = 7;
+  await app.switchNoticeType(2);
+  assert.equal(app.noticeType, 2);
+  assert.equal(app.noticeDetail, null);
+  assert.equal(app.noticeDetailScroll, 0);
+  assert.equal(app.noticeRows[0].name, '第三次作业');
+  assert.equal(requests.filter(item => item.url.pathname === '/msg/all/').at(-1).url.searchParams.get('msg_type'), '2');
+});
+
 test('notice detail renders HAR fields without network writes', async () => {
   const { app, requests } = noticeApp();
   await app.openMainTab('notice');
@@ -97,8 +110,51 @@ test('notice detail renders HAR fields without network writes', async () => {
   assert.match(frame, /题干缺少单位/);
   assert.match(frame, /报错类型：#2/);
   assert.match(frame, /王老师/);
+  assert.equal(app.hits.some(hit => hit.action === 'notice-tab' || hit.action === 'notice-key'), false);
+  assert.equal(app.hits.some(hit => hit.action === 'notice-back'), true);
   await app.handle('b');
   assert.equal(app.noticeDetail, null);
+});
+
+test('notice raw detail is read-only and redacts credentials and URL query strings', async () => {
+  const { app, requests } = noticeApp();
+  await app.openMainTab('notice');
+  app.noticeRows[0].ks = { pageType: 2, tea_task_id: 77, sessionid: 'private-session', target_url: 'https://user:pass@example.invalid/path?token=private#section', detail: Array.from({ length: 30 }, (_, index) => ({ id: index + 1, label: `字段${index + 1}` })) };
+  await app.handle('', { name: 'return' });
+  const before = requests.length;
+  await app.handle('v');
+  const frame = app.render(100, 30).replace(/\x1b\[[0-9;]*m/g, '');
+  assert.match(frame, /pageType/);
+  assert.match(frame, /tea_task_id/);
+  assert.match(frame, /已隐藏/);
+  assert.match(frame, /https:\/\/example\.invalid\/path/);
+  assert.doesNotMatch(frame, /private-session|user:pass|token=private|#section/);
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    const bounded = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '');
+    assert.equal(bounded.split('\r\n').length, height - 1);
+    assert.ok(bounded.split('\r\n').every(line => textWidth(line) <= width - 1));
+  }
+  await app.handle('j');
+  assert.equal(app.noticeDetailScroll, 1);
+  assert.match(app.render(100, 30), /字段/);
+  assert.equal(requests.length, before);
+  assert.equal(requests.some(item => item.url.pathname === '/msg/read/'), false);
+});
+
+test('notice detail wraps long text and scrolls without exceeding terminal bounds', async () => {
+  const { app } = noticeApp();
+  await app.openMainTab('notice');
+  app.noticeRows[0].content = '长通知内容'.repeat(100);
+  await app.handle('', { name: 'return' });
+  let frame = app.render(64, 20).replace(/\x1b\[[0-9;]*m/g, '');
+  for (const line of frame.split('\r\n')) assert.ok(textWidth(line) <= 64, `detail line too wide: ${line}`);
+  assert.match(frame, /1-/);
+  await app.handle('j');
+  assert.equal(app.noticeDetailScroll, 1);
+  app.mouse({ x: 10, y: 10, action: 'down' });
+  assert.equal(app.noticeDetailScroll, 4);
+  frame = app.render(64, 20).replace(/\x1b\[[0-9;]*m/g, '');
+  assert.match(frame, /5-/);
 });
 
 test('marking one message read requires confirmation and refreshes unread', async () => {

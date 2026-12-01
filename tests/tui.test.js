@@ -1,9 +1,152 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { App, clip } = require('../tui');
+const { App, clip, safeExternalUrl, buildAnalysisReportPrompt } = require('../tui');
 const { DemoStore } = require('./demo-store');
+const { RealStore } = require('../api');
+const { FeatureStore } = require('../features');
 const keys = (app, ...values) => values.forEach(value => typeof value === 'string' ? app.handle(value) : app.handle('', value));
+
+test('analysis report prompts match all six web report templates and reject invalid inputs', () => {
+  const common = { dateRange: ['2026-10-01', '2026-11-30'], moduleNames: ['讲义', '考试'] };
+  const forms = [
+    { ...common, className: '一班', student: '小明', subject: '语文' },
+    { ...common, className: '一班', student: '小明' },
+    { ...common, className: '一班', subject: '语文', rankCount: 5 },
+    { ...common, className: '一班', rankCount: 5 },
+    { ...common, grade: '七年级', subject: '语文', classCount: 5 },
+    { ...common, grade: '七年级', classCount: 5 },
+  ];
+  const expected = [
+    '帮我生成一班【小明】关于【2026-10-01～2026-11-30】期间【语文】【讲义、考试】模块的学生单科学情分析报告，提供成绩名次和薄弱知识点，给予个性化学习提升建议。',
+    '帮我生成一班【小明】关于【2026-10-01～2026-11-30】期间【讲义、考试】模块的学生综合学情分析报告，提供学科成绩名次和班级排名，给予学科均衡性分析和个性化学习提升建议。',
+    '帮我生成一班关于【2026-10-01～2026-11-30】期间【语文】【讲义、考试】模块的班级单科学情分析报告，并提供前后【5】名学生成绩排名以及薄弱知识点，给予班级学科整体优劣势和班级教学改进建议。',
+    '帮我生成一班关于【2026-10-01～2026-11-30】期间【讲义、考试】模块的班级综合学情分析报告，并提供前后【5】名学生成绩排名，给予班级学科均衡性分析和班级综合教学改进建议。',
+    '帮我生成【七年级】关于【2026-10-01～2026-11-30】期间【语文】【讲义、考试】模块的年级单科学情分析报告，并提供前后【5】名学生成绩排名，给予年级学科整体优劣势和年级教学改进建议。',
+    '帮我生成七年级关于【2026-10-01～2026-11-30】期间【讲义、考试】模块的年级综合学情分析报告，并提供前后【5】名学生成绩排名，给予年级学科均衡性分析和年级综合教学改进建议。',
+  ];
+  forms.forEach((form, index) => assert.equal(buildAnalysisReportPrompt(index + 1, form), expected[index]));
+  assert.throws(() => buildAnalysisReportPrompt(1, { ...forms[0], dateRange: ['2026-02-30', '2026-03-01'] }), /日期范围无效/);
+  assert.throws(() => buildAnalysisReportPrompt(1, { ...forms[0], moduleNames: ['陌生模块'] }), /分析模块无效/);
+  assert.throws(() => buildAnalysisReportPrompt(3, { ...forms[2], rankCount: 101 }), /1-100/);
+});
+
+test('analysis report option readers use verified routes and response fields', async () => {
+  const calls = [];
+  const features = new FeatureStore({ request: async (path, options = {}) => {
+    calls.push({ path, options });
+    if (path === '/tea/stage/') return { stage_id: 4 };
+    if (path.endsWith('/tea/grade_list/')) return { grade_list: [{ grade_name: '七年级' }] };
+    if (path.endsWith('/tea/cls_list/')) return { cls_list: [{ id: 7, name: '一班', grade_name: '七年级', class_type: 0 }] };
+    if (path.endsWith('/tea/subject_list/')) return { subject_list: [{ subject_name: '语文' }] };
+    if (path.endsWith('/stu/list/')) return { stu_list: [{ stu_name: '小明' }] };
+    throw new Error(path);
+  } });
+  assert.deepEqual(await features.loadAnalysisReportOptions(), { stageId: 4, grades: ['七年级'], classes: [{ id: 7, name: '一班', gradeName: '七年级', classType: 0 }], subjects: ['语文'] });
+  assert.deepEqual(await features.loadAnalysisReportStudents(7), ['小明']);
+  assert.deepEqual(calls.map(call => call.path), ['/tea/stage/', '/tea/test/common/tea/grade_list/', '/tea/test/common/tea/cls_list/', '/tea/test/common/tea/subject_list/', '/tea/test/common/stu/list/']);
+  assert.deepEqual(calls.slice(1, 4).map(call => call.options.params), [{ stage_id: 4 }, { stage_id: 4 }, { stage_id: 4 }]);
+  assert.deepEqual(calls[4].options.params, { class_id: 7 });
+});
+
+test('analysis report wizard does not advance through empty service option lists', async () => {
+  const app = new App(new DemoStore());
+  app.page = 'browse'; app.browsePage = 'ai-assistants';
+  app.features = new FeatureStore({ request: async () => { throw new Error('not expected'); } });
+  app.analysisReportView = { kind: 'edit', type: 5, options: { classes: [], grades: [], subjects: [] }, students: [], fields: ['grade', 'subject'], fieldIndex: 0, selection: 0, form: { dateRange: ['2026-01-01', '2026-01-02'], moduleNames: ['讲义'], grade: '', subject: '', className: '', student: '', classCount: 5, rankCount: 5, requirement: '' } };
+  await app.handle('', { name: 'return' });
+  assert.equal(app.analysisReportView.fieldIndex, 0);
+  assert.match(app.message, /没有可用年级/);
+});
+
+test('analysis report date and ranking inputs accept digits without changing report type', async () => {
+  const app = new App(new DemoStore());
+  app.page = 'browse'; app.browsePage = 'ai-assistants';
+  app.analysisReportView = { kind: 'edit', type: 5, options: { classes: [], grades: [], subjects: [] }, students: [], fields: ['dateRange', 'classCount'], fieldIndex: 0, datePart: 0, selection: 0, form: { dateRange: ['', ''], moduleNames: ['讲义'], grade: '', subject: '', className: '', student: '', classCount: '', rankCount: 5, requirement: '' } };
+  await app.handle('2');
+  assert.equal(app.analysisReportView.type, 5);
+  assert.equal(app.analysisReportView.form.dateRange[0], '2');
+  app.analysisReportView.fieldIndex = 1;
+  await app.handle('6');
+  assert.equal(app.analysisReportView.type, 5);
+  assert.equal(app.analysisReportView.form.classCount, '6');
+});
+
+test('analysis report wizard stores selected values, clears type-specific fields, and primes assistant composer', async () => {
+  const calls = [];
+  const store = new DemoStore();
+  store.client = { request: async (path, options = {}) => {
+    calls.push({ path, options });
+    if (path === '/tea/stage/') return { stage_id: 4 };
+    if (path.endsWith('/tea/grade_list/')) return { grade_list: [{ grade_name: '七年级' }] };
+    if (path.endsWith('/tea/cls_list/')) return { cls_list: [{ id: 7, name: '一班', grade_name: '七年级' }] };
+    if (path.endsWith('/tea/subject_list/')) return { subject_list: [{ subject_name: '语文' }] };
+    if (path.endsWith('/stu/list/')) return { stu_list: [{ stu_name: '小明' }] };
+    throw new Error(path);
+  } };
+  const app = new App(store);
+  app.live = true;
+  app.page = 'browse';
+  app.features = new FeatureStore(store.client);
+  app.browsePage = 'ai-assistants';
+  app.features.assistantGroups = [{ group_name: '通用', assistant_list: [{ assistant_id: 44, assistant_name: '通用助手', desc: '', link: '', collect: 0 }] }];
+  app.handle('a');
+  await new Promise(resolve => setImmediate(resolve));
+  const view = app.analysisReportView;
+  assert.ok(view);
+  await app.handle('', { name: 'tab' });
+  await app.handle('', { name: 'tab' });
+  await app.handle('', { name: 'down' });
+  await app.handle('', { name: 'return' });
+  assert.equal(view.form.className, '一班');
+  assert.equal(view.form.student, '');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(view.students, ['小明']);
+  await app.handle('', { name: 'return' });
+  assert.equal(view.form.student, '小明');
+  await app.handle('', { name: 'return' });
+  assert.equal(view.form.subject, '语文');
+  await app.handle('', { name: 'return' });
+  assert.equal(view.kind, 'assistant');
+  await app.handle('', { name: 'return' });
+  assert.equal(app.assistantHistoryView.initialPrompt, buildAnalysisReportPrompt(1, view.form));
+  assert.equal(app.assistantHistoryView.compose, true);
+
+  app.assistantHistoryView = null;
+  app.analysisReportView = { ...view, kind: 'edit', type: 1, form: { ...view.form, className: '陈旧班级', student: '陈旧学生', subject: '语文' } };
+  const typeView = app.analysisReportView;
+  for (let index = 0; index < 5; index++) await app.handle('', { name: 'right' });
+  assert.equal(typeView.type, 6);
+  assert.equal(typeView.form.className, '');
+  assert.equal(typeView.form.student, '');
+  assert.equal(typeView.form.subject, '');
+  assert.ok(calls.some(call => call.path.endsWith('/stu/list/')));
+  const screens = [];
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    const frame = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '');
+    assert.ok(frame.split('\n').length <= height);
+    for (const line of frame.split('\n')) assert.ok([...line.replace(/\r$/, '')].length <= width);
+    screens.push(frame);
+  }
+  assert.match(screens[0], /分析报告类型/);
+});
+
+test('external browser launcher rejects unsafe URLs before invoking the platform', () => {
+  const app = new App(new DemoStore());
+  app.onChange = () => {};
+  assert.equal(app.openExternal('javascript:alert(1)'), false);
+  assert.match(app.message, /不安全/);
+  assert.equal(app.openExternal('https://user:pass@example.invalid/file'), false);
+  assert.equal(app.openExternal('file:///etc/passwd'), false);
+  for (const value of ['http://127.0.0.1/', 'http://10.0.0.1/', 'http://169.254.169.254/', 'http://[::1]/', 'https://printer.local/', 'https://host.internal/', 'https://localhost./']) {
+    assert.equal(app.openExternal(value), false, `${value} is rejected`);
+    assert.equal(safeExternalUrl(value), '');
+  }
+  assert.equal(safeExternalUrl('https://example.invalid/a?token=kept'), 'https://example.invalid/a?token=kept');
+  assert.equal(safeExternalUrl('http://example.invalid/a'), 'http://example.invalid/a');
+  assert.equal(safeExternalUrl('javascript:alert(1)'), '');
+  assert.equal(safeExternalUrl('https://user:pass@example.invalid/a'), '');
+});
 
 test('sidebar modules are visible and clickable', async () => {
   const store = new DemoStore();
@@ -99,12 +242,21 @@ test('API workspace navigates the catalog and blocks unsafe calls', async () => 
   app.handle('w');
   assert.match(app.render(), /API 工作台/);
   assert.match(app.render(), /接口定义/);
+  assert.match(app.render(), /目录状态不等于可执行/);
   const before = app.catalogIndex;
   app.handle('', { name: 'down' });
   assert.equal(app.catalogIndex, before + 1);
   app.catalogIndex = 0;
   await app.handle('', { name: 'return' });
   assert.match(app.message, /只读|参数|请求模式/);
+  const catalog = require('../api-catalog.json').entries;
+  app.catalogIndex = catalog.findIndex(entry => entry.id === 'COMMON_SCORE_SUMMARY');
+  await app.handle('', { name: 'return' });
+  assert.match(app.message, /尚未完成专用接口契约审计/);
+  app.catalogFilter = 'no-such-api-entry';
+  app.catalogIndex = 10;
+  await app.handle('', { name: 'return' });
+  assert.match(app.message, /没有可选接口/);
   app.handle('b');
   assert.equal(app.page, 'score');
 });
@@ -294,4 +446,85 @@ test('frames stay within terminal bounds across sizes and modal states', () => {
       for (const line of lines) assert.equal(clip(line, width - 1), line);
     }
   }
+});
+
+test('AI assistant attachments require upload and parse confirmation and stay within terminal bounds', async () => {
+  const store = new RealStore({ request: async () => { throw new Error('network must not be called'); } });
+  const app = new App(store);
+  app.page = 'browse'; app.browsePage = 'ai-assistants';
+  const calls = [];
+  app.features = new FeatureStore({ request: async (route, options) => { calls.push({ route, options }); return { md_content: 'parsed lesson text' }; } });
+  app.assistantHistoryView = {
+    assistant: { assistant_id: 8, assistant_name: '通用助手' }, messages: [], compose: true, chatId: 0,
+    scroll: 0, running: false, completed: false, saved: false, resources: [], resourceIndex: 0,
+  };
+  await app.handle('f');
+  for (const char of '/tmp/lesson.pdf') await app.handle(char);
+  await app.handle('', { name: 'return' });
+  assert.equal(calls.length, 0);
+  await app.handle('n');
+  assert.equal(calls.length, 0);
+  await app.handle('f');
+  for (const char of '/tmp/lesson.pdf') await app.handle(char);
+  await app.handle('', { name: 'return' });
+  app.features.uploadAiAttachmentFile = async file => ({ id: 'a1', name: file.split('/').at(-1), fileType: 'pdf', file_url: 'https://file.5gzhike.com/a.pdf', extract_text: '', uploadFail: false });
+  await app.handle('y');
+  assert.equal(app.assistantHistoryView.resources.length, 1);
+  await app.handle('p');
+  assert.equal(app.confirmAction.type, 'assistant-attachment-parse');
+  await app.handle('y');
+  assert.equal(calls[0].route, '/public/file_parse_ocr/');
+  assert.equal(calls[0].options.body.file_url, 'https://file.5gzhike.com/a.pdf');
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    const lines = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '').split('\r\n');
+    assert.equal(lines.length, height - 1);
+    for (const line of lines) assert.equal(clip(line, width - 1), line);
+  }
+});
+
+test('AI teaching tool uses confirmed dedicated forms and stays within terminal bounds', async () => {
+  const calls = [];
+  const store = new DemoStore();
+  store.client = { request: async (path, options = {}) => { calls.push({ path, options }); return { chat_id: 71, html: 'https://tools.example.edu/generated/71' }; } };
+  const app = new App(store);
+  app.live = true;
+  app.page = 'browse';
+  app.browsePage = 'ai-assistants';
+  app.features = new FeatureStore(store.client);
+  app.handle('T');
+  for (const size of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    const frame = app.render(...size);
+    assert.match(frame, /单词 PK/);
+    assert.ok(frame.split('\n').length <= size[1]);
+  }
+  await app.handle('', { name: 'return' });
+  app.teachingToolView.pairs = [['book', '书'], ['pen', '笔'], ['desk', '桌子']];
+  await app.handle('', { name: 'down' });
+  await app.handle('', { name: 'return' });
+  assert.equal(calls.length, 0, 'generation needs explicit confirmation');
+  assert.match(app.message, /按 y 生成/);
+  await app.handle('y');
+  assert.equal(calls[0].path, '/tea/test/AI/make_tool/');
+  assert.deepEqual(calls[0].options.body, { assistant_id: 45, q_list: [], ans_list: [], rule: '', en: ['book', 'pen', 'desk'], cn: ['书', '笔', '桌子'] });
+  assert.equal(app.teachingToolView.result.chatId, 71);
+  assert.match(app.render(64, 20), /o安全外开/);
+});
+
+test('AI assistant directory G opens current textbook graph instead of roster tools', async () => {
+  const store = new DemoStore();
+  store.client = { request: async path => path === '/tea/test/teaching/tea/info/' ? { tea_name: '测试教师' } : path === '/book/graph/' ? { graph_list: [{ k_id: 11, name: '函数', is_node: true, children: [] }] } : { stage_id: 2 } };
+  const app = new App(store);
+  app.live = true;
+  app.page = 'browse';
+  app.browsePage = 'ai-assistants';
+  app.features = new FeatureStore(store.client);
+  app.features.stageId = 2;
+  app.features.teacherInfo = { tea_name: '测试教师' };
+  app.features.currentCatalog = { subject_id: 3, press_id: 8, grade_id: 9, volume_id: 6, catalog_id: 7 };
+  await app.handle('G');
+  assert.equal(app.rosterTool, null);
+  assert.equal(app.aiBookGraphView.nodes[0].name, '函数');
+  assert.match(app.render(64, 20), /当前教材知识图谱/);
+  await app.handle('', { name: 'escape' });
+  assert.equal(app.aiBookGraphView, null);
 });

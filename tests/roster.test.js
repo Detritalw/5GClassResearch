@@ -41,11 +41,11 @@ function rosterApp() {
   app.features = new FeatureStore(client);
   app.page = 'browse';
   app.onChange = () => {};
-  return { app, requests };
+  return { app, requests, client };
 }
 
 test('roster tool creates a virtual class with captured grade/name/subject body', async () => {
-  const { app, requests } = rosterApp();
+  const { app, requests, client } = rosterApp();
   await app.openRosterTools();
   assert.equal(app.rosterTool.mode, 'classes');
   await app.handle('c');
@@ -152,11 +152,13 @@ test('add student requires confirmation, then force-transfer after status 2', as
   for (const char of '13800000009') await app.handle(char);
   await app.handle('', { name: 'return' });
   assert.equal(app.confirmAction?.type, 'roster-student-add');
+  assert.match(app.message, /新同学.*13800000009.*一班/);
   assert.equal(requests.some(item => item.url.pathname === '/tea/test/common/stu/dlg/'), false);
   await app.handle('y');
   const first = requests.filter(item => item.url.pathname === '/tea/test/common/stu/dlg/')[0];
   assert.deepEqual(JSON.parse(first.options.body), { class_id: 20, stu_list: [{ id: 0, name: '新同学', username: '13800000009' }] });
   assert.match(app.message, /二班/);
+  assert.match(app.message, /新同学.*13800000009.*一班.*强制转班/);
   assert.equal(app.confirmAction?.type, 'roster-student-add');
   assert.equal(app.confirmAction.force, true);
   await app.handle('y');
@@ -276,6 +278,37 @@ test('personal labels load all subjects and save the full selected id list after
   const save = requests.find(item => item.url.pathname === '/tea/test/common/label/save_stu_label/');
   assert.deepEqual(JSON.parse(save.options.body), { stu_id: 7, cls_id: 20, label_id_list: [9, 10] });
   assert.equal(app.rosterTool.studentLabel, null);
+});
+
+test('unknown personal-label save locks subsequent label edits', async () => {
+  const { app, requests, client } = rosterApp();
+  await app.openRosterTools();
+  await app.handle('', { name: 'return' });
+  client.fetch = async (url, options) => {
+    requests.push({ url, options });
+    if (url.pathname === '/tea/test/common/label/save_stu_label/') throw new Error('connection interrupted');
+    return { ok: true, json: async () => ({ response: 'ok', data: { subject_list: [{ subject_name: '数学', label_list: [{ id: 9, name: '积极', status: 1 }] }] } }) };
+  };
+  await app.handle('t');
+  await app.handle('', { name: 'return' });
+  await app.handle('y');
+  assert.equal(app.features.rosterLabelWriteUncertain, true);
+  const writes = requests.filter(item => item.url.pathname === '/tea/test/common/label/save_stu_label/').length;
+  await app.handle('', { name: 'escape' });
+  await app.handle('t');
+  assert.equal(requests.filter(item => item.url.pathname === '/tea/test/common/label/save_stu_label/').length, writes);
+  assert.match(app.message, /结果未知/);
+});
+
+test('unknown roster write prevents replay across roster operations', async () => {
+  const { app, requests, client } = rosterApp();
+  let calls = 0;
+  client.fetch = async () => { calls++; throw new Error('connection interrupted'); };
+  await assert.rejects(app.features.createVirtualClass({ gradeId: 7, name: '新班', subjectIds: [3] }), /结果未知/);
+  assert.equal(calls, 1);
+  await assert.rejects(app.features.addStudent({ classId: 20, name: '林同学', username: '13800000001' }), /结果未知/);
+  assert.equal(calls, 1);
+  assert.equal(requests.filter(item => item.options.body).length, 0);
 });
 
 test('personal label view stays within terminal bounds', async () => {

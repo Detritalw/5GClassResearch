@@ -102,7 +102,7 @@ async function readAviDuration(handle, size) {
   const buffer = Buffer.alloc(scan);
   const { bytesRead } = await handle.read(buffer, 0, scan, 0);
   const at = buffer.subarray(0, bytesRead).indexOf('avih');
-  if (at < 0 || at + 24 > bytesRead) return 0;
+  if (at < 0 || at + 28 > bytesRead) return 0;
   const micro = buffer.readUInt32LE(at + 8);
   const frames = buffer.readUInt32LE(at + 24);
   if (!micro || !frames) return 0;

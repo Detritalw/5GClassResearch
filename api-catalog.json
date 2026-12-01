@@ -36,10 +36,12 @@
           "context": "s.courseInfoText=[e.subject_name,e.press_name,e.grade_name,e.volume_name,e.book_name].filter(Boolean).join(\" · \")},uploadFile(){0!==this.files.length?this.getOssToken().then(({upload_path:e,oss_cdn:t,client:s})=>{this.files.forEach((a,i)=>{let n={id:i,file:a,progress:0,isUploading:!1,isDone:!1,uploadUrl:\"\"};this.fnUploadRequest(n,e,t,s)})}).catch(e=>{console.log(e,\"err\")}):this.$message.warning(\"请先选择文件\")},getOssToken(){return new Promise((e,t)=>{c[\"i\"].get(c[\"h\"].PUBLIC_OSS_TOKEN,!0,\"\",2).then(t=>{let s=new OSS({region:t.endpoint.replace(\".aliyuncs.com\",\"\"),accessKeyId:t.accesskeyid,accessKeySecret:t.accesskeysecret,stsToken:t.securitytoken,bucket:BUCKET});e({upload_path:CUT_PATH,oss_"
         }
       ],
-      "methods": [
-        "GET"
-      ],
-      "risk": "read"
+      "methods": [],
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /public/get_oss_token/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PUBLIC_CREAT",
@@ -60,7 +62,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /public/tts/create/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PUBLIC_TTS_RESULT",
@@ -81,7 +87,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /public/tts/result/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PUBLIC_BOOK",
@@ -92,8 +102,14 @@
       "definition": "PUBLIC_BOOK(t){return\"/public/book/\"+Object(c[\"d\"])(t)}",
       "source": "app.js",
       "calls": [],
-      "methods": [],
-      "risk": "read"
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "covered",
+        "reason": "资源域书籍查询在当前 TUI 中使用经核验的 TEACHING_BOOK /catalog 选择器；该路径常量没有调用字段证据，不单独调用。"
+      }
     },
     {
       "id": "PUBLIC_CATALOG_SEARCH",
@@ -156,7 +172,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /public/catalog/search/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "KNOWLEDGE_DJG_INDEX",
@@ -183,7 +203,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "仅有题库编辑器知识点弹窗调用证据；当前 TUI 未实现对应题库编辑器且没有该请求入口，学情分析图谱是不同接口与用途，不算覆盖。"
+      }
     },
     {
       "id": "BOOK_GRAPH",
@@ -222,7 +246,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "AI 助手页 G 只读教材知识图谱按公开 bundle type=2 请求 ktzyapi，先校验教师姓名，发送完整教材筛选 body 与资源域 stage_id/subject_id 上下文，校验 graph_list 并支持树浏览；不表示题库编辑器或线上验收已完成。"
+      }
     },
     {
       "id": "Q_TYPE_SUBJECT_LIST",
@@ -267,7 +295,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /config/q_type/subject/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "ABILITY_SUBJECT_LIST",
@@ -306,7 +338,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /config/ability/subject/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "QUESTION_EDIT",
@@ -327,7 +363,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "公开 bundle 显示此写入依赖完整题目表单（题干、小问/选项、知识点、题型及图片区域）；当前 TUI 无完整编辑器且没有请求入口，不以部分字段编辑替代。"
+      }
     },
     {
       "id": "QUESTION_PREVIEW",
@@ -354,7 +394,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /question/preview/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MATERIAL_ADD",
@@ -381,7 +425,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /material/add/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MATERIAL_EDIT",
@@ -402,7 +450,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /material/edit/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MATERIAL_DETAIL",
@@ -429,7 +481,12 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/zy_21/material_detail/；仅说明存在代码入口，不代表已做线上验收。",
+        "template": "/material/detail/{query}"
+      }
     },
     {
       "id": "MATERIAL_TRANSCODE_DELETE",
@@ -456,7 +513,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /material/transcode/delete/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "QUESTION_K_CHECK",
@@ -489,7 +550,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "公开 bundle 显示此调用属于题库编辑器的章节知识点校验；当前 TUI 无对应编辑器或调用入口，不能脱离该表单单独构造写请求。"
+      }
     },
     {
       "id": "QUESTION_BULK_ADD",
@@ -516,7 +581,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "公开 bundle 仅在完整编辑器生成并确认 saved 题目后批量入库；当前 TUI 缺少题目字段编辑、图片 spans/q_points 编辑和完整校验工作流，不开放孤立入库请求。"
+      }
     },
     {
       "id": "HOME",
@@ -528,7 +597,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "NEWS_LIST",
@@ -545,7 +618,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "NEWS_DETAIL",
@@ -562,7 +639,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "AUTH_SCAN_CODE",
@@ -579,7 +660,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前公开登录页在本地生成 32 位字母数字 token 并追加 2，二维码内容直接使用该 token；未发现对 /tea/account/auth/scan/code/?token= 的请求调用。当前 TUI 扫码流程同样本地生成 token 并轮询 SCAN_CODE_CHECK，不需要此未调用端点；不按路径名称补请求。"
+      }
     },
     {
       "id": "SCAN_CODE_CHECK",
@@ -605,7 +690,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "当前公开登录 chunk-396aa369.71c6d5f0.js 明确在本地生成 32 位指定字符集 token 并追加 2、生成二维码后每 2 秒 GET 此路由，175 秒过期；返回 uid/sessionid/tea_name 时完成登录。TUI login.js 对齐 token 字符集、二维码、串行轮询、过期与登录完成，并测试授权响应和切换模式后的旧响应隔离。静态契约及 mock 测试不代表线上验收。"
+      }
     },
     {
       "id": "CANCELLATION",
@@ -626,7 +715,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/center/cancellation/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_BOOK",
@@ -638,7 +731,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "COMMON_CLASS_LIST",
@@ -664,7 +761,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/class/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_STU_LIST",
@@ -714,7 +815,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/stu/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEA_SUBJECT_LIST",
@@ -740,7 +845,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/tea/subject_list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEA_STU_LIST",
@@ -757,7 +866,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "TEA_GRADE_LIST",
@@ -783,7 +896,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/tea/grade_list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEA_CLS_LIST",
@@ -809,7 +926,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/tea/cls_list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_SCHOOL_LIST",
@@ -830,7 +951,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/school/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_SCHOOL_TEA_LIST",
@@ -857,7 +982,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/school/tea/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_SCHOOL_TEACHER_LIST",
@@ -883,7 +1012,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/school/teacher/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_SHARE_RESOURCE",
@@ -910,7 +1043,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/share/resource/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_DELETE_RESOURCE",
@@ -956,7 +1093,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/delete/resource/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_SEND_HANOUTS_INFO",
@@ -989,7 +1130,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/send/teaching/handouts/info/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_GET_HANOUTS_INFO",
@@ -1015,7 +1160,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/handouts/info/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_COPY_HANOUTS_INFO",
@@ -1049,7 +1198,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/copy/handouts/info/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_MOVE_OBJECT_INFO",
@@ -1076,7 +1229,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/move/object/info/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_GET_TASK_INFO",
@@ -1128,7 +1285,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/task/info/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_EXAM_INFO_NEW",
@@ -1160,7 +1321,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/exam/info/new/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_GET_EXAM_INFO",
@@ -1186,7 +1351,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/exam/info/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_RANK_LIST",
@@ -1254,7 +1423,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/rank/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_SCORE_SUMMARY",
@@ -1264,9 +1437,22 @@
       "params": [],
       "definition": "COMMON_SCORE_SUMMARY:\"/tea/test/common/score/summary/\"",
       "source": "app.js",
-      "calls": [],
-      "methods": [],
-      "risk": "read"
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-1a8efb54.54f3d5f2.js",
+          "snippet": "i[\"i\"].get(m(i[\"g\"].COMMON_SCORE_SUMMARY,e))",
+          "context": "const e={...t,sort:this.sort},a=await i[\"i\"].get(m(i[\"g\"].COMMON_SCORE_SUMMARY,e));if(s!==this.requestId)return;this.report=a"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/score/summary/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_SCORE_DETAIL",
@@ -1276,9 +1462,22 @@
       "params": [],
       "definition": "COMMON_SCORE_DETAIL:\"/tea/test/common/score/detail/\"",
       "source": "app.js",
-      "calls": [],
-      "methods": [],
-      "risk": "read"
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-1a8efb54.54f3d5f2.js",
+          "snippet": "i[\"i\"].get(m(i[\"g\"].COMMON_SCORE_DETAIL,t))",
+          "context": "const t=f(this.report,this.tab,this.row.id);this.detail=await i[\"i\"].get(m(i[\"g\"].COMMON_SCORE_DETAIL,t))"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/score/detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_SCORE_EXPORT",
@@ -1288,9 +1487,22 @@
       "params": [],
       "definition": "COMMON_SCORE_EXPORT:\"/tea/test/common/score/export/\"",
       "source": "app.js",
-      "calls": [],
-      "methods": [],
-      "risk": "read"
+      "calls": [
+        {
+          "method": "getFile",
+          "file": "chunk-1a8efb54.54f3d5f2.js",
+          "snippet": "i[\"i\"].getFile(m(i[\"g\"].COMMON_SCORE_EXPORT,g(t,s,e,a)),C)",
+          "context": "const r=m(i[\"g\"].COMMON_SCORE_EXPORT,g(t,s,e,a)),{data:o,headers:l}=await i[\"i\"].getFile(r,C),n=y(l[\"content-disposition\"],t,s,e,a)"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "当前评分功能页新增综合评价导出：依据当前 bundle 的 COMMON_SCORE_EXPORT GET 参数生成汇总或当前列表 XLSX，并校验 ZIP/MIME 后以排他方式保存；有契约与交互测试。线上服务端仍需授权验收。"
+      }
     },
     {
       "id": "COMMON_SCHOOL_GRADE",
@@ -1323,7 +1535,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/school/grade/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_SCHOOL_CLASS",
@@ -1353,7 +1569,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/school/class/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_SCHOOL_SUBJECT",
@@ -1380,7 +1600,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/school/subject/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RECORDED_COURSE_VIDEO_CREATE",
@@ -1401,7 +1625,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/recorded-course/video/create/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RECORDED_COURSE_VIDEO_OSS_CREDENTIALS",
@@ -1422,7 +1650,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/recorded-course/video/oss/credentials/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RECORDED_COURSE_VIDEO_UPLOAD_STATUS",
@@ -1443,7 +1675,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/recorded-course/video/upload/status/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RECORDED_COURSE_VIDEO_LIST",
@@ -1453,9 +1689,22 @@
       "params": [],
       "definition": "RECORDED_COURSE_VIDEO_LIST:\"/tea/recorded-course/video/list/\"",
       "source": "app.js",
-      "calls": [],
-      "methods": [],
-      "risk": "read"
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-c96a5a4c.9bae3320.js",
+          "snippet": "H[\"i\"].get(H[\"g\"].RECORDED_COURSE_VIDEO_LIST+J(e))",
+          "context": "function te(e){return H[\"i\"].get(H[\"g\"].RECORDED_COURSE_VIDEO_LIST+J(e))}"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "当前公开 bundle recorded-course 页面通过 GET 路由加查询串读取视频列表；TUI 有列表功能和契约测试，静态证据不代表线上验收。"
+      }
     },
     {
       "id": "RECORDED_COURSE_VIDEO_DELETE",
@@ -1476,7 +1725,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/recorded-course/video/delete/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RECORDED_COURSE_VIDEO_VIEW_COUNT",
@@ -1497,7 +1750,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/recorded-course/video/view/count/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_GRADE_SUBMIT",
@@ -1554,7 +1811,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/grade/submit/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_ADD_STU",
@@ -1581,7 +1842,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/stu/dlg/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_REMOVE_STU",
@@ -1602,7 +1867,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/stu/remove/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_CLASS_CREATE",
@@ -1623,7 +1892,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/class/create/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_GROUP_LIST",
@@ -1644,7 +1917,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/group/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_GROUP_CREATE",
@@ -1665,7 +1942,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/group/create/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_CLASS_REMOVE",
@@ -1692,7 +1973,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/class/remove/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_COLLECT_TOGGLE",
@@ -1761,7 +2046,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/collect/toggle/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COMMON_COPY_RESOURCE_TO_HANDOUTS",
@@ -1782,7 +2071,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/copy/resource/to/handouts/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_CURRENT_CATALOG",
@@ -1815,7 +2108,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/user/current/catalog/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_CLASS_GROUP_STU",
@@ -1871,7 +2168,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/class/group/stu/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_GET_HANOUTS_INFO_LIST",
@@ -1913,7 +2214,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/handouts/info/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_MAKE_HANOUTS_INFO",
@@ -1934,7 +2239,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/make/handouts/info/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_HANDOUTS_BACK",
@@ -1955,7 +2264,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/send/teaching/handouts/back/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_GET_TASK_INFO_LIST",
@@ -1997,7 +2310,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/task/info/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_MAKE_TASK_INFO",
@@ -2009,7 +2326,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "TEACHING_CREATE_UPDATE_TASK_INFO",
@@ -2036,7 +2357,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/create/update/task/info/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_TASK_CORRECTION",
@@ -2070,7 +2395,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/task/correction/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_TASK_CORRECTION_QUESTION",
@@ -2126,7 +2455,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/task/correction/question/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_HOMEWORK_REMINDER",
@@ -2147,7 +2480,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/homework_reminder/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_GET_EXAM_INFO_LIST",
@@ -2177,7 +2514,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "covered",
+        "reason": "旧版考试列表路由已被网页当前使用的 POST /tea/test/v2/exam/index/ 替代；项目通过新版路由提供考试列表筛选与分页，不再请求该旧路由。"
+      }
     },
     {
       "id": "TEACHING_SEND_OBJECT_INFO",
@@ -2204,7 +2545,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/send/teaching/object/info/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_MAKE_EXAM_INFO",
@@ -2216,7 +2561,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "TEACHING_CREATE_UPDATE_EXAM_INFO",
@@ -2237,7 +2586,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/create/update/exam/info/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_EXAM_CORRECTION",
@@ -2267,7 +2620,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/exam/correction/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_EXAM_CORRECTION_QUESTION",
@@ -2319,7 +2676,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/exam/correction/question/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_CORRECTION_SUBMIT",
@@ -2331,7 +2692,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "当前公开阅卷 chunk chunk-189e92df.68413741.js 的 submitCorrectionData 明确构造普通作业/考试 body：object_id/object_type/stu_id/q_id/ask_id/result/score/origin_score/task_detail_id/image_url/remake/answer_new/mark_review；TUI 按该字段集逐学生确认提交并锁定未知结果。无 HAR 在线写入验收，不能据静态契约宣称服务端实测成功。"
+      }
     },
     {
       "id": "TEACHING_PUSH",
@@ -2358,7 +2723,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/push/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_PUSH_REMINDER",
@@ -2379,7 +2748,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/personalise_reminder/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_PUSH_LIST",
@@ -2415,7 +2788,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/push/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_PUSH_CORRECT_LIST",
@@ -2441,7 +2818,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/push/correct/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_PUSH_CORRECT_QUESTION",
@@ -2485,7 +2866,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/push/correct/question/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_PUSH_CORRECT_SUBMIT",
@@ -2497,7 +2882,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "当前公开阅卷 chunk chunk-189e92df.68413741.js 的 submitCorrectionData 明确构造推送批改 body：per_id/test_id/test_detail_id/q_id/ask_id/result/remake/image_url/task_detail_id/answer_new/mark_review/score/origin_score；TUI 按该字段集逐学生确认提交并锁定未知结果。无 HAR 在线写入验收，不能据静态契约宣称服务端实测成功。"
+      }
     },
     {
       "id": "TEACHING_PUSH_LIST_V2",
@@ -2539,7 +2928,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/push/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PERSONALISE_DEL",
@@ -2565,7 +2958,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/del/personalise/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_OBJECT_STU_RESULT",
@@ -2611,7 +3008,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/object/stu/detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_OBJECT_CLASS_LIST",
@@ -2671,7 +3072,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/object/class/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_BOOK",
@@ -2727,7 +3132,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/book/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_BOOK_ALL",
@@ -2753,7 +3162,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/book_all/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_BOOK_CATALOG",
@@ -2815,7 +3228,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/book/catalog/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_TEA_INFO",
@@ -2842,7 +3259,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/tea/info/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_TEA_STAGE",
@@ -2868,7 +3289,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/stage/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEACHING_STAGE",
@@ -2894,7 +3319,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/stage/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_BOOK_TREE",
@@ -2915,7 +3344,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "网页教辅生成组件从 book_tree 按 value=subject_id 查学科并取 prefix.slice(0,2) 作为 subject_key；TUI 仅在助手新会话教材行缺 subject_key 时 POST {stage_id}，校验 book_tree[].value/prefix 并要求学科唯一匹配后补齐，之后仍由用户选择教材/章节。不会独立展示或替代 book_all/book/catalog；静态契约测试通过，未授权线上验收。"
+      }
     },
     {
       "id": "GET_AI_RECORD",
@@ -2936,7 +3369,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/correction/ai/record/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "CORRECTION_AI_Q_LIST",
@@ -2957,7 +3394,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/correction/ai/q_list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "CORRECTION_AI_Q_SUBMIT",
@@ -2984,7 +3425,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/correction/ai/submit/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "AI_STANDARD",
@@ -3011,7 +3456,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/correction/ai/standard/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "CORRECTION_AI_DETAIL",
@@ -3032,7 +3481,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/correction/ai/detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "CORRECTION_AI_DETAIL_SAVE",
@@ -3053,7 +3506,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/teaching/correction/ai/detail/save/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_RESULT_STU",
@@ -3087,7 +3544,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/handout/result/stu/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_RATE_LIST",
@@ -3113,7 +3574,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/handout/graph/area/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_OBJECT_RATE_LIST",
@@ -3173,7 +3638,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/object/graph/area/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_STU_DETAIL",
@@ -3207,7 +3676,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/handout/result/stu/detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_QUESTION_LIST",
@@ -3241,7 +3714,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/handout/result/question/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_KNOWLEDGE_DETAIL",
@@ -3281,7 +3758,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/handout/result/knowledge/detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_HANDOUT_CLS",
@@ -3313,7 +3794,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/get_handout_cls/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_HANDOUT_LIST",
@@ -3334,7 +3819,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "GRADE_LIST",
@@ -3346,7 +3835,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "GRADE_LIST_V2",
@@ -3358,7 +3851,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "EXAM_INDEX",
@@ -3388,7 +3885,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/exam/index/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "CHANGE_CORRECT",
@@ -3409,7 +3910,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/change_correct/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "SEND_MESSAGE",
@@ -3430,7 +3935,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/send_message/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_EXAM_CLS",
@@ -3456,7 +3965,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/get_exam_cls/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_EXAM_INFO",
@@ -3482,7 +3995,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/exam/info/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RS_GET_QUESTION",
@@ -3527,7 +4044,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/get_question/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RS_GET_KNOWLEDGE",
@@ -3539,7 +4060,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "RS_GET_MATERIAL",
@@ -3560,7 +4085,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "当前公开 chunk-cf2f1a12.5e35d9f7.js 的素材页以 POST body {ids:[resource_id]} 读取素材数组并使用首项 file_type/name/file_url；TUI 在用户已打开的我的素材详情内按 p 按需读取，若响应含 ID 则校验一致性，展示脱敏的文件类型/主机，仅在用户按 o/c 时通过安全 URL 策略打开或复制净化链接。不自动播放、不提供内嵌播放器；未做授权线上验收。"
+      }
     },
     {
       "id": "RS_GET_RESOURCE_INFO",
@@ -3587,7 +4116,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/get_resource_info/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RS_GET_RESOURCE",
@@ -3620,7 +4153,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/get_resource/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RS_REMOVE",
@@ -3653,7 +4190,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/remove/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RS_BIND_CHECK",
@@ -3683,7 +4224,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/bind/check/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RS_DETAIL",
@@ -3710,7 +4255,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/get_resource_info/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RS_GET_CATALOG_HANDOUTS",
@@ -3740,7 +4289,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/get_catalog_handouts/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RS_GET_BOOK_KNOWLEDGE_SCORE",
@@ -3761,7 +4314,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/get_book_knowledge_score/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RS_INTER_PUSH",
@@ -3782,7 +4339,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/intel_push/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RS_GRAPH",
@@ -3824,7 +4385,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/graph/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_QUESTION_SOURCE_TYPE",
@@ -3845,7 +4410,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/zy_21/get_question_source_type/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "QUESTION_LIST_OUT",
@@ -3866,7 +4435,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/zy_21/question_list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "QUESTION_DETAIL_OUT",
@@ -3887,7 +4460,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/zy_21/question_detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "QUESTION_COPY_PREF",
@@ -3908,7 +4485,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/zy_21/question_copy_pref/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "QUESTION_COPY_OUT",
@@ -3929,7 +4510,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/zy_21/question_copy/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_PROVINCES",
@@ -3950,7 +4535,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/zy_21/get_provinces/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MATERIAL_LIST_OUT",
@@ -3971,7 +4560,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/zy_21/material_list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MATERIAL_PREVIEW",
@@ -3983,7 +4576,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "MATERIAL_DETAIL",
@@ -4010,7 +4607,12 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/zy_21/material_detail/；仅说明存在代码入口，不代表已做线上验收。",
+        "template": "/rs/zy_21/material_detail/{query}"
+      }
     },
     {
       "id": "MATERIAL_DOWNLOAD",
@@ -4037,7 +4639,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/zy_21/material_download/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RS_GET_QERROR_TYPE",
@@ -4058,7 +4664,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/get_qerror_type/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RS_GET_QERROR_MSG",
@@ -4070,7 +4680,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "RS_SUBMIT_QERROR_MSG",
@@ -4082,7 +4696,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "RS_SUBMIT_QUES_ERROR",
@@ -4103,7 +4721,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/submit_ques_error/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RS_GET_QERROR_RES",
@@ -4124,7 +4746,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/get_qerror_resoure/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MSG_UNREAD",
@@ -4145,7 +4771,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求 /msg/unread/{stage_id} 并读取 unread；H2 HAR 返回 unread[]，每项字段 id/title/children（样本类别含报错资源、吉仔批改）。HAR HTTP 200 的 Content-Type 为 text/html，但 body 是可解析 JSON；TUI 使用 JSON envelope，字段读取与网页一致，不代表所有阶段/账户已线上验收。"
+      }
     },
     {
       "id": "MSG_ALL",
@@ -4166,7 +4796,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /msg/all/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MSG_READ",
@@ -4187,7 +4821,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /msg/read/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "OSS_SIGN",
@@ -4208,7 +4846,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/oss/sign/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_CLASS_LIST",
@@ -4256,7 +4898,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/class/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_CLASS",
@@ -4277,7 +4923,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/class/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_STU",
@@ -4298,7 +4948,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "旧版学生趋势独立视图按公开静态契约 POST {subject_id,class_id,stu_id,format,begin_date,end_date}，仅开放已证实 format=day，读取并校验 count_list/score_list/right_list；与新版学情端点隔离。自动化契约测试通过，未授权线上验收。"
+      }
     },
     {
       "id": "STUDY_GROUP",
@@ -4325,7 +4979,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "旧版小组趋势独立视图先以网页契约 POST {class_ids,subject_id} 读取服务端 group_list，再按所选项原样 POST {subject_id,class_id,group_id,type,format,begin_date,end_date}；仅开放 format=day，并校验三条返回序列。自动化契约测试通过，未授权线上验收。"
+      }
     },
     {
       "id": "STUDY_WRONG",
@@ -4346,7 +5004,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/wrong/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_KNOWLEDGE_GRAPH",
@@ -4367,7 +5029,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "旧版学情知识图谱独立视图按网页 POST grade_id/class_ids/begin_date/end_date/object_types/subject_id/book_id（单人时传 class_ids=[class_id] 与 stu_id），校验 book/summary/good_list/bad_list/tree_list 后只读展示；与新版图谱接口隔离。自动化契约测试通过，未授权线上验收。"
+      }
     },
     {
       "id": "STUDY_KNOWLEDGE_LIST",
@@ -4388,7 +5054,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "旧版学情知识点独立表格按网页 POST grade_id/class_ids/begin_date/end_date/object_types/subject_id/book_id，校验 cls_list/k_list 及逐班 score_list 后只读展示；与新版知识点接口隔离。自动化契约测试通过，未授权线上验收。"
+      }
     },
     {
       "id": "STUDY_KNOWLEDGE_DETAIL",
@@ -4409,7 +5079,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "旧版知识点表仅对网页标记 type=1 且携带 q_list 的节点开放详情；按列表响应 params 原样加 q_list POST，校验年级均分、人均题量、section_list 与学生行后只读展示。未授权线上验收。"
+      }
     },
     {
       "id": "STUDY_SCORE_LIST",
@@ -4430,7 +5104,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "旧版学情班级成绩矩阵独立视图按网页 POST {class_ids,begin_date,end_date,subject_ids,object_types}，校验 subject_list/class_score_list 与逐班 score_list 列数后只读展示；不混用新版成绩接口。自动化契约测试通过，未授权线上验收。"
+      }
     },
     {
       "id": "STUDY_SCORE_SUBJECT",
@@ -4451,7 +5129,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "旧版学情班级成绩详情按网页筛选体将 class_ids 收窄至所选班级，校验 score_list 中学科任务及均分字段后只读展示；与新版成绩详情接口隔离。自动化契约测试通过，未授权线上验收。"
+      }
     },
     {
       "id": "STUDY_SCORE_SUBJECT_DETAIL",
@@ -4472,7 +5154,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "旧版学情成绩分布仅从已选班级的网页学科成绩行读取 test_ids，按网页 POST {test_ids}，校验 section_list 后只读展示；无 test_ids 时不请求。自动化契约测试通过，未授权线上验收。"
+      }
     },
     {
       "id": "STUDY_SCORE_STU",
@@ -4493,7 +5179,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "旧版学情班级成绩详情按网页筛选体将 class_ids 收窄至所选班级，校验 subject_list 与 stu_list[].score_list/综合分列后只读展示；与新版学生成绩接口隔离。自动化契约测试通过，未授权线上验收。"
+      }
     },
     {
       "id": "STUDY_SCORE_STU_DETAIL",
@@ -4514,7 +5204,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "旧版学情学生成绩单从已选班级的网页 stu_list 选择 stu_id，按网页 POST {begin_date,end_date,object_types,class_id,stu_id}，校验 subject_list/score_list 后只读展示；与新版成绩接口隔离。自动化契约测试通过，未授权线上验收。"
+      }
     },
     {
       "id": "STUDY_WORK",
@@ -4535,7 +5229,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "旧版任务统计视图按旧组件筛选字段 POST {grade_id,class_ids,begin_date,end_date,subject_ids,object_types}，校验 day/type/subject/class 图表数组及指标并只读显示；专项契约测试通过，未授权线上验收。"
+      }
     },
     {
       "id": "STUDY_WORK_DETAIL",
@@ -4556,7 +5254,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "旧版任务统计明细按相同筛选体 POST，校验网页 type_list、work_list 与各学科完成率/题量/阅卷指标后只读显示；未实现原网页 XLS 导出，专项契约测试通过，未授权线上验收。"
+      }
     },
     {
       "id": "STUDY_CLASS_STU",
@@ -4595,7 +5297,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/class/stu/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_FOLLOW_SET",
@@ -4634,7 +5340,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "旧版学生选择器在明确二次确认后按网页字段 POST {class_id,stu_id} 设关注、追加 status=-1 取消；旧视图单独调用此历史路由，新视图使用独立 _NEW 路由。连接中断锁定旧写入、不自动重试。静态契约测试通过，未授权线上验收。"
+      }
     },
     {
       "id": "STUDY_CLASS_GROUP",
@@ -4646,7 +5356,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "STUDY_CLASS_GROUP_LABEL",
@@ -4673,7 +5387,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "旧版学情小组选择器按网页 POST {class_ids,subject_id} 读取并验证 group_list；列表只用于用户显式选择后发起旧版小组趋势查询。自动化契约测试通过，未授权线上验收。"
+      }
     },
     {
       "id": "STUDY_CLASS_LIST_NEW_V2",
@@ -4721,7 +5439,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/new/class/list/v2/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_KNOWLEDGE_DETAIL_QUES",
@@ -4742,7 +5464,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/new/knowledge/detail/ques/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_KNOWLEDGE_DETAIL_NEW",
@@ -4763,7 +5489,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/new/knowledge/detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_FOLLOW_SET_NEW",
@@ -4802,7 +5532,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/new/follow/set/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_KNOWLEDGE_LIST_NEW",
@@ -4823,7 +5557,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/new/knowledge/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_KNOWLEDGE_GRAPH_NEW",
@@ -4844,7 +5582,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/new/knowledge/graph/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_K_GRAPH_NEW",
@@ -4865,7 +5607,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/new/k/graph/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_SCORE_STU_DETAIL_NEW",
@@ -4886,7 +5632,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/new/score/stu/detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_SCORE_SUBJECT_DETAIL_NEW",
@@ -4907,7 +5657,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/new/score/subject/detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_SCORE_STU_NEW",
@@ -4928,7 +5682,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/new/score/stu/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_SCORE_SUBJECT_NEW",
@@ -4949,7 +5707,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/new/score/subject/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_SCORE_LIST_NEW",
@@ -4970,7 +5732,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/new/score/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_WORK_DETAIL_NEW",
@@ -4991,7 +5757,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/new/work/detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_WORK_NEW",
@@ -5012,7 +5782,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/new/work/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_WRONG_SCAN_LIST",
@@ -5033,7 +5807,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/wrong_scan/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_WRONG_SCAN_DETAIL",
@@ -5054,7 +5832,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/wrong_scan/detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_HISTORY_OPTIONS",
@@ -5075,7 +5857,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/history/options/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_HISTORY_STU_OPTIONS",
@@ -5096,7 +5882,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/history/stu/options/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_HISTORY_OVERVIEW",
@@ -5117,7 +5907,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/history/overview/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_HISTORY_CLASSES",
@@ -5138,7 +5932,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/history/classes/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_HISTORY_STUDENTS",
@@ -5159,7 +5957,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/history/students/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_HISTORY_GRAPH",
@@ -5180,7 +5982,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/history/graph/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_HISTORY_KNOWLEDGE",
@@ -5192,7 +5998,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "covered",
+        "reason": "历年学情知识点由 /tea/study/history/graph/ 的 graph_type=knowledge 返回；未使用独立常量路由。"
+      }
     },
     {
       "id": "STUDY_HISTORY_CLASS_KNOWLEDGE",
@@ -5213,7 +6023,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/history/class_knowledge/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_HISTORY_QUESTIONS",
@@ -5234,7 +6048,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/history/questions/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "STUDY_HISTORY_EXPORT",
@@ -5246,7 +6064,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "网页历年报告导出由浏览器端生成；TUI 的 JSON 预览不是文件导出等价功能，当前没有导出文件实现，不标记 covered。"
+      }
     },
     {
       "id": "STUDY_HISTORY_BOOK_OPTIONS",
@@ -5267,7 +6089,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/study/history/book/options/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_HTML_DATA",
@@ -5297,7 +6123,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/serve/get/html/data/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PDF_PRINT",
@@ -5318,7 +6148,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/serve/make/pdf/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "CHECK_PDF_STATUS",
@@ -5344,7 +6178,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/serve/check/pdf/status/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TASK_QUESTION_BACK",
@@ -5371,7 +6209,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/task/question/back/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_LIST",
@@ -5417,7 +6259,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/evaluate/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_EVALUATE_EDIT",
@@ -5453,7 +6299,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/evaluate/edit/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_EVALUATE_SAVE",
@@ -5474,7 +6324,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/evaluate/save/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_EVALUATE_DETAIL",
@@ -5500,7 +6354,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/evaluate/detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_EVALUATE_CLS_DETAIL",
@@ -5530,7 +6388,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/evaluate/cls_detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_EVALUATE_EXPORT_TABLE",
@@ -5556,7 +6418,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/evaluate/export_table/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_TEMP_ADD_TARGET",
@@ -5577,7 +6443,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/temp/add_target/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_TEMP_SAVE",
@@ -5598,7 +6468,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/temp/save/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_TEMP_LIST",
@@ -5632,7 +6506,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/temp/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_TEMP_DELETE",
@@ -5658,7 +6536,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/temp/delete/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_TEMP_EDIT",
@@ -5690,7 +6572,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/temp/edit/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_PRAISE_WARN_LIST",
@@ -5742,7 +6628,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/praise_warn/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_PRAISE_WARN_CLS_LIST",
@@ -5769,7 +6659,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/praise_warn/cls_list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_PRAISE_WARN_DELETE",
@@ -5801,7 +6695,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/praise_warn/delete/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_PRAISE_WARN_EDIT",
@@ -5831,7 +6729,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/praise_warn/edit/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_PRAISE_WARN_SAVE",
@@ -5852,7 +6754,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/praise_warn/save/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_PRAISE_WARN_STU_LIST",
@@ -5878,7 +6784,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/praise_warn/stu_list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_SET_GET",
@@ -5899,7 +6809,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/set/get/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_SET_TEA_LIST",
@@ -5920,7 +6834,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/set/tea_list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MORAL_SET_SAVE",
@@ -5941,7 +6859,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /moral/set/save/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_LABEL_LIST",
@@ -5971,7 +6893,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/label/get_label_list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "SAVE_LABEL",
@@ -5998,7 +6924,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/label/save_label/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_STU_LABEL_LIST",
@@ -6028,7 +6958,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/label/get_stu_label_list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "SAVE_STU_LABEL",
@@ -6049,7 +6983,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/label/save_stu_label/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MAKE_TOOL",
@@ -6070,7 +7008,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "按公开 TeachingTool.makeTool 调用点接入 assistant_id/q_list/ans_list/rule/en/cn 专用表单，仅开放助手 45/46/47；写入前确认，超时/响应结构未知后锁定不重试，返回 html 按网页 iframe/外链处理，仅对 HTTP(S) 安全 URL 提供外开与复制。静态契约，未授权线上验收。"
+      }
     },
     {
       "id": "GET_ERR_INFO",
@@ -6102,7 +7044,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /rs/get_err_info/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_HANDOUT_LESSON",
@@ -6132,7 +7078,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/v2/handout/result/get_handout_lesson/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_RES_FROM",
@@ -6166,7 +7116,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/get_res_from/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "LESSON_ANALYSIS_GET_SCHOOL_TEA",
@@ -6192,7 +7146,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/lesson_analysis/get_school_tea/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "LESSON_ANALYSIS_LIST",
@@ -6213,7 +7171,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/lesson_analysis/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "LESSON_ANALYSIS_DETAIL",
@@ -6239,7 +7201,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/lesson_analysis/detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "LESSON_ANALYSIS_RANK_DETAIL",
@@ -6285,7 +7251,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/rank/detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "LESSON_ANALYSIS_TOOL_USE",
@@ -6311,7 +7281,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/lesson_analysis/tool_use/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "LESSON_ANALYSIS_SCORE_DETAIL",
@@ -6345,7 +7319,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/lesson_analysis/score_detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_CLASS_SUBJECT",
@@ -6371,7 +7349,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/common/get_class_subject/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "REVICED_TASK_IMG",
@@ -6392,7 +7374,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "按公开扫描组件契约接入本机 WebSocket；每张图片单独确认后 POST，固定关闭自动批改，拒绝不安全 URL，写结果未知即停止连接并锁定不重试。仅模拟测试验证，尚未授权设备联测。"
+      }
     },
     {
       "id": "GET_TASK_STU",
@@ -6422,7 +7408,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/no_pad/get_task_stu/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "REFRESH_CORRECT_RESULT",
@@ -6452,7 +7442,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/no_pad/refresh_correct_result/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "REFRESH_PARSE_RESULT",
@@ -6482,7 +7476,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/no_pad/refresh_parse_result/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_STU_SCAN_DETAIL",
@@ -6516,7 +7514,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/no_pad/get_stu_scan_detail/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RESAVE_STU_ANSWER",
@@ -6537,7 +7539,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "完整扫描答案/评分/图片替换流程已实现；图片遵循公开 UpImg 的 type=2 STS、public_easy_mark/scan/ key 与 CDN 返回契约，写入需确认并回读核对，未知结果锁定。仅模拟测试验证，尚未授权线上验收。"
+      }
     },
     {
       "id": "GET_SCAN_STU",
@@ -6571,7 +7577,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/no_pad/get_scan_stu/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "DEAL_NOT_STU_DATA",
@@ -6592,7 +7602,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/no_pad/deal_not_stu_data/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "DEL_STU_ANSWER",
@@ -6613,7 +7627,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/no_pad/del_stu_answer/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "REPARSE_ANSWER",
@@ -6647,7 +7665,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/no_pad/reparse_answer/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "SAVE_TASK_POINT",
@@ -6659,7 +7681,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "DOWNLOAD_PAPER",
@@ -6692,7 +7718,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/test/no_pad/print_pdf/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "CHANGE_QUESTION_PREVIEW",
@@ -6713,7 +7743,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "作业编辑器内容项 r 键按静态纸质作业替题流程读取候选，确认后加载题目详情并本地替换；静态契约接入，未授权线上验收。"
+      }
     },
     {
       "id": "PUBLIC_GET_OSS_TOKEN",
@@ -6746,7 +7780,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /public/get_oss_token/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PUBLIC_GET_MQTT_TOKEN",
@@ -6767,7 +7805,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "HAR H1/H2/H3 已实测 GET HTTP 200，响应含 mqtt_host/mqtt_host_ip/mqtt_timeout/mqtt_keepalive/mqtt_topic/mqtt_user/mqtt_password/mqtt_group_id；公开 MQTT 组件 startMqtt() 后接 Paho 连接和订阅。HAR 虽有 WebSocket 101 升级但无帧数据，TUI 缺少消息 schema/课堂 MQTT 父流程，故不能把取令牌单独当作完整功能或开放控制。"
+      }
     },
     {
       "id": "PUBLIC_SEND_SMS",
@@ -6779,7 +7821,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "PUBLIC_GET_TIME",
@@ -6800,7 +7846,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /public/get_time/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PUBLIC_FILE_PARSE",
@@ -6821,7 +7871,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /public/file_parse/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PUBLIC_FILE_PARSE_MODEL",
@@ -6833,7 +7887,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "GET_SCHOOL_PERMISIONS",
@@ -6854,7 +7912,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "当前公开 bundle 确认教师 Web 模块授权读取响应 modules[].module_id/is_open；账号管理面板按 p 按需 GET 并只读展示原始模块 ID 与开通状态。与 classroom/index.permission 分开处理，未映射未知模块名称；静态契约已实现，未做授权线上验收。"
+      }
     },
     {
       "id": "LOGIN",
@@ -6875,7 +7937,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /base/account/auth/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "USER_BASE",
@@ -6887,7 +7953,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "RESET_PSW",
@@ -6914,7 +7984,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /base/account/reset_psw/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_CHECK_CODE",
@@ -6946,7 +8020,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /base/account/get_check_code/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "ACCOUT_CHECK",
@@ -6988,7 +8066,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /base/account/check/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "VERIFICATION_CODE",
@@ -7000,7 +8082,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "LOGOUT",
@@ -7021,7 +8107,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /base/account/logout/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_GRADE_SUBJECT",
@@ -7042,7 +8132,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "登录页账号注册模式读取学科/年级级联候选，按公开注册 bundle 请求 GET /base/account/get_grade_subject/ 并使用 subject_list。"
+      }
     },
     {
       "id": "ACCOUNT_REGISTER_NEW",
@@ -7063,7 +8157,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "登录界面注册模式按公开注册 chunk 实现姓名/学科年级/手机号/验证码/密码字段、账号检查与验证码冷却；注册 POST 逐次确认并在未知结果时锁定。"
+      }
     },
     {
       "id": "CHANGE_HEAD",
@@ -7084,7 +8182,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /base/mySetting/change_head/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "CHANGE_PSW",
@@ -7105,7 +8207,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /base/mySetting/change_psw/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "CHECK_PSW",
@@ -7117,7 +8223,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "CHANGE_NAME",
@@ -7138,7 +8248,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /base/mySetting/change_name/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "SUBMIT_FEEDBACK",
@@ -7150,7 +8264,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "USER_PRIVACY",
@@ -7167,7 +8285,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "COMMUNICATE_CHECK_MSG",
@@ -7179,7 +8301,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "COMMUNICATE_GET_MSG",
@@ -7208,7 +8334,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "COMMUNICATE_GET_SYS_MSG",
@@ -7220,7 +8350,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "COMMUNICATE_SEND_MSG",
@@ -7241,7 +8375,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "公开 bundle 仅有 store sendMessage 将调用方对象原样 POST 的转发点，未发现 TUI 功能、消息对象字段来源或会话/收件人流程；不得据此构造聊天写入。"
+      }
     },
     {
       "id": "COMMUNICATE_LOOK_SYS_MSG",
@@ -7253,7 +8391,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "COMMUNICATE_DEL_CHAT",
@@ -7270,7 +8412,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "COMMUNICATE_GET_USER_CHAT_LIST",
@@ -7287,7 +8433,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "COMMUNICATE_CHAT_LIST_TEA",
@@ -7299,7 +8449,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "COMMUNICATE_GET_QUES_SIMPLE",
@@ -7311,7 +8465,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "COMMUNICATE_GET_HOMEWORK_LIST",
@@ -7323,7 +8481,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+      }
     },
     {
       "id": "GET_SYS_CODE",
@@ -7349,7 +8511,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "公开教学工具素材编辑组件按 GET_SYS_CODE(\"AI_SET_QUESTION_YY_YD\") 读取 AI 载体字典；API 工作台仅允许用户显式以 key 参数执行此无副作用 GET，不自动请求或将结果用于写入。静态契约，未授权线上验收。"
+      }
     },
     {
       "id": "GET_PREVIEW_TOKEN",
@@ -7370,7 +8536,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /public/get_preview_token/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "REFRESH_PREVIEW_TOKEN",
@@ -7391,7 +8561,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /public/refresh_preview_token/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "CLEAN_OSS_CDN_CACHE",
@@ -7412,7 +8586,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前公开 WebOffice 编辑器仅在 jssdk.save() 返回 ok/nochange 后调用此 POST，并以 {file_path} 分别清理编辑源文件和下载 URL 的缓存；TUI 不包含该 WPS 编辑器保存流程，不能提供无父流程/可信文件路径的独立清理入口。"
+      }
     },
     {
       "id": "PUBLIC_USAGE_OFFICE_365",
@@ -7433,7 +8611,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "网页仅在打开 ow365.cn 本身或子域的预览链接时 POST {is_internal:false}。TUI 只在讲义/课堂教学工具外链通过同一主机后缀检查时尝试该埋点；失败不阻断打开，不携带链接或文件字段。静态调用契约测试通过，未授权线上验收。"
+      }
     },
     {
       "id": "PUBLIC_FILE_PARSE_OCR",
@@ -7454,7 +8636,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /public/file_parse_ocr/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_ASSISTANT",
@@ -7475,7 +8661,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/ai/get_assistant/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "HISTORY_CHAT",
@@ -7496,7 +8686,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/ai/history_chat/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_COMPLETION",
@@ -7508,7 +8702,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "covered",
+        "reason": "当前助手使用证据更完整的 V2/V3 SSE 路由；旧版非流式接口无本项目调用入口。"
+      }
     },
     {
       "id": "GET_COMPLETION_V2_OPENAI",
@@ -7518,9 +8716,21 @@
       "params": [],
       "definition": "GET_COMPLETION_V2_OPENAI:\"/tea/ai/get_completion_v2_openai/\"",
       "source": "app.js",
-      "calls": [],
+      "calls": [
+        {
+          "method": "stream",
+          "file": "ai-stream.js",
+          "snippet": "streamRequest('/tea/ai/get_completion_v2_openai/', payload)",
+          "context": "普通助手通过专用 SSE fetch 客户端发送 V2 请求；该端点不是普通 JSON get/post。"
+        }
+      ],
       "methods": [],
-      "risk": "read"
+      "transport": "SSE",
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "当前公开 bundle 的普通助手 V2 通过专用 SSE fetch 流请求；TUI 有 ai-stream.js 流式功能和协议测试，不通过通用 API 工作台执行，线上仍未授权验收。"
+      }
     },
     {
       "id": "GET_COMPLETION_V3",
@@ -7530,9 +8740,21 @@
       "params": [],
       "definition": "GET_COMPLETION_V3:\"/tea/ai/get_completion_v3/\"",
       "source": "app.js",
-      "calls": [],
+      "calls": [
+        {
+          "method": "stream",
+          "file": "ai-stream.js",
+          "snippet": "streamRequest('/tea/ai/get_completion_v3/', payload)",
+          "context": "教辅助手按历史 book_info 使用专用 SSE fetch 客户端发送 V3 请求；该端点不是普通 JSON get/post。"
+        }
+      ],
       "methods": [],
-      "risk": "read"
+      "transport": "SSE",
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "当前公开 bundle 的教辅助手 V3 通过专用 SSE fetch 流请求；TUI 有受限流式续写功能和协议测试，不通过通用 API 工作台执行，线上仍未授权验收。"
+      }
     },
     {
       "id": "PREF_UPLOAD_FILE",
@@ -7544,7 +8766,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "covered",
+        "reason": "当前附件上传使用公开 OSS multipart 流程和解析接口；该 AI 域路径缺乏与当前附件流程相符的可验证契约。"
+      }
     },
     {
       "id": "HISTORY_MESSAGE",
@@ -7565,7 +8791,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/ai/history_message/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MODIFY_TITLE",
@@ -7586,7 +8816,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/ai/modify_title/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "SUBMIT_COMPLETION",
@@ -7607,7 +8841,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/ai/submit_completion/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "DEL_CHAT",
@@ -7628,7 +8866,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/ai/del_chat/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "MSG_EVALUATE",
@@ -7649,7 +8891,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/ai/msg_evaluate/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "COLLECT_ASSISTANT",
@@ -7670,7 +8916,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/ai/collect_assistant/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "WORD_EXPORT",
@@ -7691,7 +8941,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/ai/word_export/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEMPLATE_LIST",
@@ -7718,7 +8972,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/ai/teaching_plan/temp/list/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEMPLATE_DEL",
@@ -7739,7 +8997,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/ai/teaching_plan/temp/del/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "RECOMMEND",
@@ -7760,7 +9022,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/ai/teaching_plan/recommend/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "TEMPLATE_SAVE",
@@ -7781,7 +9047,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /tea/ai/teaching_plan/temp/save/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PLAN_CREATE",
@@ -7793,7 +9063,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前教案生成通过构造提示词后进入助手 SSE 对话，不调用此独立创建路由；TUI 也无与该端点等价的 API 流程，不标记 covered。"
+      }
     },
     {
       "id": "RECOGNIZE_IMG",
@@ -7805,7 +9079,11 @@
       "source": "app.js",
       "calls": [],
       "methods": [],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "blocked",
+        "reason": "当前没有证据证明通用图像识别路由对应已实现的教师端功能，也没有可复用调用契约；不以无入口标记 covered。"
+      }
     },
     {
       "id": "GET_SUBJECT",
@@ -7826,7 +9104,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /setting_manage/aic/get_subject/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_STAGE_GRADE",
@@ -7847,7 +9129,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /setting_manage/aic/get_stage_grade/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_Q_TYPE",
@@ -7868,7 +9154,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /setting_manage/aic/get_q_type/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "SEARCH_CORRECT_STANDARD",
@@ -7889,7 +9179,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /setting_manage/aic/search_correct_standard/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_MODEL",
@@ -7910,7 +9204,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /setting_manage/aic/get_model/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "GET_ARTICLE_STYLE",
@@ -7931,7 +9229,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /setting_manage/aic/get_article_style/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PREVIEW_STANDARD",
@@ -7952,7 +9254,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /setting_manage/aic/preview_standard/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "EDIT_STANDARD",
@@ -7973,7 +9279,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /setting_manage/aic/edit_standard/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "DEL_STANDARD",
@@ -7994,7 +9304,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /setting_manage/aic/del_standard/；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PARSE_TASKS",
@@ -8040,7 +9354,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /api/tasks；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PARSE_EXTRACT",
@@ -8061,7 +9379,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /api/extract；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PARSE_EXTRACT_DETAIL",
@@ -8093,7 +9415,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /api/extract/detail；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PARSE_EXTRACT_QUESTIONS",
@@ -8120,7 +9446,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /api/extract/questions；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PARSE_QUESTION_DELETE",
@@ -8141,7 +9471,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /api/extract/question/delete；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PARSE_QUESTION_PARSE",
@@ -8168,7 +9502,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /api/question-parse；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PARSE_EXTRACT_PARSE",
@@ -8198,7 +9536,11 @@
       "methods": [
         "GET"
       ],
-      "risk": "read"
+      "risk": "read",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /api/extract/parse；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PARSE_EXTRACT_PARSE_RESULT",
@@ -8219,7 +9561,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "implemented",
+        "reason": "项目源代码直接请求路由 /api/extract/parse-result；仅说明存在代码入口，不代表已做线上验收。"
+      }
     },
     {
       "id": "PARSE_EXTRACT_UPLOAD_COMPLETE",
@@ -8240,7 +9586,11 @@
       "methods": [
         "POST"
       ],
-      "risk": "write"
+      "risk": "write",
+      "coverage": {
+        "status": "blocked",
+        "reason": "网页仅在题目全部完成校验、题库登记及附件上传的解析向导末端调用；TUI 未实现前置完整工作流，不提供独立调用入口。"
+      }
     }
   ]
 }

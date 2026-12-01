@@ -1,6 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
 const { ApiClient, RealStore } = require('../api');
 const { App } = require('../tui');
 const { FeatureStore } = require('../features');
@@ -27,13 +30,19 @@ function fixture() {
       case '/tea/test/common/handouts/info/': data = detail; break;
       case '/tea/test/teaching/user/current/catalog/': data = { catalog_id: 7, catalog_name: '第一章', book_id: 3, subject_id: 3, grade_id: 7, press_id: 1 }; break;
       case '/tea/test/teaching/book/catalog/': data = { catalog_list: [{ id: 7, name: '第一章', is_node: 1 }, { id: 8, name: '第二章', is_node: 1 }] }; break;
+      case '/rs/get_catalog_handouts/': data = [{ id: 6, name: '第一单元', node_type: 1, level: 1 }, { id: 7, name: '第一章', node_type: 3, level: 2 }, { id: 8, name: '第二章', node_type: 3, level: 1 }]; break;
       case '/tea/stage/': data = { stage_id: 2 }; break;
       case '/tea/test/teaching/class/group/stu/list/': data = { class_list: [{ id: 20, name: '一班', grade_name: '七年级', group_list: [{ id: 4, name: '一组', type: 1 }, { id: 5, name: '二组', type: 1 }], stu_list: [{ id: 100, name: '测试学生' }, { id: 101, name: '另一学生' }] }] }; break;
-      case '/tea/test/teaching/book/': data = [{ id: 3, book_name: '七年级数学', subject_id: 3, grade_id: 7 }, { id: 4, book_name: '七年级语文', subject_id: 2, grade_id: 7 }]; break;
+      case '/tea/test/teaching/book_all/': data = [{ id: 3, book_name: '七年级数学', subject_id: 3, grade_id: 7 }, { id: 4, book_name: '七年级语文', subject_id: 2, grade_id: 7 }]; break;
       case '/tea/test/common/school/tea/list/': data = { grade_list: [{ grade_id: 7, grade_name: '七年级', tea_list: [{ tea_id: 11, tea_name: '张老师' }, { tea_id: 12, tea_name: '李老师' }] }] }; break;
       case '/tea/test/common/share/resource/': data = { exist_user_list: [] }; break;
       case '/tea/test/v2/get_handout_cls/': data = { cls_info: [{ id: 20, name: '一班', grade_name: '七年级' }] }; break;
+      case '/tea/test/v2/handout/result/get_handout_lesson/': data = [{ lesson_id: 31, title: '第一课' }, { lesson_id: 32, title: '第二课' }]; break;
       case '/tea/test/v2/handout/result/stu/': data = { summary: { average_score: 88 }, stu_list: [{ stu_id: 100, stu_name: '测试学生', score: 90, q_all_num: 5, wrong_num: 1 }, { stu_id: 101, stu_name: '另一学生', score: 0, q_all_num: 0, wrong_num: 0 }] }; break;
+      case '/tea/test/v2/handout/result/stu/detail/': data = { q_list: [{ q_no: 1, content: '<p>测试题干</p>', ask_list: [{ ask_no: 1, content: '学生答案 A', score: 2, ask_score: 2 }] }] }; break;
+      case '/tea/test/v2/handout/graph/area/': data = { rate_list: [{ name: '区间一', num: 4, rate: 40 }, { name: '区间二', num: 6, rate: 60 }] }; break;
+      case '/tea/test/v2/handout/result/question/list/': data = { q_list: [{ q_no: 1, q_type_name: '选择题', right_count: 8, wrong_count: 2 }] }; break;
+      case '/tea/test/v2/handout/result/knowledge/detail/': data = { k_list: [{ k_name: '有机化学', q_list: [{ q_no: 1 }], score: 7 }] }; break;
       case '/tea/test/common/copy/handouts/info/': data = {}; break;
       case '/rs/get_resource/': data = { count: 1, object_list: [{ resource_id: 900, resource_type: 2, name: '素材一', file_type: 4 }] }; break;
       case '/tea/test/teaching/make/handouts/info/': data = { id: 88 }; break;
@@ -171,6 +180,17 @@ test('handout detail view opens from list and closes with escape', async () => {
   assert.equal(app.handoutDetail.id, 55);
   assert.match(app.render(), /讲义详情/);
   assert.match(app.render(), /第一课讲义/);
+  app.handoutDetail.resource_list = Array.from({ length: 18 }, (_, index) => ({ resource_type: 1, resource_id: index + 1, name: `资源${index + 1}`, level: 1 }));
+  app.render(64, 20);
+  for (let index = 0; index < 12; index++) await app.handle('j');
+  let frame = app.render(64, 20).replace(/\x1b\[[0-9;]*m/g, '');
+  assert.match(frame, /13\/18 习题  资源13/);
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    frame = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '');
+    const lines = frame.split('\r\n');
+    assert.equal(lines.length, height - 1);
+    assert.ok(lines.every(line => textWidth(line) <= width - 1));
+  }
   await app.handle('', { name: 'escape' });
   assert.equal(app.handoutDetail, null);
   assert.equal(app.render().includes('讲义详情'), false);
@@ -377,7 +397,7 @@ test('handout cards expose per-card action hits and paging', async () => {
   await app.loadBrowsePage();
   app.render(120, 34);
   const actions = app.hits.filter(h => h.action === 'handout-action').map(h => h.data.action);
-  assert.deepEqual(actions, ['result', 'share', 'edit', 'send', 'copy', 'move', 'delete']);
+  assert.deepEqual(actions, ['result', 'print', 'share', 'edit', 'send', 'copy', 'move', 'delete']);
   // 卡片渲染包含名称、状态、班级、上课时间与操作按钮
   const frame = app.render(120, 34);
   assert.match(frame, /第一课讲义/);
@@ -434,6 +454,11 @@ test('copy and move use the catalog dialog with book and chapter steps', async (
   // 默认只列同科同年级（虚拟教材只有 book 3），a 切到全部教材后才能选到 book 4
   assert.deepEqual(app.handoutCatalogDialog.books.map(b => b.id), [3]);
   assert.equal(app.handoutCatalogDialog.filtered, true);
+  const initialCatalogRequest = f.requests.find(r => r.url.pathname === '/rs/get_catalog_handouts/');
+  assert.equal(initialCatalogRequest.url.searchParams.get('book_id'), '3');
+  assert.equal(initialCatalogRequest.url.searchParams.get('tea_handouts_id'), '55');
+  const catalogStore = new FeatureStore(f.client);
+  assert.deepEqual((await catalogStore.loadHandoutCatalog(3, 55)).map(item => item.is_node), [0, 1, 1]);
   app.handleHandoutCatalog('a', {});
   assert.deepEqual(app.handoutCatalogDialog.books.map(b => b.id), [3, 4]);
   assert.equal(app.handoutCatalogDialog.filtered, false);
@@ -442,6 +467,9 @@ test('copy and move use the catalog dialog with book and chapter steps', async (
   await app.handleHandoutCatalog('', { name: 'return' });
   assert.equal(app.handoutCatalogDialog.step, 'chapter');
   assert.equal(app.handoutCatalogDialog.bookId, 4);
+  const changedBookCatalogRequest = f.requests.filter(r => r.url.pathname === '/rs/get_catalog_handouts/').at(-1);
+  assert.equal(changedBookCatalogRequest.url.searchParams.get('book_id'), '4');
+  assert.equal(changedBookCatalogRequest.url.searchParams.get('tea_handouts_id'), '55');
   // 章节步骤按 b 回到教材列表，不关闭对话框
   app.handleHandoutCatalog('b', {});
   assert.equal(app.handoutCatalogDialog.step, 'book');
@@ -469,6 +497,20 @@ test('copy and move use the catalog dialog with book and chapter steps', async (
   await app.handle('y');
   const move = f.requests.filter(r => r.url.pathname === '/tea/test/common/copy/handouts/info/').pop();
   assert.equal(move.url.searchParams.get('type'), '1');
+});
+
+test('handout textbook picker uses the dedicated web book_all endpoint', async () => {
+  const f = fixture();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await app.refresh(true);
+  app.page = 'browse';
+  await app.loadBrowsePage();
+  await app.handle('o');
+  const request = f.requests.find(item => item.url.pathname === '/tea/test/teaching/book_all/');
+  assert.ok(request, 'copy textbook picker should request book_all');
+  assert.equal(request.url.searchParams.get('stage_id'), '2');
+  assert.equal(f.requests.some(item => item.url.pathname === '/tea/test/teaching/book/'), false);
 });
 
 test('share dialog loads teachers, validates selection and reports duplicates', async () => {
@@ -524,17 +566,296 @@ test('handout result view lists sent classes and per-student scores', async () =
   assert.ok(app.handoutResultView, 'result view opens');
   assert.equal(f.requests.filter(r => r.url.pathname === '/tea/test/v2/get_handout_cls/').pop().url.searchParams.get('tea_handout_id'), '55');
   assert.deepEqual(app.handoutResultView.classes.map(c => c.id), [20]);
+  assert.equal(app.handoutResultView.lessons[0].lesson_id, 0, 'all lessons is prepended when multiple lessons exist');
+  const lessonCall = f.requests.find(r => r.url.pathname === '/tea/test/v2/handout/result/get_handout_lesson/');
+  assert.deepEqual(Object.fromEntries(['tea_handout_id', 'cls_id'].map(key => [key, lessonCall.url.searchParams.get(key)])), { tea_handout_id: '55', cls_id: '20' });
   const frame = app.render(120, 34);
   assert.match(frame, /讲义结果/);
   assert.match(frame, /测试学生/);
   assert.match(frame, /90/);
   assert.match(app.message, /2 名学生/);
+  await app.handleHandoutResult('l');
+  assert.equal(app.handoutResultView.lessons[app.handoutResultView.lessonIndex].lesson_id, 31);
+  assert.equal(f.requests.filter(r => r.url.pathname === '/tea/test/v2/handout/result/stu/').at(-1).url.searchParams.get('lesson_id'), '31');
+  await app.handleHandoutResult('l');
+  assert.equal(app.handoutResultView.lessons[app.handoutResultView.lessonIndex].lesson_id, 32);
   app.handleHandoutResult('', { name: 'down' });
   assert.equal(app.handoutResultView.index, 1);
+  await app.handleHandoutResult('', { name: 'up' });
+  await app.handleHandoutResult('', { name: 'return' });
+  assert.equal(app.handoutResultView.studentId, 100);
+  const detailCall = f.requests.filter(r => r.url.pathname === '/tea/test/v2/handout/result/stu/detail/').at(-1);
+  assert.deepEqual(Object.fromEntries(['tea_handout_id', 'stu_id', 'lesson_id'].map(key => [key, detailCall.url.searchParams.get(key)])), { tea_handout_id: '55', stu_id: '100', lesson_id: '32' });
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    const detailFrame = app.render(width, height);
+    assert.match(detailFrame, /学生答题明细/);
+    assert.match(detailFrame, /测试题干/);
+    assert.match(detailFrame, /学生答案 A/);
+    const detailLines = detailFrame.replace(/\x1b\[[0-9;]*m/g, '').split('\r\n');
+    assert.equal(detailLines.length, height - 1);
+    assert.ok(detailLines.every(line => textWidth(line) <= width - 1));
+  }
+  app.handoutResultView.studentDetail.q_list[0].ask_list[0].rightAnswer = 'A';
+  app.handoutResultView.studentDetail.q_list[0].ask_list[0].option_list = [{ id: 1, name: 'A选项' }];
+  app.handoutResultView.studentDetail.q_list[0].ask_list[0].attachment_metadata = Array.from({ length: 18 }, (_, index) => ({ file_url: `https://files.example.invalid/${index + 1}.jpg`, name: `答案附件${index + 1}` }));
+  await app.handleHandoutResult('v');
+  const rawDetailFrame = app.render(80, 24);
+  assert.match(rawDetailFrame, /rightAnswer/);
+  assert.match(rawDetailFrame, /option_list/);
+  assert.match(rawDetailFrame, /attachment_metadata/);
+  assert.doesNotMatch(rawDetailFrame, /答案附件18/);
+  for (let index = 0; index < 30; index++) await app.handleHandoutResult('j');
+  assert.match(app.render(80, 24), /答案附件18/);
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    const lines = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '').split('\r\n');
+    assert.equal(lines.length, height - 1);
+    assert.ok(lines.every(line => textWidth(line) <= width - 1));
+  }
+  await app.handleHandoutResult('v');
+  await app.handleHandoutResult('v');
+  await app.handleHandoutResult('', { name: 'escape' });
+  assert.equal(app.handoutResultView.studentDetail, null);
+  await app.handleHandoutResult('g');
+  assert.equal(app.handoutResultView.rateListView, true);
+  app.handoutResultView.rateList = Array.from({ length: 14 }, (_, index) => ({ name: `区间${index + 1}`, rate: index }));
+  for (let index = 0; index < 13; index++) await app.handleHandoutResult('j');
+  let rateEnd = app.render(64, 20).replace(/\x1b\[[0-9;]*m/g, '');
+  assert.match(rateEnd, /区间14/);
+  assert.match(rateEnd, /当前 14/);
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    rateEnd = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '');
+    const lines = rateEnd.split('\r\n');
+    assert.equal(lines.length, height - 1);
+    assert.ok(lines.every(line => textWidth(line) <= width - 1));
+  }
+  const rateCall = f.requests.filter(r => r.url.pathname === '/tea/test/v2/handout/graph/area/').at(-1);
+  assert.equal(rateCall.url.searchParams.get('tea_handout_id'), '55');
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    const rateFrame = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '');
+    assert.match(rateFrame, /得分率分布/);
+    assert.match(rateFrame, /区间14/);
+    const lines = rateFrame.split('\r\n');
+    assert.equal(lines.length, height - 1);
+    assert.ok(lines.every(line => textWidth(line) <= width - 1));
+  }
+  await app.handleHandoutResult('g');
+  assert.equal(app.handoutResultView.rateListView, false);
+  await app.handleHandoutResult('l');
+  await app.handleHandoutResult('q');
+  assert.equal(app.handoutResultView.statsView, 'question');
+  let statCall = f.requests.filter(r => r.url.pathname === '/tea/test/v2/handout/result/question/list/').at(-1);
+  assert.deepEqual(Object.fromEntries(['tea_handout_id', 'class_id', 'lesson_id'].map(key => [key, statCall.url.searchParams.get(key)])), { tea_handout_id: '55', class_id: '20', lesson_id: '0' });
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    const frame = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '');
+    assert.match(frame, /选择题/);
+    const lines = frame.split('\r\n');
+    assert.equal(lines.length, height - 1);
+    assert.ok(lines.every(line => textWidth(line) <= width - 1));
+  }
+  await app.handleHandoutResult('b');
+  assert.equal(app.handoutResultView.statsView, null);
+  await app.handleHandoutResult('n');
+  assert.equal(app.handoutResultView.statsView, 'knowledge');
+  statCall = f.requests.filter(r => r.url.pathname === '/tea/test/v2/handout/result/knowledge/detail/').at(-1);
+  assert.equal(statCall.url.searchParams.get('lesson_id'), '0');
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    const frame = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '');
+    assert.match(frame, /有机化学/);
+    const lines = frame.split('\r\n');
+    assert.equal(lines.length, height - 1);
+    assert.ok(lines.every(line => textWidth(line) <= width - 1));
+  }
+  await app.handleHandoutResult('b');
+  assert.equal(app.handoutResultView.statsView, null);
   await app.handle('r');
   assert.ok(f.requests.filter(r => r.url.pathname === '/tea/test/v2/handout/result/stu/').length >= 2);
   app.handleHandoutResult('', { name: 'escape' });
   assert.equal(app.handoutResultView, null);
+});
+
+test('handout statistics keep the selected row visible while scrolling on narrow terminals', async () => {
+  const f = setup();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await app.refresh(true);
+  app.page = 'browse';
+  await app.loadBrowsePage();
+  await app.handle('x');
+  f.client.request = async (path, options = {}) => {
+    if (path === '/tea/test/v2/handout/result/question/list/') return { q_list: Array.from({ length: 14 }, (_, index) => ({ q_no: index + 1, content: `统计题目${index + 1}`, right_count: index })) };
+    return f.store.client.request(path, options);
+  };
+  app.features.client = f.client;
+  await app.handleHandoutResult('q');
+  for (let index = 0; index < 13; index++) await app.handleHandoutResult('j');
+  let frame = app.render(64, 20).replace(/\x1b\[[0-9;]*m/g, '');
+  assert.match(frame, /第 14 题/);
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    frame = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '');
+    const lines = frame.split('\r\n');
+    assert.equal(lines.length, height - 1);
+    assert.ok(lines.every(line => textWidth(line) <= width - 1));
+  }
+});
+
+test('handout student detail and rate list validate inputs and response shapes', async () => {
+  const f = setup();
+  const store = new FeatureStore(f.client);
+  await assert.rejects(store.loadHandoutStudentDetail({ teaHandoutId: 0, studentId: 100 }), /缺少讲义或学生 ID/);
+  await assert.rejects(store.loadHandoutRateList(0), /缺少讲义 ID/);
+  const original = f.client.request.bind(f.client);
+  f.client.request = async (path, options) => {
+    if (path.endsWith('/stu/detail/')) return {};
+    if (path.endsWith('/graph/area/')) return {};
+    return original(path, options);
+  };
+  await assert.rejects(store.loadHandoutStudentDetail({ teaHandoutId: 55, studentId: 100 }), /响应格式不符合预期/);
+  await assert.rejects(store.loadHandoutRateList(55), /响应格式不符合预期/);
+});
+
+test('handout rate list renders an explicit empty state', async () => {
+  const f = setup();
+  const original = f.client.fetch;
+  f.client.fetch = async (url, options) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === '/tea/test/v2/handout/graph/area/') return { ok: true, json: async () => ({ response: 'ok', data: { rate_list: [] } }) };
+    return original(url, options);
+  };
+  const app = new App(f.store);
+  app.live = true;
+  app.page = 'browse';
+  app.browsePage = 'handouts';
+  app.handoutResultView = { teaHandoutsId: 55, handoutName: '空分布讲义', classes: [{ id: 20, name: '一班' }], classIndex: 0, result: { stu_list: [] }, index: 0 };
+  await app.handleHandoutResult('g');
+  assert.match(app.render(80, 24), /暂无数据/);
+});
+
+test('handout student detail opens or copies only explicit safe attachment links', async () => {
+  const f = fixture();
+  const app = new App(f.store);
+  await f.store.initialize();
+  app.live = true;
+  app.handoutResultView = {
+    studentDetail: { q_list: [{ q_no: 1, content: '题目', ask_list: [{ answer_new: [
+      { file_url: 'https://files.example.invalid/answer.jpg?signature=secret#part' },
+      { preview_url: 'http://files.example.invalid/insecure.jpg' },
+      { file_url: 'https://teacher:secret@files.example.invalid/private.jpg' },
+      { file_url: 'https://192.168.1.20/private.jpg' },
+      { file_url: 'https://[::1]/private.jpg' },
+      { file_url: 'https://printer.local/private.jpg' },
+      { file_url: 'https://router.lan./private.jpg' },
+      { file_url: 'https://storage.internal/private.jpg' },
+      { attachment_url: 'https://files.example.invalid/second.pdf?token=secret' },
+    ] }] }] },
+    studentDetailIndex: 0,
+  };
+  const opened = [];
+  let copied = '';
+  app.openExternal = url => { opened.push(url); return true; };
+  app.copyText = url => { copied = url; };
+  const before = f.requests.length;
+  await app.handleHandoutResult('o');
+  assert.deepEqual(opened, ['https://files.example.invalid/answer.jpg']);
+  await app.handleHandoutResult('', { name: 'right' });
+  await app.handleHandoutResult('o');
+  assert.deepEqual(opened, ['https://files.example.invalid/answer.jpg', 'https://files.example.invalid/second.pdf']);
+  await app.handleHandoutResult('c');
+  assert.equal(copied, 'https://files.example.invalid/second.pdf');
+  assert.equal(f.requests.length, before);
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    const frame = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '');
+    assert.equal(frame.split('\r\n').length, height - 1);
+    assert.ok(frame.split('\r\n').every(line => textWidth(line) <= width - 1));
+  }
+});
+
+test('printable PDF only opens from an explicit paper_id and requires confirmation plus manual status refresh', async () => {
+  const f = setup();
+  const requests = [];
+  f.client.request = async (path, options = {}) => {
+    requests.push({ path, options });
+    if (path === '/tea/serve/get/html/data/') return { top: {}, name: '打印演示卷', group: [{ ques_list: [{ id: 1, content: '<p>试题内容</p>' }] }] };
+    if (path === '/tea/serve/make/pdf/') return { task_id: 991 };
+    if (path === '/tea/serve/check/pdf/status/') return { status: 1, download_url: 'https://file.5gzhike.com/papers/991.pdf' };
+    throw new Error(`unexpected request ${path}`);
+  };
+  const app = new App(f.store);
+  app.live = true; app.page = 'browse'; app.browsePage = 'handouts';
+  app.features = new FeatureStore(f.client);
+  app.features.handouts = [{ id: 55, tea_handouts_id: 55, name: '普通讲义行' }];
+  app.browseIndex = 0;
+  app.render(100, 30);
+  const printHit = app.hits.find(hit => hit.action === 'handout-action' && hit.data.action === 'print');
+  assert.ok(printHit);
+  await app.mouse({ action: 'click', x: printHit.x, y: printHit.y });
+  assert.match(app.message, /未返回网页打印预览所需 paper_id/);
+  assert.equal(requests.length, 0);
+  app.features.handouts[0].paper_id = 880;
+  app.render(100, 30);
+  const validPrintHit = app.hits.find(hit => hit.action === 'handout-action' && hit.data.action === 'print');
+  await app.mouse({ action: 'click', x: validPrintHit.x, y: validPrintHit.y });
+  assert.equal(app.printablePaperView.paper.name, '打印演示卷');
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    const frame = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '');
+    const lines = frame.split('\r\n');
+    assert.equal(lines.length, height - 1);
+    assert.ok(lines.every(line => textWidth(line) <= width - 1));
+  }
+  await app.handleBrowse('a');
+  assert.equal(app.printablePaperView.answer, 1);
+  await app.handleBrowse('g');
+  assert.equal(app.confirmAction.type, 'printable-paper-pdf-generate');
+  assert.equal(requests.some(call => call.path === '/tea/serve/make/pdf/'), false);
+  await app.handle('n');
+  assert.equal(requests.some(call => call.path === '/tea/serve/make/pdf/'), false);
+  await app.handleBrowse('g');
+  await app.handle('y');
+  assert.deepEqual(requests.find(call => call.path === '/tea/serve/make/pdf/').options.body, { paper_id: 880, paper_name: '打印演示卷', answer: 1 });
+  assert.match(app.message, /手动查询/);
+  await app.handleBrowse('r');
+  assert.equal(app.printablePaperView.taskStatus, 1);
+  assert.match(app.message, /o 打开下载地址/);
+  await app.handleBrowse('o');
+  assert.match(app.message, /打开 PDF 下载地址/);
+  assert.equal(requests.filter(call => call.path === '/tea/serve/check/pdf/status/').length, 1);
+});
+
+test('printable PDF can be saved locally only after verified completion', async () => {
+  const f = setup();
+  const app = new App(f.store);
+  app.live = true; app.page = 'browse'; app.browsePage = 'handouts';
+  app.features = new FeatureStore(f.client);
+  app.printablePaperView = { paperId: 880, paper: { name: '打印演示卷', groups: [] }, taskId: 991, taskStatus: 1, downloadUrl: 'https://file.5gzhike.com/papers/991.pdf', scroll: 0 };
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'handout-pdf-'));
+  const destination = path.join(tempDir, 'lesson.pdf');
+  const originalFetch = f.client.fetch;
+  f.client.fetch = async () => ({ ok: true, arrayBuffer: async () => Buffer.from('%PDF-1.7\ncontent') });
+  try {
+    await app.handleBrowse('d');
+    for (const char of destination) await app.handleBrowse(char);
+    await app.handleBrowse('', { name: 'return' });
+    assert.match(app.message, /已保存/);
+    assert.match((await fs.readFile(destination)).toString(), /^%PDF-/);
+    await app.handleBrowse('d');
+    for (const char of destination) await app.handleBrowse(char);
+    await app.handleBrowse('', { name: 'return' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(app.message, /EEXIST|already exists/i);
+  } finally {
+    f.client.fetch = originalFetch;
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+  app.printablePaperView.taskStatus = 0;
+  await app.handleBrowse('d');
+  assert.match(app.message, /仅任务完成/);
+  app.printablePaperView.taskStatus = 1;
+  await app.handleBrowse('d');
+  await app.handle('g');
+  assert.equal(app.printablePaperView.downloadPathInput, 'g');
+  await app.handle('b');
+  assert.equal(app.printablePaperView.downloadPathInput, 'gb');
+  await app.handle('', { name: 'escape' });
+  assert.equal(app.printablePaperView.downloadPathInput, undefined);
 });
 
 test('account switch revalidates session, persists activation and reloads data', async () => {
@@ -568,7 +889,7 @@ test('account switch revalidates session, persists activation and reloads data',
   assert.ok(app.accountPicker, 'account picker opens with U');
   assert.equal(app.accountPicker.items.length, 2);
   app.render(120, 32);
-  assert.match(app.render(120, 32), /切换账号/);
+  assert.match(app.render(120, 32), /账号管理/);
   const row = app.hits.find(h => h.action === 'account-row' && h.data === 1);
   assert.ok(row, 'account row hit missing');
   await app.mouse({ action: 'click', x: row.x, y: row.y });

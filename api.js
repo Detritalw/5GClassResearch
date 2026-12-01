@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 const { randomUUID } = require('node:crypto');
-const CATALOG_READ_ALLOWLIST = new Set(['COMMON_SCHOOL_LIST', 'COMMON_SCHOOL_GRADE', 'COMMON_SCHOOL_SUBJECT', 'TEACHING_CURRENT_CATALOG', 'GET_TEA_INFO', 'GET_TEA_STAGE', 'GET_PROVINCES', 'RS_GET_QERROR_TYPE', 'MORAL_PRAISE_WARN_CLS_LIST', 'MORAL_SET_GET', 'MORAL_SET_TEA_LIST']);
+const CATALOG_READ_ALLOWLIST = new Set(['COMMON_SCHOOL_LIST', 'COMMON_SCHOOL_GRADE', 'COMMON_SCHOOL_SUBJECT', 'TEACHING_CURRENT_CATALOG', 'GET_TEA_INFO', 'GET_TEA_STAGE', 'GET_PROVINCES', 'RS_GET_QERROR_TYPE', 'MORAL_PRAISE_WARN_CLS_LIST', 'MORAL_SET_GET', 'MORAL_SET_TEA_LIST', 'GET_SCHOOL_PERMISIONS', 'GET_SYS_CODE']);
 
 class ApiError extends Error {
   constructor(message, code, uncertain = false) {
@@ -22,16 +22,18 @@ class ApiClient {
     this.sessionInvalidHandler = sessionInvalidHandler;
   }
 
-  async request(path, { publicApi = false, apiHost = '', params = {}, body } = {}) {
-    const origin = apiHost === 'ai' ? 'https://aiapi.5gzhike.com' : publicApi ? 'https://publicapi.5gzhike.com' : 'https://teaapi.5gzhike.com';
+  async request(path, { publicApi = false, apiHost = '', params = {}, body, writeIntent = false, context = {} } = {}) {
+    const origin = apiHost === 'ai' ? 'https://aiapi.5gzhike.com' : apiHost === 'ai-public' ? 'https://publicapi.5gzhike.com' : apiHost === 'material' ? 'https://ktzyapi.5gzhike.com' : ['paper', 'paper-api'].includes(apiHost) ? 'https://papercut.5gzhike.com' : apiHost === 'school' ? 'https://schoolapi.5gzhike.com' : publicApi ? 'https://publicapi.5gzhike.com' : 'https://teaapi.5gzhike.com';
     const url = new URL(path, origin);
-    url.search = new URLSearchParams(apiHost === 'ai' ? params : { sessionid: this.sessionid || 'null', u: this.uid || 'null', device: '66666', login_client: '6', school_id: this.schoolId, from_xf: '0', uuid: this.uuid, ...params }).toString();
+    const query = ['ai', 'paper-api'].includes(apiHost) ? params : apiHost === 'material' ? { uid: this.uid || 'null', ...context, ...params } : apiHost === 'paper' ? { ...context, ...params } : apiHost === 'school' ? { sessionid: this.sessionid || 'null', u: this.uid || 'null', device: '66666', login_client: '6', school_id: this.schoolId, from_xf: '0', uuid: this.uuid, ...params } : { sessionid: this.sessionid || 'null', u: this.uid || 'null', device: '66666', login_client: '6', school_id: this.schoolId, from_xf: '0', uuid: this.uuid, ...params };
+    url.search = new URLSearchParams(query).toString();
     const write = body !== undefined;
+    const uncertainWrite = write || writeIntent;
     let response, result;
     try {
       response = await this.fetch(url, {
         method: write ? 'POST' : 'GET',
-        headers: write ? { 'Content-Type': 'application/json' } : {},
+        headers: { ...(write ? { 'Content-Type': 'application/json' } : {}), ...(['paper', 'paper-api'].includes(apiHost) && this.sessionid ? { sessionid: this.sessionid } : {}) },
         body: write ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(20000),
         redirect: 'error',
@@ -39,7 +41,7 @@ class ApiClient {
       if (!response.ok) throw new Error('http');
       result = await response.json();
     } catch {
-      throw new ApiError(write ? '请求中断，结果未知。请查询网页明细核对，程序不会自动重试。' : '读取失败，请检查网络后按 r 重试。', undefined, write);
+      throw new ApiError(uncertainWrite ? '请求中断，结果未知。请查询网页明细核对，程序不会自动重试。' : '读取失败，请检查网络后按 r 重试。', undefined, uncertainWrite);
     }
     if (result.response !== 'ok') {
       if ([8, 9].includes(Number(result.error))) {
@@ -57,6 +59,11 @@ class ApiClient {
     if (method !== 'GET') throw new ApiError('仅支持方法明确的 GET 读取接口');
     if (entry.risk !== 'read' || !CATALOG_READ_ALLOWLIST.has(entry.id)) throw new ApiError('此接口未列入已核对的只读允许清单');
     if (!['teacher', 'public'].includes(entry.origin)) throw new ApiError('此接口使用特殊域名或请求封装，暂不支持通用调用');
+    if (entry.id === 'GET_SYS_CODE') {
+      const key = String(params.key || '');
+      if (key !== 'AI_SET_QUESTION_YY_YD') throw new ApiError('系统字典 key 不在已核对的只读白名单');
+      return this.request('/public/get_sys_code/', { publicApi: true, params: { key } });
+    }
     const { publicApi, origin } = entry;
     if (origin && !['teacher', 'public'].includes(origin)) throw new ApiError('此接口使用特殊域名或请求封装，暂不支持通用调用');
     if (/\{[^}]+\}/.test(entry.template)) throw new ApiError('此接口需要业务参数，工作台暂不猜测参数值');
@@ -88,6 +95,8 @@ class RealStore {
     this.metadata = new Map();
     this.subjects = [];
     this.records = [];
+    this.groups = [];
+    this.scoreDateRange = null;
     this.user = '';
     this.historyTitle = '';
     this.loaded = false;
@@ -130,16 +139,26 @@ class RealStore {
   async load(className, subject) {
     this.loaded = false;
     this.records = [];
-    const data = await this.client.request('/tea/test/common/rank/list/', { params: { ...this.context(className, subject), rank_type: 1, lesson_id: 0, ...dates(), _from_l_a: 0 } });
+    const data = await this.client.request('/tea/test/common/rank/list/', { params: { ...this.context(className, subject), rank_type: 1, lesson_id: 0, ...(this.scoreDateRange || dates()), _from_l_a: 0 } });
     if (!Array.isArray(data?.rank_list)) throw new ApiError('评分列表响应格式不符合预期');
     this.classes.set(className, data.rank_list.map(s => ({ id: s.id, name: s.name || String(s.id), scores: { [subject]: Number(s.score) || 0 } })));
     this.loaded = true;
   }
 
+  async loadGroupsForScore(className, subject) {
+    const cls = this.metadata.get(className);
+    if (!cls) throw new ApiError('请选择班级');
+    const { subject_id } = this.context(className, subject);
+    const data = await this.client.request('/tea/test/common/rank/list/', { params: { class_id: Number(cls.id), subject_id, rank_type: 2, lesson_id: 0, ...(this.scoreDateRange || dates()), _from_l_a: 0 } });
+    if (!Array.isArray(data?.rank_list)) throw new ApiError('小组评分列表响应格式不符合预期');
+    this.groups = data.rank_list.map(group => ({ id: Number(group.id), name: group.name || `小组 ${group.id}`, score: Number(group.score) || 0 })).filter(group => group.id > 0);
+    return this.groups;
+  }
+
   async detail(className, subject, student) {
     this.records = [];
     this.historyTitle = student.name;
-    const data = await this.client.request('/tea/test/common/rank/detail/', { params: { ...this.context(className, subject), obj_id: student.id, type: 1, ...dates() } });
+    const data = await this.client.request('/tea/test/common/rank/detail/', { params: { ...this.context(className, subject), obj_id: student.id, type: 1, ...(this.scoreDateRange || dates()) } });
     if (!data || typeof data !== 'object') throw new ApiError('评分明细响应格式不符合预期');
     for (const [date, entries] of Object.entries(data)) {
       if (!Array.isArray(entries)) throw new ApiError('评分明细日期分组格式不符合预期');
@@ -162,6 +181,22 @@ class RealStore {
     }
     return ids.size;
   }
+
+  async applyGroup(className, subject, groupId, delta) {
+    if (this.client.expired) throw new ApiError('会话已失效，请退出并重新登录');
+    if (this.uncertain) throw new ApiError('上次提交结果未知，请先到网页核对，核对后重新启动程序');
+    if (!this.loaded) throw new ApiError('当前评分尚未加载成功，请按 r 刷新');
+    if (this.context(className, subject).subject_id <= 0) throw new ApiError('请选择具体学科后再评分');
+    if (!Number.isInteger(delta) || !delta || Math.abs(delta) > 999) throw new ApiError('请输入 -999 到 999 之间的非零整数');
+    if (!this.groups.some(group => group.id === Number(groupId))) throw new ApiError('小组选择已失效，请重新读取');
+    try {
+      await this.client.request('/tea/test/common/grade/submit/', { body: { ...this.context(className, subject), group_id: Number(groupId), stu_ids: [], score: delta, lesson_id: 0, object_id: 0, object_type: 8 } });
+    } catch (error) {
+      if (error.uncertain) this.uncertain = true;
+      throw error;
+    }
+    return 1;
+  }
 }
 
-module.exports = { ApiClient, ApiError, RealStore, dates };
+module.exports = { ApiClient, ApiError, RealStore, dates, CATALOG_READ_ALLOWLIST };

@@ -128,6 +128,31 @@ test('recorded delete follows canDeleteRecording and needs confirmation', async 
   assert.equal(app.canDeleteRecorded({ upload_status: 0, transcode_status: 0, is_reviewed: 0 }), true);
 });
 
+test('unknown recorded deletion result locks further delete attempts without replay', async () => {
+  const { app, calls } = fixture();
+  await app.loadBrowsePage();
+  const deleteOriginal = app.features.deleteRecordedCourse.bind(app.features);
+  app.features.deleteRecordedCourse = async id => {
+    if (calls.some(item => item.path === '/tea/recorded-course/video/delete/')) throw new Error('网络状态未知');
+    return deleteOriginal(id);
+  };
+  const originalFetch = app.features.client.fetch;
+  app.features.client.fetch = async (url, options) => {
+    if (url.pathname === '/tea/recorded-course/video/delete/') {
+      calls.push({ url, path: url.pathname, options });
+      throw new Error('offline');
+    }
+    return originalFetch(url, options);
+  };
+  await app.handle('d');
+  await app.handle('y');
+  assert.equal(app.features.recordedWriteUncertain, true);
+  assert.equal(calls.filter(item => item.path === '/tea/recorded-course/video/delete/').length, 1);
+  await app.handle('d');
+  assert.match(app.message, /结果未知/);
+  assert.equal(calls.filter(item => item.path === '/tea/recorded-course/video/delete/').length, 1);
+});
+
 test('recorded filter picker loads stage options and applies grade/subject/type', async () => {
   const { app, calls } = fixture();
   await app.loadBrowsePage();

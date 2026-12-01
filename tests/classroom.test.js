@@ -70,6 +70,36 @@ test('workspace seeds student list from index.info.stu_list', async () => {
   assert.match(app.message, /在线 1\/49/);
 });
 
+test('workspace permission refresh clears stale gated classroom tools and assistant data', async () => {
+  const f = fixture();
+  await f.store.initialize();
+  const features = new FeatureStore(f.client);
+  const originalFetch = f.client.fetch;
+  f.client.fetch = async (url, options) => {
+    if (url.pathname === '/tea/test/classroom/index/') return { ok: true, json: async () => ({ response: 'ok', data: { info: { lesson_id: 1024701, class_id: 39834, stu_list: [] }, handouts_list: [], task_list: [], exam_list: [], permission: [{ id: 10, status: 0 }, { id: 11, status: 0 }] } }) };
+    return originalFetch(url, options);
+  };
+  features.classroomLive.tools = [{ name: 'old tool' }];
+  features.classroomLive.toolGroups = [{ subject_name: '旧科目', tools: [{ name: 'old tool' }] }];
+  features.classroomLive.assistant = { name: 'old assistant' };
+  features.classroomLive.aiActive = true;
+  await features.loadClassroomWorkspace({ classId: 39834, subjectId: 20, lessonId: 1024701, date: '2026-11-28', studyType: 0, objectId: 0, ipAds: 'null' });
+  assert.deepEqual(features.classroomLive.tools, []);
+  assert.deepEqual(features.classroomLive.toolGroups, []);
+  assert.equal(features.classroomLive.assistant, null);
+  assert.equal(features.classroomLive.aiActive, false);
+});
+
+test('tool directory clears stale groups before failed refresh', async () => {
+  const client = new ApiClient({ fetchImpl: async () => { throw new Error('network'); } });
+  const features = new FeatureStore(client);
+  features.classroomLive.tools = [{ name: 'old tool' }];
+  features.classroomLive.toolGroups = [{ subject_name: '旧科目', tools: [{ name: 'old tool' }] }];
+  await assert.rejects(features.loadClassroomTools(), /检查网络/);
+  assert.deepEqual(features.classroomLive.tools, []);
+  assert.deepEqual(features.classroomLive.toolGroups, []);
+});
+
 test('workspace content view cycles handouts, tasks, exams and permissions', async () => {
   const { app } = await started();
   app.handle('c');
@@ -120,6 +150,33 @@ test('ending the classroom sends user_id=0 and clears workspace', async () => {
   assert.match(app.render(), /未开课/);
 });
 
+test('classroom end and material end block duplicate or uncertain writes', async () => {
+  const { app, requests } = await started();
+  const client = app.features.client;
+  const originalRequest = client.request.bind(client);
+  let failEnd = true;
+  client.request = async (path, options) => {
+    if (path === '/tea/test/inlesson/down/' && failEnd) { const error = new Error('timeout'); error.uncertain = true; throw error; }
+    if (path === '/tea/test/classroom/handouts/send_material/end/' && failEnd) { const error = new Error('timeout'); error.uncertain = true; throw error; }
+    return originalRequest(path, options);
+  };
+  await assert.rejects(app.features.endClassroom(1024701, 0), /timeout/);
+  await assert.rejects(app.features.endClassroom(1024701, 0), /结果未知/);
+  await assert.rejects(app.features.finishClassroomMaterial({ objectId: 538596, lessonId: 1024701 }), /timeout/);
+  await assert.rejects(app.features.finishClassroomMaterial({ objectId: 538596, lessonId: 1024701 }), /结果未知/);
+  assert.equal(requests.filter(call => call.url.pathname.endsWith('/inlesson/down/')).length, 0);
+  assert.equal(requests.filter(call => call.url.pathname.endsWith('/send_material/end/')).length, 0);
+
+  failEnd = false;
+  const fresh = new FeatureStore(client);
+  await fresh.endClassroom(1024701, 0);
+  await assert.rejects(fresh.endClassroom(1024701, 0), /已请求结束/);
+  await fresh.finishClassroomMaterial({ objectId: 538596, lessonId: 1024701 });
+  await fresh.finishClassroomMaterial({ objectId: 538596, lessonId: 1024701 });
+  assert.equal(requests.filter(call => call.url.pathname.endsWith('/inlesson/down/')).length, 1);
+  assert.equal(requests.filter(call => call.url.pathname.endsWith('/send_material/end/')).length, 2);
+});
+
 test('re-entering classroom keeps an active workspace instead of creating a new one', async () => {
   const { app, requests } = await started();
   const before = requests.filter(r => r.url.pathname === '/tea/test/classroom/index/').length;
@@ -167,6 +224,71 @@ test('opening a classroom handout loads detail and draw snapshot before current 
   await app.handleClassroomWorkspace('c');
   assert.equal(app.message, '预览链接已复制到剪贴板');
   assert.match(app.testCopiedUrl, /office-cn-beijing/);
+});
+
+test('switching classroom handouts finishes the old object first and does not re-finish the same object', async () => {
+  const { app, requests } = await started();
+  app.features.classroomCurrentHandoutId = 538500;
+  app.handle('c');
+  app.featureIndex = 0;
+  const start = requests.length;
+  await app.handle('', { name: 'return' });
+  const handoutCalls = requests.slice(start).filter(call => [
+    '/tea/test/classroom/get/handouts/info/',
+    '/tea/test/draw/get_stu_list/',
+    '/tea/test/draw/get/',
+    '/tea/test/classroom/handouts/send_material/end/',
+  ].includes(call.url.pathname));
+  assert.deepEqual(handoutCalls.map(call => call.url.pathname), [
+    '/tea/test/classroom/handouts/send_material/end/',
+    '/tea/test/classroom/get/handouts/info/',
+    '/tea/test/draw/get_stu_list/',
+    '/tea/test/draw/get/',
+    '/tea/test/classroom/handouts/send_material/end/',
+  ]);
+  assert.deepEqual(handoutCalls.filter(call => call.url.pathname.endsWith('/send_material/end/')).map(call => call.url.searchParams.get('object_id')), ['538500', '538596']);
+
+  app.classroomView = 'content';
+  app.classroomContentTab = 'handouts';
+  app.featureIndex = 0;
+  const repeatStart = requests.length;
+  await app.handle('', { name: 'return' });
+  assert.equal(requests.slice(repeatStart).filter(call => call.url.pathname.endsWith('/send_material/end/')).length, 0);
+});
+
+test('switching classroom handouts back to a previously finished object is allowed', async () => {
+  const { app, requests } = await started();
+  app.features.classroomHandouts = [
+    { object_id: 538500, name: '讲义 A' },
+    { object_id: 538596, name: '讲义 B' },
+  ];
+  app.features.classroomCurrentHandoutId = 538500;
+  app.handle('c');
+  app.featureIndex = 1;
+  await app.handle('', { name: 'return' });
+  app.classroomView = 'content';
+  app.classroomContentTab = 'handouts';
+  app.featureIndex = 0;
+  const start = requests.length;
+  await app.handle('', { name: 'return' });
+  const endedObjects = requests.slice(start)
+    .filter(call => call.url.pathname.endsWith('/send_material/end/'))
+    .map(call => call.url.searchParams.get('object_id'));
+  assert.deepEqual(endedObjects, ['538596', '538500']);
+});
+
+test('switching to a handout without PPT still finishes the previous material', async () => {
+  const { app, requests } = await started();
+  app.features.classroomCurrentHandoutId = 538500;
+  app.features.getClassroomHandoutInfo = async () => ({ object_id: 538596, name: '无 PPT 讲义', q_list: [] });
+  app.handle('c');
+  app.featureIndex = 0;
+  const start = requests.length;
+  await app.handle('', { name: 'return' });
+  const endCalls = requests.slice(start).filter(call => call.url.pathname.endsWith('/send_material/end/'));
+  assert.equal(endCalls.length, 1);
+  assert.equal(endCalls[0].url.searchParams.get('object_id'), '538500');
+  assert.equal(app.features.classroomCurrentHandoutId, 0);
 });
 
 test('workspace analysis still requires confirmation', async () => {

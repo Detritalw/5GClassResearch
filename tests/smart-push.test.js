@@ -133,7 +133,7 @@ function pushApp(overrides = {}) {
       case '/tea/test/v2/push/correct/list/': data = overrides.correction || CORRECTION_LIST; break;
       case '/tea/test/v2/push/correct/question/': data = overrides.correctionQuestion || CORRECTION_QUESTION; break;
       case '/tea/test/v2/push/correct/submit/': data = {}; break;
-      case '/tea/test/teaching/book/': data = BOOKS; break;
+      case '/tea/test/teaching/book_all/': data = BOOKS; break;
       default: throw new Error(`unknown request ${path}`);
     }
     // 真实接口每次返回新对象；深拷贝避免用例之间共享 fixture 引用。

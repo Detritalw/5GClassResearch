@@ -2,6 +2,8 @@
 'use strict';
 const { ApiError } = require('./api');
 const { randomUUID } = require('node:crypto');
+const { parseSafeExternalUrl } = require('./safe-url');
+const { streamAssistantCompletion } = require('./ai-stream');
 
 function checkedArray(data, key, label) {
   if (!Array.isArray(data?.[key])) throw new ApiError(`${label}响应格式不符合预期`);
@@ -38,6 +40,11 @@ class FeatureStore {
     this.taskMeta = null;
     this.exams = [];
     this.examMeta = null;
+    this.examScoreOptions = null;
+    this.examScores = [];
+    this.examScoreMeta = null;
+    this.examScoreClasses = { admin: [], teaching: [] };
+    this.examScoreReport = null;
     this.lessonAnalyses = [];
     this.lessonAnalysisMeta = null;
     this.lessonAnalysisDetail = null;
@@ -48,6 +55,7 @@ class FeatureStore {
     this.lessonAnalysisRanks = [];
     this.lessonAnalysisScoreDetail = [];
     this.studyClasses = [];
+    this.schoolPermissions = [];
     this.studyBooks = [];
     this.studyRole = 1;
     this.studyDuty = 0;
@@ -68,6 +76,7 @@ class FeatureStore {
     this.msgMeta = null;
     this.recordedCourses = [];
     this.recordedMeta = null;
+    this.recordedWriteUncertain = false;
     this.recordedGrades = [];
     this.recordedSubjects = [];
     this.moralTemplates = [];
@@ -79,6 +88,85 @@ class FeatureStore {
     this.handoutMeta = null;
     this.handoutResources = [];
     this.handoutResourceMeta = null;
+    this.resourceQuestionFilters = null;
+    this.resourceSearchSchools = [];
+    this.resourceErrorTypes = null;
+    this.resourceErrorFilters = null;
+    this.resourceErrorSubjects = [];
+    this.studyWrongClasses = [];
+    this.studyWrongSubjects = [];
+    this.studyWrongPages = null;
+    this.studyWrongScanClasses = [];
+    this.studyWrongScanSubjects = [];
+    this.studyWrongScanPages = null;
+    this.studyWrongScanStudents = [];
+    this.studyWrongScanFollow = [];
+    this.studyFollowWriteUncertain = { legacy: false, modern: false };
+    this.studyWrongScanDetails = null;
+    this.resourceErrorWriteUncertain = false;
+    this.externalResourceRows = [];
+    this.externalResourceMeta = null;
+    this.externalQuestionSources = [];
+    this.externalProvinces = [];
+    this.externalKnowledgeTree = [];
+    this.aiBookKnowledgeGraph = [];
+    this.assistantGroups = [];
+    this.assistantHistory = [];
+    this.assistantHistoryHasMore = false;
+    this.assistantHistoryMessages = [];
+    this.assistantHistoryWriteUncertain = false;
+    this.assistantCompletionSaveUncertain = false;
+    this.teachingPlanTemplates = [];
+    this.teachingPlanRecommendations = [];
+    this.teachingPlanWriteUncertain = false;
+    this.assistantWriteUncertain = false;
+    this.teachingToolWriteUncertain = false;
+    this.resourceWriteUncertain = false;
+    this.resourceTtsCreateUncertain = false;
+    this.resourceTtsTasks = new Map();
+    this.materialAddUncertain = false;
+    this.paperScanReparseUncertain = false;
+    this.paperScanReparsedStudents = new Set();
+    this.paperScanDeleteUncertain = false;
+    this.paperScanImageUploadUncertain = false;
+    this.paperScanDeletedStudents = new Set();
+    this.paperScanAnswerWriteUncertain = new Set();
+    this.paperScanAnswerWrites = new Set();
+    this.paperScanAnswerWritePending = new Set();
+    this.paperScanAssignmentUncertain = new Set();
+    this.paperScanAssignmentPending = new Set();
+    this.paperScanAssignedBatches = new Set();
+    this.paperPdfWriteUncertain = false;
+    this.paperPdfGeneratedTasks = new Set();
+    this.paperPdfTaskWriteUncertain = false;
+    this.paperPdfTasks = new Map();
+    this.paperQuestionDeleteUncertain = false;
+    this.paperDeletedQuestions = new Set();
+    this.paperQuestionParseUncertain = false;
+    this.paperParsedQuestions = new Set();
+    this.paperQuestionVerifyUncertain = false;
+    this.paperVerifiedQuestions = new Set();
+    this.paperParseResultWriteUncertain = false;
+    this.paperTaskCreateUncertain = false;
+    this.paperTaskCreateStarted = new Set();
+    this.paperSavedQuestions = new Set();
+    this.paperVerifyAllUncertain = false;
+    this.paperVerifiedTasks = new Set();
+    this.correctionWriteUncertain = false;
+    this.correctionImageUploadUncertain = false;
+    this.aiCorrectionWriteUncertain = false;
+    this.aiCorrectionSavedDetails = new Set();
+    this.aiCorrectionSubmittedStudents = new Set();
+    this.aiCorrectionWriteInFlight = new Set();
+    this.customStandardWriteUncertain = false;
+    this.examCorrectorWriteUncertain = false;
+    this.examCorrectorChangedClasses = new Set();
+    this.examCorrectorPendingVerification = new Set();
+    this.examCorrectorTargets = new Map();
+    this.profileWriteUncertain = false;
+    this.profileHeadWriteUncertain = false;
+    this.accountCancelWriteUncertain = false;
+    this.logoutWriteUncertain = false;
     this.handoutSendTargets = [];
     this.handoutDetail = null;
     this.books = [];
@@ -86,7 +174,13 @@ class FeatureStore {
     this.handoutResultClasses = [];
     this.handoutResult = null;
     this.teaId = 0;
-    this.classroomLive = { active: null, results: null, ranking: [], analysis: null, tools: [], assistant: null, aiActive: false, pollError: '' };
+    this.classroomLive = { active: null, results: null, ranking: [], analysis: null, tools: [], toolGroups: [], assistant: null, aiActive: false, pollError: '', rollCalls: [] };
+    this.classroomGradeUncertain = false;
+    this.classroomEndPending = false;
+    this.classroomEndUncertain = false;
+    this.classroomEndRequested = new Set();
+    this.classroomMaterialEndPending = new Set();
+    this.classroomMaterialEndUncertain = new Set();
     this.classroomPreviewToken = null;
     this.classroomDrawPage = 1;
     this.classroomAnalysisTab = 'participation';
@@ -126,6 +220,19 @@ class FeatureStore {
     return checkedArray(data, 'class_list', '班级列表');
   }
 
+  async rosterWrite(path, options) {
+    if (this.rosterWriteUncertain) throw new ApiError('上次班级或学生管理写入结果未知，请先到网页核对');
+    try {
+      return await this.client.request(path, options);
+    } catch (error) {
+      if (error?.uncertain) {
+        this.rosterWriteUncertain = true;
+        this.rosterLabelWriteUncertain = true;
+      }
+      throw error;
+    }
+  }
+
   async addStudent({ classId, name, username, force = false } = {}) {
     const studentName = String(name || '').trim();
     const account = String(username || '').trim();
@@ -134,7 +241,7 @@ class FeatureStore {
     if (account.length !== 11) throw new ApiError('学生账号需 11 个字符');
     const body = { class_id: Number(classId), stu_list: [{ id: 0, name: studentName, username: account }] };
     if (force) body.is_force = 1;
-    const data = await this.client.request('/tea/test/common/stu/dlg/', { body });
+    const data = await this.rosterWrite('/tea/test/common/stu/dlg/', { body });
     return { status: Number(data?.status) || 0, clsName: data?.cls_name || '' };
   }
 
@@ -142,7 +249,7 @@ class FeatureStore {
     if (!Number(classId)) throw new ApiError('请选择班级');
     const ids = studentIds.map(Number).filter(id => id > 0);
     if (!ids.length) throw new ApiError('请选择要加入的学生');
-    const data = await this.client.request('/tea/test/common/stu/dlg/', { body: { class_id: Number(classId), stu_list: ids.map(id => ({ id })) } });
+    const data = await this.rosterWrite('/tea/test/common/stu/dlg/', { body: { class_id: Number(classId), stu_list: ids.map(id => ({ id })) } });
     return data?.message || '';
   }
 
@@ -150,13 +257,13 @@ class FeatureStore {
     if (!Number(classId)) throw new ApiError('请选择班级');
     const ids = studentIds.map(Number).filter(id => id > 0);
     if (!ids.length) throw new ApiError('请选择要移出的学生');
-    return this.client.request('/tea/test/common/stu/remove/', { body: { class_id: Number(classId), stu_ids: ids } });
+    return this.rosterWrite('/tea/test/common/stu/remove/', { body: { class_id: Number(classId), stu_ids: ids } });
   }
 
   async resetStudentPassword(username) {
     const account = String(username || '').trim();
     if (!account) throw new ApiError('该学生缺少登录账号');
-    const data = await this.client.request('/base/account/reset_psw/', { publicApi: true, body: { username: account, password: '123456', code: 'jiaohuketang' } });
+    const data = await this.rosterWrite('/base/account/reset_psw/', { publicApi: true, body: { username: account, password: '123456', code: 'jiaohuketang' } });
     if (Number(data?.status) !== 1) throw new ApiError('密码重置未成功，请稍后重试');
     return true;
   }
@@ -164,6 +271,32 @@ class FeatureStore {
   async loadSchoolGrades() {
     const data = await this.client.request('/tea/test/common/school/grade/list/');
     return checkedArray(data, 'grade_list', '年级列表');
+  }
+
+  async loadAnalysisReportOptions() {
+    const stageId = Number(await this.loadStage()) || 0;
+    if (!stageId) throw new ApiError('读取分析报告选项缺少当前学段');
+    const [gradeData, classData, subjectData] = await Promise.all([
+      this.client.request('/tea/test/common/tea/grade_list/', { params: { stage_id: stageId } }),
+      this.client.request('/tea/test/common/tea/cls_list/', { params: { stage_id: stageId } }),
+      this.client.request('/tea/test/common/tea/subject_list/', { params: { stage_id: stageId } }),
+    ]);
+    const grades = checkedArray(gradeData, 'grade_list', '分析报告年级选项');
+    const classes = checkedArray(classData, 'cls_list', '分析报告班级选项');
+    const subjects = checkedArray(subjectData, 'subject_list', '分析报告学科选项');
+    return {
+      stageId,
+      grades: grades.map(item => String(item.grade_name || '')).filter(Boolean),
+      classes: classes.map(item => ({ id: Number(item.id), name: String(item.name || ''), gradeName: String(item.grade_name || ''), classType: Number(item.class_type) || 0 })).filter(item => item.id > 0 && item.name),
+      subjects: subjects.map(item => String(item.subject_name || '')).filter(Boolean),
+    };
+  }
+
+  async loadAnalysisReportStudents(classId) {
+    const id = Number(classId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('读取分析报告学生选项缺少有效班级');
+    const data = await this.client.request('/tea/test/common/stu/list/', { params: { class_id: id } });
+    return checkedArray(data, 'stu_list', '分析报告学生选项').map(item => String(item.stu_name || '')).filter(Boolean);
   }
 
   async loadSchoolSubjects() {
@@ -176,12 +309,12 @@ class FeatureStore {
     const className = String(name || '').trim();
     const subjects = subjectIds.map(Number).filter(id => id > 0);
     if (!Number(gradeId) || !className || [...className].length > 10 || !subjects.length) throw new ApiError('请填写有效年级、班级名称（最多 10 字）和至少一个学科');
-    return this.client.request('/tea/test/common/class/create/', { body: { grade_id: Number(gradeId), name: className, subject_ids: subjects } });
+    return this.rosterWrite('/tea/test/common/class/create/', { body: { grade_id: Number(gradeId), name: className, subject_ids: subjects } });
   }
 
   async deleteVirtualClass(classId) {
     if (!Number(classId)) throw new ApiError('请选择有效班级');
-    return this.client.request('/tea/test/common/class/remove/', { body: { class_id: Number(classId) } });
+    return this.rosterWrite('/tea/test/common/class/remove/', { body: { class_id: Number(classId) } });
   }
 
   async loadClassSubjects(classId) {
@@ -199,7 +332,7 @@ class FeatureStore {
 
   async saveStudentLabels({ classId, studentId, labelIds = [] } = {}) {
     if (!Number(classId) || !Number(studentId)) throw new ApiError('请选择班级和学生');
-    return this.client.request('/tea/test/common/label/save_stu_label/', { body: { stu_id: Number(studentId), cls_id: Number(classId), label_id_list: labelIds.map(Number).filter(id => id > 0) } });
+    return this.rosterWrite('/tea/test/common/label/save_stu_label/', { body: { stu_id: Number(studentId), cls_id: Number(classId), label_id_list: labelIds.map(Number).filter(id => id > 0) } });
   }
 
   async loadGroups(classId) {
@@ -212,12 +345,12 @@ class FeatureStore {
     const groupName = String(name || '').trim();
     const members = students.map(item => ({ id: Number(item.id), role: Number(item.role) }));
     if (!Number(classId) || !groupName || [...groupName].length > 10 || !members.some(member => member.role === 2) || !members.some(member => member.role === 1) || members.some(member => !member.id || ![1, 2].includes(member.role))) throw new ApiError('小组需要有效班级、名称、组长和至少一名组员');
-    return this.client.request('/tea/test/common/group/create/', { body: { class_id: Number(classId), group_id: Number(groupId) || 0, name: groupName, stu_list: members } });
+    return this.rosterWrite('/tea/test/common/group/create/', { body: { class_id: Number(classId), group_id: Number(groupId) || 0, name: groupName, stu_list: members } });
   }
 
   async deleteGroup(groupId) {
     if (!Number(groupId)) throw new ApiError('请选择有效小组');
-    return this.client.request('/tea/test/common/class/remove/', { body: { group_id: Number(groupId) } });
+    return this.rosterWrite('/tea/test/common/class/remove/', { body: { group_id: Number(groupId) } });
   }
 
   async loadClassLabels(classId, subjectId) {
@@ -232,7 +365,7 @@ class FeatureStore {
     if (!remove && (!labelName || [...labelName].length > 10)) throw new ApiError('标签名不能为空且不能超过 10 个字');
     const body = remove ? { label_id: Number(labelId), type: 2 } : { label_id: Number(labelId) || 0, type: Number(labelId) ? 1 : 0, name: labelName, class_id: Number(classId), subject_id: Number(subjectId), stu_id_list: studentIds.map(Number).filter(id => id > 0) };
     if (remove && !body.label_id) throw new ApiError('请选择有效标签');
-    return this.client.request('/tea/test/common/label/save_label/', { body });
+    return this.rosterWrite('/tea/test/common/label/save_label/', { body });
   }
 
   async loadClassroomClasses() {
@@ -271,6 +404,14 @@ class FeatureStore {
     this.classroomTasks = Array.isArray(data.task_list) ? data.task_list : [];
     this.classroomExams = Array.isArray(data.exam_list) ? data.exam_list : [];
     this.classroomPermissions = Array.isArray(data.permission) ? data.permission : [];
+    if (Number(this.classroomPermissions.find(item => Number(item.id) === 10)?.status) !== 1) {
+      this.classroomLive.tools = [];
+      this.classroomLive.toolGroups = [];
+    }
+    if (Number(this.classroomPermissions.find(item => Number(item.id) === 11)?.status) !== 1) {
+      this.classroomLive.assistant = null;
+      this.classroomLive.aiActive = false;
+    }
     // HAR 证据：classroom/index 的 info.stu_list 已含全班学生与在线状态，
     // 初始化后直接作为名册展示，按 r 再拉 /inlesson/online/stu/list/ 刷新。
     if (Array.isArray(data.info.stu_list)) this.onlineStudents = data.info.stu_list;
@@ -346,14 +487,36 @@ class FeatureStore {
   async submitClassroomScore({ lessonId, studentIds, score, objectId = 0, objectType = 8 }) {
     if (!lessonId || !Array.isArray(studentIds) || !studentIds.length || !Number.isInteger(Number(score)) || !Number(score)) throw new ApiError('课中评分参数无效');
     if (![5, 6, 8].includes(Number(objectType)) || this.classroomClosed) throw new ApiError('当前课堂不可评分');
-    return this.client.request('/tea/test/common/grade/submit/', { body: { lesson_id: Number(lessonId), object_id: Number(objectId) || 0, object_type: Number(objectType), group_id: 0, stu_ids: studentIds.map(Number), score: Number(score) } });
+    if (this.classroomGradeUncertain) throw new ApiError('上次课中评分结果未知，请到网页核对后再继续评分');
+    try {
+      return await this.client.request('/tea/test/common/grade/submit/', { body: { lesson_id: Number(lessonId), object_id: Number(objectId) || 0, object_type: Number(objectType), group_id: 0, stu_ids: studentIds.map(Number), score: Number(score) } });
+    } catch (error) {
+      if (error?.uncertain) this.classroomGradeUncertain = true;
+      throw error;
+    }
   }
 
   async loadClassroomTools() {
+    this.classroomLive.tools = [];
+    this.classroomLive.toolGroups = [];
     const data = await this.client.request('/tea/test/AI/get_kt_tool/');
     const groups = checkedArray(data, 'tools', '教学工具');
-    this.classroomLive.tools = groups.flatMap(group => (group.tools || []).map(tool => ({ ...tool, subject_name: group.subject_name || '其他' })));
+    this.classroomLive.toolGroups = groups.map(group => ({
+      subject_name: String(group.subject_name || '其他'),
+      tools: Array.isArray(group.tools) ? group.tools.map(tool => ({ ...tool })) : [],
+    }));
+    this.classroomLive.tools = this.classroomLive.toolGroups.flatMap(group => group.tools.map(tool => ({ ...tool, subject_name: group.subject_name })));
     return this.classroomLive.tools;
+  }
+
+  async reportOfficePreviewUsage(url) {
+    let hostname;
+    try { hostname = new URL(url).hostname.toLowerCase().replace(/\.+$/, ''); } catch { return false; }
+    if (hostname !== 'ow365.cn' && !hostname.endsWith('.ow365.cn')) return false;
+    try {
+      await this.client.request('/public/usage/office_365/', { publicApi: true, body: { is_internal: false } });
+    } catch {}
+    return true;
   }
 
   async setClassroomAssistant(lessonId, active) {
@@ -368,6 +531,258 @@ class FeatureStore {
     const data = await this.client.request('/tea/ai/assistant_info/', { apiHost: 'ai', params: { assistant_name: subjectName, default_assistant_id: 17 } });
     this.classroomLive.assistant = data?.info || null;
     return this.classroomLive.assistant;
+  }
+
+  async loadAssistantGroups() {
+    const data = await this.client.request('/tea/ai/get_assistant/', { apiHost: 'ai' });
+    if (!Array.isArray(data?.group_list)) throw new ApiError('AI 助手目录响应缺少 group_list');
+    this.assistantGroups = data.group_list.map(group => ({
+      group_name: String(group.group_name || ''),
+      group_type: Number(group.group_type) || 0,
+      assistant_list: Array.isArray(group.assistant_list) ? group.assistant_list.map(item => ({
+        assistant_id: Number(item.assistant_id) || 0,
+        assistant_name: String(item.assistant_name || ''),
+        desc: String(item.desc || ''),
+        link: String(item.link || ''),
+        collect: Number(item.collect) || 0,
+      })) : [],
+    }));
+    return this.assistantGroups;
+  }
+
+  async generateTeachingTool({ assistantId, prompt, params = {} } = {}) {
+    if (this.teachingToolWriteUncertain) throw new ApiError('上次 AI 教学工具生成结果未知，请到网页核对后再继续');
+    const id = Number(assistantId);
+    if (![45, 46, 47].includes(id)) throw new ApiError('AI 教学工具助手 ID 仅允许 45、46、47');
+    if (prompt !== undefined && typeof prompt !== 'string') throw new ApiError('AI 教学工具提示内容格式无效');
+    const array = (value, label) => {
+      if (!Array.isArray(value) || value.some(item => typeof item !== 'string' || !item.trim())) throw new ApiError(`${label}必须是非空字符串数组`);
+      return value.map(item => item.trim());
+    };
+    const body = {
+      assistant_id: id,
+      q_list: array(params.q_list ?? [], 'q_list'),
+      ans_list: array(params.ans_list ?? [], 'ans_list'),
+      rule: String(params.rule ?? ''),
+      en: array(params.en ?? [], 'en'),
+      cn: array(params.cn ?? [], 'cn'),
+    };
+    if (id === 46 && (!body.q_list.length || body.q_list.length !== body.ans_list.length || !body.rule.trim())) throw new ApiError('趣味对对碰必须提供等长问题/答案和匹配规则');
+    if ([45, 47].includes(id) && (!body.en.length || body.en.length !== body.cn.length || new Set(body.en).size !== body.en.length)) throw new ApiError('单词游戏必须提供等长且不重复的单词与中文释义');
+    try {
+      const data = await this.client.request('/tea/test/AI/make_tool/', { body, writeIntent: true });
+      const htmlUrl = typeof data?.html === 'string' ? parseSafeExternalUrl(data.html) : null;
+      if (!data || !Number.isSafeInteger(Number(data.chat_id)) || Number(data.chat_id) <= 0 || !htmlUrl) {
+        this.teachingToolWriteUncertain = true;
+        throw new ApiError('AI 教学工具响应缺少有效 chat_id/html URL，生成结果未知，请到网页核对');
+      }
+      return { chatId: Number(data.chat_id), html: htmlUrl.toString() };
+    } catch (error) {
+      if (error?.uncertain) this.teachingToolWriteUncertain = true;
+      throw error;
+    }
+  }
+
+  async loadTeachingPlanTemplates() {
+    const data = await this.client.request('/tea/ai/teaching_plan/temp/list/', { apiHost: 'ai' });
+    if (!Array.isArray(data?.temp_list)) throw new ApiError('教案模板响应缺少 temp_list');
+    this.teachingPlanTemplates = data.temp_list;
+    return this.teachingPlanTemplates;
+  }
+
+  async loadTeachingPlanRecommendations(subjectId) {
+    const id = Number(subjectId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('学科 ID 无效，无法读取推荐课程');
+    const data = await this.client.request('/tea/ai/teaching_plan/recommend/', { apiHost: 'ai', params: { subject_id: id } });
+    if (!Array.isArray(data?.course_list)) throw new ApiError('推荐课程响应缺少 course_list');
+    this.teachingPlanRecommendations = data.course_list;
+    return this.teachingPlanRecommendations;
+  }
+
+  async deleteTeachingPlanTemplate(tempId) {
+    if (this.teachingPlanWriteUncertain) throw new ApiError('上次教案模板写入结果未知，请到网页核对后再继续');
+    const id = Number(tempId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('模板 ID 无效');
+    try {
+      await this.client.request('/tea/ai/teaching_plan/temp/del/', { apiHost: 'ai', params: { temp_id: id }, writeIntent: true });
+    } catch (error) {
+      if (error?.uncertain) this.teachingPlanWriteUncertain = true;
+      throw error;
+    }
+    this.teachingPlanTemplates = this.teachingPlanTemplates.filter(item => Number(item.temp_id) !== id);
+    return true;
+  }
+
+  async saveTeachingPlanTemplate(info = {}) {
+    if (this.teachingPlanWriteUncertain) throw new ApiError('上次教案模板写入结果未知，请到网页核对后再继续');
+    const body = {};
+    for (const field of ['book_name', 'catalog_name', 'target', 'course_name', 'course_step', 'other_require']) body[field] = String(info[field] ?? '').trim();
+    if (!body.book_name || !body.catalog_name || !body.target) throw new ApiError('请填写网页要求的教材、课文和教学目标');
+    if (info.res_list !== undefined && !Array.isArray(info.res_list)) throw new ApiError('模板资源列表格式无效');
+    body.res_list = info.res_list || [];
+    try {
+      const data = await this.client.request('/tea/ai/teaching_plan/temp/save/', { apiHost: 'ai', body, writeIntent: true });
+      return data;
+    } catch (error) {
+      if (error?.uncertain) this.teachingPlanWriteUncertain = true;
+      throw error;
+    }
+  }
+
+  async loadAssistantHistory({ assistantId, cursor = 0, title = '' } = {}) {
+    const id = Number(assistantId);
+    if (!id) throw new ApiError('请选择有效的 AI 助手');
+    const data = await this.client.request('/tea/ai/history_chat/', {
+      apiHost: 'ai',
+      body: { chat_id: Number(cursor) || 0, title: String(title || ''), assistant_id: id },
+    });
+    if (!Array.isArray(data?.chat_list) || data.more_chat === undefined) throw new ApiError('AI 会话列表响应格式不符合预期');
+    const rows = data.chat_list.map(item => ({
+      chat_id: Number(item.chat_id) || 0,
+      title: String(item.title || ''),
+      update_time: item.update_time || item.add_time || '',
+      date_type: Number(item.date_type) || 0,
+    })).filter(item => item.chat_id > 0);
+    this.assistantHistory = cursor ? [...this.assistantHistory, ...rows.filter(item => !this.assistantHistory.some(existing => existing.chat_id === item.chat_id))] : rows;
+    this.assistantHistoryHasMore = Number(data.more_chat) === 1;
+    return this.assistantHistory;
+  }
+
+  async loadAssistantHistoryMessages(chatId) {
+    const id = Number(chatId);
+    if (!id) throw new ApiError('会话缺少有效 ID');
+    const data = await this.client.request('/tea/ai/history_message/', { apiHost: 'ai', params: { chat_id: id } });
+    if (!Array.isArray(data?.msg_list)) throw new ApiError('AI 历史消息响应缺少 msg_list');
+    this.assistantHistoryMessages = data.msg_list.map(item => ({
+      msg_id: item.msg_id,
+      role: Number(item.role) || 0,
+      content: String(item.content || ''),
+      reasoning_content: String(item.reasoning_content || ''),
+      timestamp: item.timestamp || '',
+      thumbs: Number(item.thumbs) || 0,
+      references: Array.isArray(item.references) ? item.references : [],
+      reasoning_duration: item.reasoning_duration ?? null,
+      previous_response_id: item.previous_response_id || '',
+      extra_info: item.extra_info && typeof item.extra_info === 'object' && !Array.isArray(item.extra_info) ? item.extra_info : null,
+      thoughts: Array.isArray(item.thoughts) ? item.thoughts : [],
+    }));
+    return this.assistantHistoryMessages;
+  }
+
+  async streamAssistantCompletion({ assistantId, chatId = 0, content, resources = [], deep = 0, webSearch = 0, previousResponseId = '', bookInfo = null, signal, onEvent } = {}) {
+    if (!this.client.sessionid || !this.client.uuid) throw new ApiError('AI 对话缺少会话凭据');
+    try {
+      await streamAssistantCompletion({
+        fetchImpl: this.client.fetch,
+        sessionid: this.client.sessionid,
+        uuid: this.client.uuid,
+        assistantId,
+        chatId,
+        content,
+        resources,
+        deep,
+        webSearch,
+        previousResponseId,
+        bookInfo,
+        signal,
+        onEvent,
+      });
+    } catch (error) {
+      if (error?.name === 'AbortError') throw error;
+      throw new ApiError(`AI 对话流失败：${error.message || '未知错误'}`);
+    }
+  }
+
+  async saveAssistantCompletion({ content, reasoningContent = '', chatId, previousResponseId = '', assistantId, bookInfo = null } = {}) {
+    if (this.assistantCompletionSaveUncertain || this.assistantHistoryWriteUncertain) throw new ApiError('上次 AI 会话保存结果未知，请到网页核对后再继续');
+    const id = Number(chatId) || 0;
+    const assistant = Number(assistantId);
+    if (!id || !assistant || typeof content !== 'string' || !content.trim()) throw new ApiError('AI 回复未完整生成或缺少服务端会话 ID，未保存');
+    const body = { content, reasoning_content: String(reasoningContent || ''), chat_id: id, previous_response_id: String(previousResponseId || '') };
+    if ([12, 51, 52].includes(assistant)) {
+      if (!bookInfo || typeof bookInfo !== 'object' || Array.isArray(bookInfo)) throw new ApiError('教辅助手缺少网页教材上下文，未保存');
+      body.extra_info = { book_info: bookInfo };
+    }
+    try {
+      const data = await this.client.request('/tea/ai/submit_completion/', { apiHost: 'ai', body });
+      if (!data || !Number(data.msg_id)) {
+        this.assistantCompletionSaveUncertain = true;
+        throw new ApiError('AI 回复保存响应缺少 msg_id，结果未知，请到网页核对');
+      }
+      return Number(data.msg_id);
+    } catch (error) {
+      if (error?.uncertain) this.assistantCompletionSaveUncertain = true;
+      else if (!(error instanceof ApiError)) this.assistantCompletionSaveUncertain = true;
+      throw error;
+    }
+  }
+
+  async renameAssistantChat({ chatId, title } = {}) {
+    if (this.assistantHistoryWriteUncertain) throw new ApiError('上次 AI 会话写入结果未知，请到网页核对后再继续');
+    const id = Number(chatId);
+    const nextTitle = String(title || '').trim();
+    if (!id || !nextTitle) throw new ApiError('会话 ID 与新标题不能为空');
+    try {
+      await this.client.request('/tea/ai/modify_title/', { apiHost: 'ai', body: { chat_id: id, title: nextTitle } });
+    } catch (error) {
+      if (error.uncertain) this.assistantHistoryWriteUncertain = true;
+      throw error;
+    }
+    return nextTitle;
+  }
+
+  async deleteAssistantChat(chatId) {
+    if (this.assistantHistoryWriteUncertain) throw new ApiError('上次 AI 会话写入结果未知，请到网页核对后再继续');
+    const id = Number(chatId);
+    if (!id) throw new ApiError('会话缺少有效 ID');
+    try {
+      await this.client.request('/tea/ai/del_chat/', { apiHost: 'ai', params: { chat_id: id }, writeIntent: true });
+    } catch (error) {
+      if (error.uncertain) this.assistantHistoryWriteUncertain = true;
+      throw error;
+    }
+    return true;
+  }
+
+  async evaluateAssistantMessage({ message, thumbs } = {}) {
+    if (this.assistantHistoryWriteUncertain) throw new ApiError('上次 AI 会话写入结果未知，请到网页核对后再继续');
+    const msgId = Number(message?.msg_id);
+    const value = Number(thumbs);
+    if (!msgId || ![0, 1, 2].includes(value)) throw new ApiError('AI 消息评价缺少有效 ID 或评价值');
+    try {
+      await this.client.request('/tea/ai/msg_evaluate/', { apiHost: 'ai', params: { msg_id: msgId, thumbs: value }, writeIntent: true });
+      message.thumbs = value;
+    } catch (error) {
+      if (error.uncertain) this.assistantHistoryWriteUncertain = true;
+      throw error;
+    }
+    return value;
+  }
+
+  async exportAssistantMessage(msgId) {
+    const id = Number(msgId);
+    if (!id) throw new ApiError('AI 回复缺少有效 msg_id');
+    const data = await this.client.request('/tea/ai/word_export/', { apiHost: 'ai', params: { msg_id: id } });
+    if (!data || typeof data.file_url !== 'string') throw new ApiError('AI Word 导出响应缺少 file_url');
+    let url;
+    try { url = new URL(data.file_url); } catch { throw new ApiError('AI Word 导出地址无效'); }
+    if (url.protocol !== 'https:' || url.username || url.password) throw new ApiError('AI Word 导出仅允许安全 HTTPS 地址');
+    return url.toString();
+  }
+
+  async toggleAssistantCollection(assistant) {
+    if (this.assistantWriteUncertain) throw new ApiError('上次助手收藏结果未知，请到网页核对后再继续');
+    const assistantId = Number(assistant?.assistant_id);
+    if (!assistantId) throw new ApiError('助手缺少有效 ID');
+    const collect = Number(assistant.collect) === 1 ? 0 : 1;
+    try {
+      await this.client.request('/tea/ai/collect_assistant/', { apiHost: 'ai', params: { assistant_id: assistantId, collect }, writeIntent: true });
+      assistant.collect = collect;
+    } catch (error) {
+      if (error.uncertain) this.assistantWriteUncertain = true;
+      throw error;
+    }
+    return collect;
   }
 
   async getClassroomHandoutInfo(objectId, lessonId) {
@@ -392,10 +807,12 @@ class FeatureStore {
 
   async makeClassroomAnalysis(lessonId) {
     if (!lessonId || this.classroomClosed) throw new ApiError('生成课堂分析缺少有效课堂 ID');
+    if (this.classroomAnalysisWriteUncertain) throw new ApiError('上次课堂分析生成结果未知，请先到网页核对');
     let data;
     try { data = await this.client.request('/tea/test/inlesson/make_lesson_analysis/', { body: { lesson_id: lessonId } }); }
     catch (error) {
       if (Number(error.code) === 50) throw new ApiError('课堂已结束，无法生成分析', 50);
+      if (error?.uncertain) this.classroomAnalysisWriteUncertain = true;
       throw error;
     }
     this.classroomLive.analysis = data && typeof data === 'object' ? data : null;
@@ -446,6 +863,85 @@ class FeatureStore {
     return this.client.request('/public/get_oss_token/', { publicApi: true });
   }
 
+  async uploadCorrectionImage(filePath, { clientFactory, now, studentId, questionId, askId, imageIndex = 0 } = {}) {
+    if (this.correctionImageUploadUncertain) throw new ApiError('上次批注图片上传结果未知，请核对 OSS 后再继续');
+    const { uploadCorrectionImage } = require('./oss-upload');
+    const credentials = await this.client.request('/public/get_oss_token/', { publicApi: true, params: { type: 1 } });
+    this.correctionImageUploadUncertain = true;
+    try {
+      const factory = clientFactory || (options => new (require('ali-oss'))(options));
+      const url = await uploadCorrectionImage(credentials, filePath, { clientFactory: factory, now, studentId, questionId, askId, imageIndex });
+      this.correctionImageUploadUncertain = false;
+      return url;
+    } catch (error) {
+      if (/仅支持有效 PNG\/JPG|20MB|无法读取|凭证不完整|目标无效|CDN (?:无效|不可信)|缺少网页要求/.test(error.message || '')) this.correctionImageUploadUncertain = false;
+      throw new ApiError(error.message || '批注图片上传失败');
+    }
+  }
+
+  async uploadPaperScanAnswerImage(filePath, { clientFactory } = {}) {
+    if (this.paperScanImageUploadUncertain) throw new ApiError('上次扫描图片上传结果未知，请到网页与 OSS 核对后再继续');
+    const { uploadScanAnswerImage } = require('./oss-upload');
+    const credentials = await this.client.request('/public/get_oss_token/', { publicApi: true, params: { type: 2 } });
+    this.paperScanImageUploadUncertain = true;
+    try {
+      const factory = clientFactory || (options => { const OSS = require('ali-oss'); return new OSS(options); });
+      const url = await uploadScanAnswerImage(credentials, filePath, { clientFactory: factory });
+      this.paperScanImageUploadUncertain = false;
+      return url;
+    } catch (error) {
+      if (/有效 PNG\/JPG|20MB|无法读取|凭证不完整|目标无效|CDN (?:无效|不可信)/.test(error.message || '')) this.paperScanImageUploadUncertain = false;
+      throw new ApiError(error.message || '扫描图片上传失败');
+    }
+  }
+
+  async uploadAiAttachmentFile(filePath) {
+    if (this.aiAttachmentUploadUncertain) throw new ApiError('上次 AI 附件上传结果未知，请到网页与 OSS 核对后再继续');
+    const { uploadAiAttachment } = require('./oss-upload');
+    const credentials = await this.getOssToken();
+    this.aiAttachmentUploadUncertain = true;
+    try {
+      const { Upload } = require('ali-oss');
+      const item = await uploadAiAttachment(credentials, filePath, { clientFactory: options => new Upload(options) });
+      this.aiAttachmentUploadUncertain = false;
+      return item;
+    } catch (error) {
+      if (!/格式不受支持|小于 100MB|无法读取|OSS 目标无效|CDN/.test(error.message || '')) this.aiAttachmentUploadUncertain = true;
+      throw new ApiError(error.message || 'AI 附件上传失败');
+    }
+  }
+
+  async parseAiAttachment(item, assistantId = 0) {
+    if (this.aiAttachmentParseUncertain) throw new ApiError('上次 AI 附件解析结果未知，请核对后再继续');
+    if (!item?.file_url || !['image', 'pdf', 'word', 'ppt'].includes(item.fileType)) throw new ApiError('当前附件类型不支持网页解析');
+    const useOcr = ['image', 'pdf'].includes(item.fileType) || (item.fileType === 'word' && Number(assistantId) === 51);
+    this.aiAttachmentParseUncertain = true;
+    try {
+      const data = await this.client.request(useOcr ? '/public/file_parse_ocr/' : '/public/file_parse/', {
+        apiHost: useOcr ? 'ai' : 'ai-public',
+        body: useOcr ? { file_url: item.file_url, file_type: item.fileType } : { file_url: item.file_url },
+      });
+      if (!useOcr && Number(data?.result) === 0) {
+        item.parseFail = true;
+        this.aiAttachmentParseUncertain = false;
+        throw new ApiError('网页解析未能提取附件文本；可确认后重新解析或直接发送原附件');
+      }
+      if (!data || typeof data.md_content !== 'string') {
+        item.parseFail = true;
+        this.aiAttachmentParseUncertain = true;
+        throw new ApiError('附件解析响应缺少有效 md_content，结果需核对');
+      }
+      item.extract_text = data.md_content;
+      item.parseFail = false;
+      this.aiAttachmentParseUncertain = false;
+      return item;
+    } catch (error) {
+      if (error?.uncertain || /响应缺少/.test(error.message || '')) this.aiAttachmentParseUncertain = true;
+      else this.aiAttachmentParseUncertain = false;
+      throw error;
+    }
+  }
+
   async uploadPhotoAnswerFile(filePath) {
     const { readPhotoPng, uploadPhotoPng } = require('./oss-upload');
     const buffer = await readPhotoPng(filePath);
@@ -456,13 +952,38 @@ class FeatureStore {
   async finishClassroomMaterial({ objectId, lessonId, fileType = -1 }) {
     if (!objectId || !lessonId) throw new ApiError('结束讲义发送缺少讲义或课堂 ID');
     if (fileType === null || fileType === undefined) throw new ApiError('结束讲义发送缺少文件类型');
-    return this.client.request('/tea/test/classroom/handouts/send_material/end/', { params: { object_id: objectId, lesson_id: lessonId, file_type: fileType } });
+    const key = `${Number(lessonId)}:${Number(objectId)}:${fileType}`;
+    if (this.classroomMaterialEndUncertain.has(key)) throw new ApiError('该讲义收尾结果未知，请到网页核对后再继续');
+    if (this.classroomMaterialEndPending.has(key)) throw new ApiError('该讲义收尾请求正在处理，请勿重复提交');
+    this.classroomMaterialEndPending.add(key);
+    try {
+      return await this.client.request('/tea/test/classroom/handouts/send_material/end/', { params: { object_id: objectId, lesson_id: lessonId, file_type: fileType } });
+    } catch (error) {
+      if (error?.uncertain) this.classroomMaterialEndUncertain.add(key);
+      throw error;
+    } finally {
+      this.classroomMaterialEndPending.delete(key);
+    }
   }
 
   // HAR 证据：/inlesson/down/?lesson_id=...&user_id=0，客户端传 0 而非教师 ID。
   async endClassroom(lessonId, userId = 0) {
     if (!lessonId) throw new ApiError('结束课堂缺少课堂 ID');
-    return this.client.request('/tea/test/inlesson/down/', { params: { lesson_id: lessonId, user_id: userId ?? 0 } });
+    const id = Number(lessonId);
+    if (this.classroomEndUncertain) throw new ApiError('上次结束课堂结果未知，请到网页核对后再继续');
+    if (this.classroomEndPending) throw new ApiError('结束课堂请求正在处理，请勿重复提交');
+    if (this.classroomEndRequested.has(id)) throw new ApiError('该课堂已请求结束，请勿重复提交');
+    this.classroomEndPending = true;
+    try {
+      const result = await this.client.request('/tea/test/inlesson/down/', { params: { lesson_id: id, user_id: userId ?? 0 } });
+      this.classroomEndRequested.add(id);
+      return result;
+    } catch (error) {
+      if (error?.uncertain) this.classroomEndUncertain = true;
+      throw error;
+    } finally {
+      this.classroomEndPending = false;
+    }
   }
 
   // 网页版 handouts_index 先取 TEACHING_CURRENT_CATALOG，再用其 catalog_id/book_id
@@ -478,12 +999,64 @@ class FeatureStore {
     return this.handouts;
   }
 
+  async copyResourceToHandout(handoutId, resource) {
+    if (!Number(handoutId) || !resource || !Number(resource.resource_id) || ![1, 2].includes(Number(resource.resource_type))) throw new ApiError('复制目标讲义或资源字段无效');
+    if (this.resourceWriteUncertain) throw new ApiError('上次资源写入结果未知，请到网页核对后再继续');
+    const item = { resource_id: Number(resource.resource_id), resource_type: Number(resource.resource_type), name: String(resource.name || ''), level: Number(resource.level) || 0 };
+    try {
+      return await this.client.request('/tea/test/common/copy/resource/to/handouts/', { body: { tea_handouts_id: Number(handoutId), resource_list: [item] } });
+    } catch (error) {
+      if (error?.uncertain) this.resourceWriteUncertain = true;
+      throw error;
+    }
+  }
+
   // 教材章节树：网页 left_catalog 用 book/catalog 渲染章节并取 is_node 章节 id。
   async loadBookCatalog(bookId) {
     if (!bookId) throw new ApiError('缺少教材 ID，无法读取章节');
     const data = await this.client.request('/tea/test/teaching/book/catalog/', { params: { book_id: bookId } });
     this.bookCatalog = checkedArray(data, 'catalog_list', '教材章节');
     return this.bookCatalog;
+  }
+
+  async loadAiBookKnowledgeGraph(book = this.currentCatalog) {
+    if (!book || !Number(book.subject_id) || !Number(book.press_id)) throw new ApiError('教材缺少学科或出版社上下文');
+    const stageId = Number(await this.loadStage());
+    if (![1, 2, 3].includes(stageId)) throw new ApiError('教材知识图谱缺少有效学段');
+    if (!this.teacherInfo?.tea_name && !this.teacherName) {
+      const profile = await this.client.request('/tea/test/teaching/tea/info/');
+      if (typeof profile?.tea_name !== 'string' || !profile.tea_name.trim()) throw new ApiError('教师资料缺少资源域请求所需的姓名');
+      this.teacherInfo = profile;
+    }
+    const params = { all: 1, cur_page: 1, per_page: 10, press_id: Number(book.press_id), grade_id: stageId === 3 ? '12' : Number(book.grade_id), volume_id: stageId === 3 ? '' : Number(book.volume_id), c_id: Number(book.catalog_id) || 0, content: '' };
+    if (stageId === 3) params.book_id = Number(book.book_id || book.id);
+    if (!params.press_id || (stageId === 3 ? !params.book_id : !params.grade_id || !params.volume_id)) throw new ApiError('教材上下文缺少知识图谱筛选 ID');
+    const data = await this.client.request('/book/graph/', {
+      apiHost: 'material',
+      context: { name: String(this.teacherInfo?.tea_name || this.teacherName || ''), _from: 2, stage_id: stageId, subject_id: Number(book.subject_id), uuid: this.client.uuid },
+      body: params,
+    });
+    if (!Array.isArray(data?.graph_list) || data.graph_list.some(node => !node || typeof node !== 'object' || Array.isArray(node))) throw new ApiError('教材知识图谱响应格式不符合预期');
+    const flattened = [];
+    const visit = (nodes, depth = 0) => nodes.forEach(node => {
+      const id = Number(node.k_id ?? node.id);
+      if (!Number.isSafeInteger(id) || id <= 0 || typeof node.name !== 'string' || !node.name) throw new ApiError('教材知识图谱节点缺少有效 ID 或名称');
+      flattened.push({ id, name: node.name, depth, isNode: node.is_node === true || Number(node.is_node) === 1 });
+      const children = node.children;
+      if (children !== undefined && !Array.isArray(children)) throw new ApiError('教材知识图谱子节点格式无效');
+      if (children?.length) visit(children, depth + 1);
+    });
+    visit(data.graph_list);
+    this.aiBookKnowledgeGraph = flattened;
+    return flattened;
+  }
+
+  async loadHandoutCatalog(bookId, teaHandoutsId) {
+    const id = Number(bookId) || 0, handoutId = Number(teaHandoutsId) || 0;
+    if (!id || !handoutId) throw new ApiError('读取目标章节缺少教材或讲义 ID');
+    const data = await this.client.request('/rs/get_catalog_handouts/', { params: { book_id: id, tea_handouts_id: handoutId } });
+    if (!Array.isArray(data)) throw new ApiError('讲义目标章节响应格式不符合预期');
+    return data.map(item => ({ ...item, is_node: Number(item.node_type) === 3 ? 1 : 0 }));
   }
 
   async loadStage() {
@@ -493,8 +1066,86 @@ class FeatureStore {
     return this.stageId;
   }
 
+  async addMaterial(material, { catalogId, gradeId, teacherName = '' } = {}) {
+    if (!Array.isArray(material) || !material.length || material.some(item => !item.file_url)) throw new ApiError('素材未全部上传，未提交登记');
+    if (material.some(item => !String(item.name || '').trim() || ![1, 2, 3, 4, 5, 6].includes(Number(item.material_type)) || ![1, 2].includes(Number(item.share)) || !Number.isFinite(Number(item.size)) || Number(item.size) < 0)) throw new ApiError('素材名称、分类、共享或大小字段无效，未提交登记');
+    if (!Number(catalogId) || !Number(gradeId)) throw new ApiError('当前教材章节缺少登记所需 ID');
+    if (this.materialAddUncertain) throw new ApiError('上次素材登记结果未知，请到网页核对后再继续');
+    const context = { name: teacherName, _from: 2, stage_id: await this.loadStage(), subject_id: Number(this.currentCatalog?.subject_id) || 0, uuid: this.client.uuid };
+    this.materialAddUncertain = true;
+    try {
+      const result = await this.client.request('/material/add/', { apiHost: 'material', context, body: { material_list: material.map(item => { const copy = { ...item }; delete copy.id; delete copy.progress; return copy; }), c_id: Number(catalogId), grade_id: Number(gradeId) } });
+      this.materialAddUncertain = false;
+      return result;
+    } catch (error) {
+      if (!error?.uncertain) this.materialAddUncertain = false;
+      throw error;
+    }
+  }
+
+  async loadMaterialOssToken() {
+    return this.client.request('/public/get_oss_token/', { apiHost: 'material', params: { type: 2 } });
+  }
+
+  async uploadMaterialFile(filePath, { progress } = {}) {
+    const { uploadMaterialFile } = require('./oss-upload');
+    const credentials = await this.loadMaterialOssToken();
+    return uploadMaterialFile(credentials, filePath, {
+      progress,
+      clientFactory: options => {
+        const OSS = require('ali-oss');
+        return new OSS(options);
+      },
+    });
+  }
+
+  async loadMaterialDetail(materialId) {
+    const id = Number(materialId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('素材 ID 无效');
+    return this.client.request('/material/detail/', { apiHost: 'material', params: { m_id: id } });
+  }
+
+  async loadMaterialPlaybackInfo(resourceId) {
+    const id = Number(resourceId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('素材资源 ID 无效');
+    const data = await this.client.request('/rs/get_material/', { body: { ids: [id] } });
+    if (!Array.isArray(data) || !data.length || (data[0]?.id != null && Number(data[0].id) !== id)) throw new ApiError('素材播放信息未返回所请求资源');
+    const item = data[0];
+    if (typeof item.file_url !== 'string' || !item.file_url) throw new ApiError('素材播放信息缺少 file_url');
+    return item;
+  }
+
+  async editMaterialMetadata(material) {
+    const id = Number(material?.m_id), cId = Number(material?.c_id), oldCid = Number(material?.old_cid), gradeId = Number(material?.grade_id);
+    const type = Number(material?.material_type), size = Number(material?.size), share = Number(material?.share);
+    const name = String(material?.name ?? '').trim();
+    if (![id, cId, oldCid].every(value => Number.isSafeInteger(value) && value > 0) || !Number.isSafeInteger(gradeId) || gradeId < 0) throw new ApiError('素材章节或年级原值不完整，拒绝编辑');
+    if (![1, 2, 3, 4, 5, 6].includes(type) || !Number.isFinite(size) || ![0, 1].includes(share) || !name) throw new ApiError('素材编辑字段无效');
+    if (this.resourceWriteUncertain) throw new ApiError('上次资源写入结果未知，请到网页核对后再继续');
+    this.resourceWriteUncertain = true;
+    const body = { m_id: id, c_id: cId, old_cid: oldCid, grade_id: gradeId, name, material_type: type, size, share };
+    try {
+      return await this.client.request('/material/edit/', { apiHost: 'material', body });
+    } catch (error) {
+      if (!error?.uncertain) this.resourceWriteUncertain = false;
+      throw error;
+    }
+  }
+
+  async deleteMaterialTranscode(transcodeTaskId) {
+    const id = Number(transcodeTaskId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('转码任务 ID 无效');
+    if (this.resourceWriteUncertain) throw new ApiError('上次资源写入结果未知，请到网页核对后再继续');
+    try {
+      return await this.client.request('/material/transcode/delete/', { apiHost: 'material', body: { transcode_task_id: id } });
+    } catch (error) {
+      if (error?.uncertain) this.resourceWriteUncertain = true;
+      throw error;
+    }
+  }
+
   // 资源库检索：网页 RS_GET_RESOURCE 的字段契约（resource_type 1 习题 / 2 素材）。
-  async loadHandoutResources({ resourceType = 2, catalogId, bookId, curPage = 1, perPage = 20, keyword = '', stageId } = {}) {
+  async loadHandoutResources({ resourceType = 2, catalogId, bookId, curPage = 1, perPage = 20, keyword = '', stageId, fromPlatform = 2, fromType, teacherId, searchTeacher, searchSchool, materialType = 0, qTypeId = 0, abilityId = 0, askType = 0, excludeCorrect = 0 } = {}) {
     const catalog = this.currentCatalog || await this.loadCurrentCatalog();
     const stage = stageId ?? await this.loadStage();
     const body = {
@@ -502,14 +1153,394 @@ class FeatureStore {
       subject_id: Number(catalog.subject_id) || 0, press_id: Number(catalog.press_id) || 0,
       grade_id: Number(catalog.grade_id) || 0, catalog_id: catalogId ?? (Number(catalog.catalog_id) || 0),
       resource_type: resourceType, key_words: keyword, per_page: perPage, cur_page: curPage,
-      order_by: 1, k_ids: [], from_platform: 2, school_id: Number(this.client.schoolId) || 0,
+      order_by: 1, k_ids: [], from_platform: fromPlatform, school_id: Number(this.client.schoolId) || 0,
     };
-    if (resourceType === 1) Object.assign(body, { q_type_id: 0, ability_id: 0, ask_type: 0, exclude_correct: 0 });
-    else body.material_type = 0;
+    if (fromType !== undefined) body.from_type = fromType;
+    if (teacherId !== undefined) body.tea_id = teacherId;
+    if (fromPlatform === 1) {
+      if (searchTeacher !== undefined) body.search_tea = Number(searchTeacher) || 0;
+      if (searchSchool !== undefined) body.search_school = Number(searchSchool) || 0;
+    }
+    if (resourceType === 1) Object.assign(body, { q_type_id: Number(qTypeId) || 0, ability_id: Number(abilityId) || 0, ask_type: Number(askType) || 0, exclude_correct: Number(excludeCorrect) || 0 });
+    else body.material_type = Number(materialType) || 0;
     const data = await this.client.request('/rs/get_resource/', { body });
     this.handoutResources = checkedArray(data, 'object_list', '资源列表');
-    this.handoutResourceMeta = { count: Number(data.count) || 0, curPage, perPage, resourceType };
+    this.handoutResourceMeta = { count: Number(data.count) || 0, curPage: Number(data.cur_page) || curPage, numPages: Number(data.num_pages) || Math.max(1, Math.ceil((Number(data.count) || 0) / perPage)), perPage, resourceType };
     return this.handoutResources;
+  }
+
+  async loadResourceQuestionFilters({ stageId, subjectId } = {}) {
+    const stage = Number(stageId ?? await this.loadStage()) || 0;
+    const catalog = this.currentCatalog || await this.loadCurrentCatalog();
+    const subject = Number(subjectId ?? catalog.subject_id) || 0;
+    const params = { stage_id: stage, subject_id: subject };
+    const [types, abilities] = await Promise.all([
+      this.client.request('/config/q_type/subject/list/', { publicApi: true, params }),
+      this.client.request('/config/ability/subject/list/', { publicApi: true, params }),
+    ]);
+    const typeList = types?.subject_list?.[0]?.type_list;
+    const abilityList = abilities?.subject_list?.[0]?.ability_list;
+    if (!Array.isArray(typeList) || !Array.isArray(abilityList)) throw new ApiError('习题筛选配置响应格式不符合预期');
+    this.resourceQuestionFilters = {
+      types: [{ id: 0, name: '全部' }, ...typeList.map(item => ({ id: Number(item.type_id), name: String(item.type_name || '') })).filter(item => Number.isFinite(item.id) && item.id > 0)],
+      abilities: [{ id: 0, name: '全部' }, ...abilityList.map(item => ({ id: Number(item.ability_id), name: String(item.ability_name || '') })).filter(item => Number.isFinite(item.id) && item.id > 0)],
+    };
+    return this.resourceQuestionFilters;
+  }
+
+  async loadResourceSearchTeachers(searchSid = 0) {
+    const data = await this.client.request('/tea/test/common/school/teacher/list/', { params: { search_sid: Number(searchSid) || 0 } });
+    if (!Array.isArray(data)) throw new ApiError('教师列表响应格式不符合预期');
+    this.resourceSearchTeachers = [{ id: 0, name: '全部' }, ...data.map(item => ({ id: Number(item.id), name: String(item.name || '') })).filter(item => item.id > 0)];
+    return this.resourceSearchTeachers;
+  }
+
+  async loadResourceSearchSchools() {
+    const data = await this.client.request('/tea/test/common/school/list/');
+    if (!Array.isArray(data?.school_list)) throw new ApiError('学校列表响应格式不符合预期');
+    this.resourceSearchSchools = [{ id: 0, name: '全部' }, ...data.school_list.map(item => ({ id: Number(item.id), name: String(item.name || '') })).filter(item => Number.isFinite(item.id) && item.id > 0 && item.name)];
+    return this.resourceSearchSchools;
+  }
+
+  async loadExternalQuestionSources(stageId) {
+    const stage = Number(stageId) || await this.loadStage();
+    const data = await this.client.request('/rs/zy_21/get_question_source_type/', { params: { stage_id: stage } });
+    if (!Array.isArray(data)) throw new ApiError('外部题目来源响应格式不符合预期');
+    this.externalQuestionSources = [{ id: 0, name: '全部' }, ...data.map(item => ({ id: Number(item.id), name: String(item.name || '') })).filter(item => Number.isFinite(item.id) && item.id > 0)];
+    return this.externalQuestionSources;
+  }
+
+  async loadExternalProvinces() {
+    const data = await this.client.request('/rs/zy_21/get_provinces/');
+    if (!Array.isArray(data)) throw new ApiError('省份列表响应格式不符合预期');
+    this.externalProvinces = [{ id: 0, name: '全部' }, ...data.map(item => ({ id: Number(item.id), name: String(item.name || '') })).filter(item => Number.isFinite(item.id) && item.id > 0)];
+    return this.externalProvinces;
+  }
+
+  async loadExternalKnowledgeTree() {
+    const catalog = this.externalCatalog || this.currentCatalog || await this.loadCurrentCatalog();
+    const bookId = Number(catalog.book_id || catalog.id) || 0;
+    if (!bookId) throw new ApiError('当前教材缺少 book_id，无法读取知识点');
+    const data = await this.client.request('/rs/graph/', { params: { book_id: bookId } });
+    if (!Array.isArray(data?.graph_list)) throw new ApiError('外部资源知识点响应缺少 graph_list');
+    this.externalKnowledgeTree = data.graph_list;
+    return this.externalKnowledgeTree;
+  }
+
+  async loadExternalResources({ resourceType = 1, curPage = 1, perPage = 20, keyword = '', qType = 0, sourceType = 0, provinceId = 0, year = 0, baseType = 0, onlyKnowledge = 0, knowledgeIds = [] } = {}) {
+    const catalog = this.externalCatalog || this.currentCatalog || await this.loadCurrentCatalog();
+    const stageId = await this.loadStage();
+    const bookId = Number(catalog.book_id || catalog.id) || 0;
+    const volumeId = Number(catalog.volume_id) || 0;
+    const pressId = Number(catalog.press_id) || 0;
+    const subjectId = Number(catalog.subject_id) || 0;
+    const gradeId = Number(catalog.grade_id) || 0;
+    const catalogId = Number(catalog.catalog_id) || 0;
+    const isQuestion = Number(resourceType) === 1;
+    if (!stageId || !subjectId || !pressId || (stageId === 3 ? !bookId : !gradeId || !volumeId)) throw new ApiError('外部资源查询条件不足：请先选择学段、学科、出版社及适用的年级/册次或教材');
+    if (!Array.isArray(knowledgeIds) || knowledgeIds.length > 10) throw new ApiError('最多选择10个知识点');
+    const params = {
+      stage_id: stageId, subject_id: subjectId, grade_id: gradeId, catalog_id: catalogId,
+      press_id: pressId, keyword: String(keyword || ''), book_id: bookId, volume_id: volumeId,
+      per_page: Number(perPage) || 20, cur_page: Number(curPage) || 1,
+      province_id: Number(provinceId) || 0, year: Number(year) || 0,
+    };
+    let path;
+    if (isQuestion) {
+      params.q_type = Number(qType) || 0;
+      params.k_ids = knowledgeIds.map(Number).filter(id => id > 0).join(',');
+      params.q_source_type = Number(sourceType) || 0;
+      params.only_knowledge = params.k_ids && Number(onlyKnowledge) ? 1 : 0;
+      params.base_type = Number(baseType) || 0;
+      path = '/rs/zy_21/question_list/';
+    } else {
+      params.type = Number(qType) || 0;
+      params.sub_type = 0;
+      params.file_type = Number(baseType) || 0;
+      path = '/rs/zy_21/material_list/';
+    }
+    const data = await this.client.request(path, { params });
+    if (!Array.isArray(data?.data)) throw new ApiError('外部资源列表响应缺少 data 数组');
+    this.externalResourceRows = data.data;
+    this.externalResourceMeta = { count: Number(data.count) || 0, curPage: Number(data.cur_page) || params.cur_page, numPages: Number(data.num_pages) || 1, perPage: params.per_page, resourceType: isQuestion ? 1 : 2 };
+    return this.externalResourceRows;
+  }
+
+  async loadExternalBooks() {
+    const stageId = await this.loadStage();
+    const data = await this.client.request('/tea/test/teaching/book/', { params: { stage_id: stageId } });
+    if (!Array.isArray(data)) throw new ApiError('教材列表响应格式不符合预期');
+    this.externalBooks = data.map(book => ({ ...book, book_id: Number(book.book_id || book.id) || 0 }));
+    return this.externalBooks;
+  }
+
+  async loadExternalCatalogTree() {
+    const catalog = this.externalCatalog || this.currentCatalog || await this.loadCurrentCatalog();
+    const stageId = await this.loadStage();
+    const bookId = Number(catalog.book_id || catalog.id) || 0;
+    const params = { exclude_last: 0 };
+    const context = { stage_id: Number(stageId), subject_id: Number(catalog.subject_id) || 0 };
+    if (Number(stageId) === 3) {
+      if (!bookId) throw new ApiError('当前教材缺少 book_id，无法读取章节');
+      params.book_id = bookId;
+    } else {
+      const pressId = Number(catalog.press_id) || 0;
+      const gradeId = Number(catalog.grade_id) || 0;
+      const volumeId = Number(catalog.volume_id) || 0;
+      const subjectId = Number(catalog.subject_id) || 0;
+      if (!pressId || !gradeId || !volumeId || !subjectId) throw new ApiError('当前教材缺少出版社、年级、册次或学科，无法读取章节');
+      Object.assign(params, { press_id: pressId, grade_id: gradeId, volume_id: volumeId });
+      context.subject_id = subjectId;
+    }
+    const resourceContext = {
+      name: String(this.teacherInfo?.tea_name || this.teacherName || ''),
+      _from: '2',
+      stage_id: Number(stageId),
+      ...(context.subject_id ? { subject_id: context.subject_id } : {}),
+      uuid: this.client.uuid,
+    };
+    const data = await this.client.request('/public/catalog/search/', { apiHost: 'material', context: resourceContext, params });
+    if (!Array.isArray(data?.c_list)) throw new ApiError('外部教材章节响应缺少 c_list');
+    this.externalCatalogTree = data.c_list;
+    return this.externalCatalogTree;
+  }
+
+  setExternalBook(book) {
+    const bookId = Number(book?.book_id || book?.id) || 0;
+    if (!bookId || !Number(book.subject_id) || !Number(book.press_id)) throw new ApiError('所选教材缺少网页筛选所需字段');
+    const catalog = {
+      ...book,
+      id: bookId,
+      book_id: bookId,
+      catalog_id: 0,
+      catalog_name: book.book_name || book.name || `教材 ${bookId}`,
+      subject_id: Number(book.subject_id),
+      press_id: Number(book.press_id),
+      grade_id: Number(book.grade_id) || 0,
+      volume_id: Number(book.volume_id) || 0,
+    };
+    this.externalCatalog = catalog;
+    this.externalKnowledgeTree = null;
+    return catalog;
+  }
+
+  async loadExternalQuestionDetail(questionId) {
+    const qId = Number(questionId);
+    if (!qId) throw new ApiError('外部题目缺少有效题目 ID');
+    const data = await this.client.request('/rs/zy_21/question_detail/', { params: { q_id: qId } });
+    if (!data || typeof data !== 'object' || !data.q) throw new ApiError('外部题目详情响应格式不符合预期');
+    return data.q;
+  }
+
+  async prepareExternalQuestionCopy(questionIds, catalogId) {
+    if (this.resourceWriteUncertain) throw new ApiError('上次资源写入结果未知，请到网页核对后再继续');
+    const ids = [...new Set((questionIds || []).map(Number).filter(id => Number.isSafeInteger(id) && id > 0))];
+    const chapterId = Number(catalogId);
+    if (!ids.length || ids.length !== (questionIds || []).length) throw new ApiError('外部题目复制缺少有效且唯一的题目 ID');
+    if (!Number.isSafeInteger(chapterId) || chapterId <= 0) throw new ApiError('请选择有效的目标章节');
+    const data = await this.client.request('/rs/zy_21/question_copy_pref/', {
+      params: { q_ids: ids.join(','), c_id: chapterId },
+    });
+    if (!data || !['switch_info', 'no_switch_info', 'already_switch_info'].every(key => Array.isArray(data[key]))) throw new ApiError('外部题目复制预检响应缺少完整分组');
+    const returnedIds = [...data.switch_info, ...data.no_switch_info, ...data.already_switch_info].map(item => Number(item?.origin_id));
+    if (returnedIds.length !== ids.length || new Set(returnedIds).size !== ids.length || ids.some(id => !returnedIds.includes(id))) throw new ApiError('预检分组与请求题目不匹配');
+    return data;
+  }
+
+  async copyExternalQuestions({ questionIds, catalogId, pref, questionTypes } = {}) {
+    if (this.resourceWriteUncertain) throw new ApiError('上次资源写入结果未知，请到网页核对后再继续');
+    const ids = [...new Set((questionIds || []).map(Number).filter(id => Number.isSafeInteger(id) && id > 0))];
+    const chapterId = Number(catalogId);
+    if (!ids.length || ids.length !== (questionIds || []).length || !Number.isSafeInteger(chapterId) || chapterId <= 0) throw new ApiError('外部题目或目标章节无效');
+    if (!pref || !['switch_info', 'no_switch_info', 'already_switch_info'].every(key => Array.isArray(pref[key]))) throw new ApiError('缺少有效的外部题目复制预检结果');
+    const qInfo = [...pref.switch_info, ...pref.no_switch_info, ...pref.already_switch_info].map(item => {
+      const originId = Number(item?.origin_id);
+      if (!ids.includes(originId)) throw new ApiError('预检题目与当前选择不匹配');
+      const qTypeId = Number(item.q_type_id);
+      const type = (questionTypes || []).find(option => Number(option.id) === qTypeId);
+      const knowledgeIds = (item.k_ids || []).map(knowledge => Number(typeof knowledge === 'object' ? knowledge.k_id : knowledge));
+      if (!Number.isSafeInteger(qTypeId) || qTypeId <= 0 || !type) throw new ApiError(`题目 ${originId} 缺少有效题型`);
+      if (!knowledgeIds.length || knowledgeIds.some(id => !Number.isSafeInteger(id) || id <= 0)) throw new ApiError(`题目 ${originId} 缺少有效知识点`);
+      return { ...item, k_ids: knowledgeIds, q_type_name_local: type.name };
+    });
+    if (qInfo.length !== ids.length || new Set(qInfo.map(item => Number(item.origin_id))).size !== ids.length) throw new ApiError('复制预检分组未覆盖全部选中题目');
+    try {
+      const result = await this.client.request('/rs/zy_21/question_copy/', { body: { q_info: qInfo, c_id: chapterId } });
+      if (!Array.isArray(result)) throw new ApiError('复制响应不是映射数组；结果未知，请到网页核对');
+      const mapped = new Map(result.map(item => [Number(item?.origin_id), item]));
+      if (result.length !== ids.length || ids.some(id => !Number.isSafeInteger(Number(mapped.get(id)?.local_id)) || Number(mapped.get(id).local_id) <= 0 || !mapped.get(id).q_type_name)) throw new ApiError('复制响应未完整映射所有题目；结果未知，请到网页核对');
+      return ids.map(originId => ({ origin_id: originId, local_id: Number(mapped.get(originId).local_id), q_type_name: String(mapped.get(originId).q_type_name) }));
+    } catch (error) {
+      if (error?.uncertain || /响应|映射/.test(error.message || '')) this.resourceWriteUncertain = true;
+      throw error;
+    }
+  }
+
+  async loadExternalMaterialDetail(itemId) {
+    const id = Number(itemId);
+    if (!id) throw new ApiError('外部素材缺少有效 itemId');
+    const data = await this.client.request('/rs/zy_21/material_detail/', { params: { item_id: id } });
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.subsets)) throw new ApiError('外部素材详情响应缺少 subsets 数组');
+    return data;
+  }
+
+  async loadExternalMaterialDownload(itemId) {
+    const id = Number(itemId);
+    if (!id) throw new ApiError('外部素材缺少有效 itemId');
+    const data = await this.client.request('/rs/zy_21/material_download/', { params: { item_id: id } });
+    if (!data || typeof data !== 'object' || typeof data.download !== 'string') throw new ApiError('外部素材下载响应缺少 download 地址');
+    const url = parseSafeExternalUrl(data.download);
+    if (!url) throw new ApiError('外部素材下载仅允许安全 HTTP(S) 地址');
+    return url.toString();
+  }
+
+  async loadResourcePlazaDetail(row) {
+    if (!row || !Number(row.resource_type) || !Number(row.resource_id)) throw new ApiError('资源缺少有效类型或 ID');
+    const data = await this.client.request('/rs/get_resource_info/', { body: { resource_type: Number(row.resource_type), resource_id: Number(row.resource_id), show_group: 1 } });
+    if (!Array.isArray(data)) throw new ApiError('资源详情响应格式不符合预期');
+    this.resourcePlazaDetail = data;
+    return data;
+  }
+
+  async loadResourceSource(resourceId, resourceType) {
+    const objectId = Number(resourceId);
+    const resType = Number(resourceType);
+    if (!objectId || !resType) throw new ApiError('资源来源查询缺少有效类型或 ID');
+    const data = await this.client.request('/tea/get_res_from/', { params: { object_id: objectId, res_type: resType, user_id: 0 } });
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.res_from)) throw new ApiError('资源来源响应缺少 res_from 数组');
+    return data.res_from;
+  }
+
+  async loadResourceErrorFilters({ stageId } = {}) {
+    const stage = Number(stageId ?? await this.loadStage()) || 0;
+    const [types, abilities, subjects] = await Promise.all([
+      this.client.request('/config/q_type/subject/list/', { publicApi: true, params: { stage_id: stage } }),
+      this.client.request('/config/ability/subject/list/', { publicApi: true, params: { stage_id: stage } }),
+      this.client.request('/tea/test/common/tea/subject_list/', { params: { stage_id: stage } }),
+    ]);
+    const typeList = types?.subject_list?.[0]?.type_list;
+    const abilityList = abilities?.subject_list?.[0]?.ability_list;
+    if (!Array.isArray(typeList) || !Array.isArray(abilityList) || !Array.isArray(subjects?.subject_list)) throw new ApiError('报错资源筛选配置响应格式不符合预期');
+    this.resourceErrorFilters = {
+      types: [{ id: 0, name: '全部' }, ...typeList.map(item => ({ id: Number(item.type_id), name: String(item.type_name || '') })).filter(item => Number.isFinite(item.id) && item.id > 0)],
+      abilities: [{ id: 0, name: '全部' }, ...abilityList.map(item => ({ id: Number(item.ability_id), name: String(item.ability_name || '') })).filter(item => Number.isFinite(item.id) && item.id > 0)],
+    };
+    this.resourceErrorSubjects = subjects.subject_list.map(item => ({ id: Number(item.subject_id), name: String(item.subject_name || '') })).filter(item => Number.isFinite(item.id) && item.id > 0 && item.name);
+    return { ...this.resourceErrorFilters, subjects: [{ id: 0, name: '全部' }, ...this.resourceErrorSubjects] };
+  }
+
+  async loadResourceErrors({ curPage = 1, perPage = 20, type = 0, errorType = 0, dealStatus = 0, qTypeId = 0, abilityId = 0, subjectId = 0, stageId } = {}) {
+    const stage = stageId ?? await this.loadStage();
+    const data = await this.client.request('/rs/get_qerror_resoure/', { body: {
+      per_page: perPage, cur_page: curPage, type, error_type: errorType || 0, deal_status: dealStatus,
+      q_type_id: qTypeId, ability_id: abilityId, subject_id: subjectId, stage_id: stage,
+    } });
+    if (!data || !Array.isArray(data.infolist)) throw new ApiError('报错资源响应格式不符合预期');
+    this.resourceErrors = data.infolist;
+    this.resourceErrorMeta = { count: Number(data.error_num) || 0, curPage: Number(data.cur_page) || curPage, numPages: Number(data.total_page) || 1, perPage, type: Number(type) || 0, errorType: Number(errorType) || 0, dealStatus: Number(dealStatus) || 0, qTypeId: Number(qTypeId) || 0, abilityId: Number(abilityId) || 0, subjectId: Number(subjectId) || 0 };
+    return this.resourceErrors;
+  }
+
+  async loadResourceErrorInfo(questionId) {
+    const qId = Number(questionId);
+    if (!qId) throw new ApiError('报错资源缺少有效题目 ID');
+    const data = await this.client.request('/rs/get_err_info/', { params: { q_id: qId } });
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ApiError('报错资源详情响应格式不符合预期');
+    return { error_status: data.error_status, zy_from: data.zy_from, create_user: data.create_user };
+  }
+
+  async loadResourceQuestionPreview(questionId) {
+    const id = Number(questionId);
+    if (!id) throw new ApiError('题目预览缺少有效题目 ID');
+    const data = await this.client.request('/question/preview/', { publicApi: true, params: { q_id: id, stage_id: 1, subject_id: 1 } });
+    if (!data || typeof data !== 'object' || !data.q || typeof data.q !== 'object') throw new ApiError('题目预览响应缺少 q 对象');
+    return data.q;
+  }
+
+  async createResourceQuestionAudio(text) {
+    if (this.resourceTtsCreateUncertain) throw new ApiError('上次语音生成结果未知，请先核对网页状态；不会自动重试');
+    const content = String(text || '').trim();
+    if (!content || content.length > 5000) throw new ApiError('朗读文本不能为空且不得超过 5000 字');
+    const catalog = this.externalCatalog || this.currentCatalog;
+    const stageId = Number(this.stageId);
+    const subjectId = Number(catalog?.subject_id) || 0;
+    if (!subjectId || ![1, 2, 3].includes(stageId)) throw new ApiError('当前教材缺少有效学段/学科上下文，无法生成语音');
+    this.resourceTtsCreateUncertain = true;
+    try {
+      const taskId = await this.client.request('/public/tts/create/', { apiHost: 'material', context: { stage_id: stageId, subject_id: subjectId }, body: { text: content } });
+      if (!(typeof taskId === 'string' && taskId.trim()) && !(Number.isSafeInteger(taskId) && taskId > 0)) throw new ApiError('语音生成响应缺少有效任务 ID，结果未知');
+      const id = String(taskId);
+      this.resourceTtsTasks.set(id, { text: content, status: 'pending', url: '' });
+      this.resourceTtsCreateUncertain = false;
+      return id;
+    } catch (error) {
+      this.resourceTtsCreateUncertain = Boolean(error?.uncertain || /结果未知/.test(error?.message || ''));
+      throw error;
+    }
+  }
+
+  async loadResourceQuestionAudio(taskId) {
+    const id = String(taskId || '').trim();
+    const task = this.resourceTtsTasks.get(id);
+    if (!task) throw new ApiError('语音任务不是本次会话创建的任务');
+    const catalog = this.externalCatalog || this.currentCatalog;
+    const stageId = Number(this.stageId);
+    const subjectId = Number(catalog?.subject_id) || 0;
+    if (!subjectId || ![1, 2, 3].includes(stageId)) throw new ApiError('当前教材缺少有效学段/学科上下文');
+    const data = await this.client.request('/public/tts/result/', { apiHost: 'material', context: { stage_id: stageId, subject_id: subjectId }, body: { task_id: id } });
+    const url = typeof data === 'string' ? data.trim() : '';
+    if (!url) return '';
+    const parsed = parseSafeExternalUrl(url, ['https:']);
+    if (!parsed) throw new ApiError('语音结果 URL 不安全，拒绝打开');
+    task.url = parsed.toString();
+    task.status = 'complete';
+    return task.url;
+  }
+
+  async loadResourceErrorTypes() {
+    const data = await this.client.request('/rs/get_qerror_type/');
+    if (!Array.isArray(data?.type_list)) throw new ApiError('报错类型响应格式不符合预期');
+    this.resourceErrorTypes = data.type_list.map(item => ({ id: Number(item.id), name: String(item.name || item.label || '') })).filter(item => Number.isFinite(item.id) && item.id > 0 && item.name);
+    return this.resourceErrorTypes;
+  }
+
+  async submitResourceError({ questionId, errorType, content = '' } = {}) {
+    if (this.resourceErrorWriteUncertain) throw new ApiError('上次报错反馈结果未知，请到网页核对后再继续');
+    const qId = Number(questionId), typeId = Number(errorType);
+    if (!qId || !typeId) throw new ApiError('请选择有效题目和报错类型');
+    try {
+      return await this.client.request('/rs/submit_ques_error/', { body: { question_id: qId, error_type: typeId, content: String(content) } });
+    } catch (error) {
+      if (error.uncertain) this.resourceErrorWriteUncertain = true;
+      throw error;
+    }
+  }
+
+  async toggleResourceCollection(row) {
+    if (this.resourceWriteUncertain) throw new ApiError('上次资源写入结果未知，请到网页核对后再继续');
+    if (!row || !Number(row.resource_id) || !Number(row.resource_type)) throw new ApiError('资源缺少有效类型或 ID');
+    try {
+      return await this.client.request('/tea/test/common/collect/toggle/', { body: { resource_id: Number(row.resource_id), resource_type: Number(row.resource_type) } });
+    } catch (error) {
+      if (error.uncertain) this.resourceWriteUncertain = true;
+      throw error;
+    }
+  }
+
+  async removeResource(row) {
+    if (this.resourceWriteUncertain) throw new ApiError('上次资源写入结果未知，请到网页核对后再继续');
+    if (!row || !Number(row.resource_id) || !Number(row.resource_type) || ![1, 2].includes(Number(row.opt_type))) throw new ApiError('资源缺少网页提供的有效移除类型');
+    const resourceType = Number(row.resource_type);
+    if (Number(row.opt_type) === 2 && [1, 2].includes(resourceType)) {
+      const check = await this.client.request('/rs/bind/check/', { params: { rs_id: Number(row.resource_id), rs_type: resourceType } });
+      if (Number(check?.is_bind) === 1) throw new ApiError('该习题已被老师引用，请联系管理员进行删除操作，如仅自己引用则删除引用后即可删除该习题。');
+    }
+    try {
+      return await this.client.request('/rs/remove/', { body: { opt_type: Number(row.opt_type), resource_id: Number(row.resource_id), resource_type: resourceType } });
+    } catch (error) {
+      if (error.uncertain) this.resourceWriteUncertain = true;
+      throw error;
+    }
   }
 
   // 作业列表与讲义同为“当前教材 + 章节 + 状态”链路；catalog_id=0 需带 book_id，
@@ -552,10 +1583,13 @@ class FeatureStore {
   static publishStatus(nowMs, begin, end) {
     const parse = value => {
       if (value instanceof Date) return value.getTime();
-      if (typeof value === 'number' && Number.isFinite(value)) return value;
+      if (typeof value === 'number' && Number.isFinite(value)) return Math.abs(value) < 1e12 ? value * 1000 : value;
       const text = String(value ?? '').trim();
       if (!text) return NaN;
-      return new Date(`${text.replace(/-/g, '/')}:00`).getTime();
+      const normalized = text.replace(/-/g, '/').replace(/[Tt]/, ' ');
+      if (/^\d{4}\/\d{1,2}\/\d{1,2}$/.test(normalized)) return new Date(`${normalized} 00:00:00`).getTime();
+      if (/^\d{4}\/\d{1,2}\/\d{1,2}\s+\d{1,2}:\d{2}$/.test(normalized)) return new Date(`${normalized}:00`).getTime();
+      return new Date(normalized).getTime();
     };
     const beginMs = parse(begin), endMs = parse(end);
     if (!Number.isFinite(beginMs) || !Number.isFinite(endMs)) return 0;
@@ -573,6 +1607,187 @@ class FeatureStore {
     return data;
   }
 
+  async loadPaperScanStudents({ objectId, classId } = {}) {
+    const objId = Number(objectId) || 0, clsId = Number(classId) || 0;
+    if (!objId || !clsId) throw new ApiError('扫描名单缺少有效作业或班级 ID');
+    const data = await this.client.request('/tea/test/no_pad/get_task_stu/', { params: { obj_id: objId, class_id: clsId } });
+    if (!Array.isArray(data?.stu_list)) throw new ApiError('扫描名单响应缺少 stu_list');
+    this.paperScanStudents = data.stu_list;
+    return this.paperScanStudents;
+  }
+
+  async loadPaperScanStudentDetail({ objectId, studentId, classId } = {}) {
+    const objId = Number(objectId) || 0, stuId = Number(studentId) || 0, clsId = Number(classId) || 0;
+    if (!objId || !stuId || !clsId) throw new ApiError('扫描详情缺少有效作业、学生或班级 ID');
+    const data = await this.client.request('/tea/test/no_pad/get_stu_scan_detail/', { params: { obj_id: objId, stu_id: stuId, class_id: clsId } });
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ApiError('学生扫描详情响应格式不符合预期');
+    this.paperScanStudentDetail = data;
+    return data;
+  }
+
+  async savePaperScanStudentAnswers({ objectId, studentId, classId, answers } = {}) {
+    const objId = Number(objectId) || 0, stuId = Number(studentId) || 0, clsId = Number(classId) || 0;
+    if (!objId || !stuId || !clsId || !Array.isArray(answers) || !answers.length) throw new ApiError('扫描作答保存缺少有效作业、学生、班级或答案列表');
+    const key = `${objId}:${clsId}:${stuId}`;
+    if (this.paperScanAnswerWriteUncertain.has(key)) throw new ApiError('该学生上次扫描作答保存结果未知，请到网页核对后再继续');
+    if (answers.some(answer => !answer || typeof answer !== 'object' || Array.isArray(answer) || !answer.q_id)) throw new ApiError('扫描作答列表包含无效题目对象，未提交');
+    if (this.paperScanAnswerWritePending.has(key)) throw new ApiError('该学生扫描作答保存正在提交，请勿重复确认');
+    if (this.paperScanAnswerWrites.has(key)) throw new ApiError('该学生扫描作答已请求保存，请先到网页核对');
+    const qList = answers.map(({ points, ...answer }) => answer);
+    this.paperScanAnswerWritePending.add(key);
+    try {
+      await this.client.request('/tea/test/no_pad/resave_stu_answer/', { body: { stu_id: stuId, obj_id: objId, class_id: clsId, q_list: qList }, writeIntent: true });
+      this.paperScanAnswerWrites.add(key);
+      return true;
+    } catch (error) {
+      if (error?.uncertain) this.paperScanAnswerWriteUncertain.add(key);
+      throw error;
+    } finally {
+      this.paperScanAnswerWritePending.delete(key);
+    }
+  }
+
+  async reparsePaperScanStudent({ objectId, studentId, classId } = {}) {
+    if (this.paperScanReparseUncertain) throw new ApiError('上次重新解析结果未知，请到网页核对后再继续');
+    const objId = Number(objectId) || 0, stuId = Number(studentId) || 0, clsId = Number(classId) || 0;
+    if (!objId || !stuId || !clsId) throw new ApiError('重新解析缺少有效作业、学生或班级 ID');
+    const key = `${objId}:${clsId}:${stuId}`;
+    if (this.paperScanAnswerWriteUncertain.has(key)) throw new ApiError('该学生扫描作答保存结果未知，请先到网页核对后再继续');
+    if (this.paperScanAnswerWrites.has(key)) throw new ApiError('该学生扫描作答已请求保存，请先到网页核对后再继续');
+    if (this.paperScanReparsedStudents.has(key)) throw new ApiError('该学生已发起重新解析，请先到网页核对结果');
+    try {
+      const data = await this.client.request('/tea/test/no_pad/reparse_answer/', { params: { obj_id: objId, class_id: clsId, stu_id: stuId }, writeIntent: true });
+      this.paperScanReparsedStudents.add(key);
+      return data;
+    } catch (error) {
+      if (error?.uncertain) this.paperScanReparseUncertain = true;
+      throw error;
+    }
+  }
+
+  async deletePaperScanStudent({ objectId, studentId, classId } = {}) {
+    if (this.paperScanDeleteUncertain) throw new ApiError('上次删除扫描作答结果未知，请到网页核对后再继续');
+    const objId = Number(objectId) || 0, stuId = Number(studentId) || 0, clsId = Number(classId) || 0;
+    if (!objId || !stuId || !clsId) throw new ApiError('删除扫描作答缺少有效作业、学生或班级 ID');
+    const key = `${objId}:${clsId}:${stuId}`;
+    if (this.paperScanAnswerWriteUncertain.has(key)) throw new ApiError('该学生扫描作答保存结果未知，请先到网页核对后再继续');
+    if (this.paperScanAnswerWrites.has(key)) throw new ApiError('该学生扫描作答已请求保存，请先到网页核对后再继续');
+    if (this.paperScanDeletedStudents.has(key)) throw new ApiError('该学生扫描作答已请求删除，请先到网页核对');
+    try {
+      await this.client.request('/tea/test/no_pad/del_stu_answer/', { body: { obj_id: objId, class_id: clsId, stu_id: stuId } });
+      this.paperScanDeletedStudents.add(key);
+      return true;
+    } catch (error) {
+      if (error?.uncertain) this.paperScanDeleteUncertain = true;
+      throw error;
+    }
+  }
+
+  async loadPaperScanBatch({ objectId, classId, identifier = '' } = {}) {
+    const objId = Number(objectId) || 0, clsId = Number(classId) || 0;
+    if (!objId || !clsId) throw new ApiError('扫描进度缺少有效作业或班级 ID');
+    const data = await this.client.request('/tea/test/no_pad/get_scan_stu/', { params: { obj_id: objId, class_id: clsId, identifier: String(identifier) } });
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !('parsed_num' in data) || !('page_num' in data)) throw new ApiError('扫描进度响应缺少 parsed_num/page_num');
+    this.paperScanBatch = data;
+    return data;
+  }
+
+  async assignPaperScanStudents({ objectId, classId, identifier = '', students, autoCorrect = false } = {}) {
+    const objId = Number(objectId) || 0, clsId = Number(classId) || 0;
+    if (!objId || !clsId || !Array.isArray(students) || !students.length) throw new ApiError('扫描学生指派缺少作业、班级或识别学生列表');
+    const batchKey = `${objId}:${clsId}:${String(identifier)}`;
+    if (this.paperScanAssignmentUncertain.has(batchKey)) throw new ApiError('该扫描批次上次指派结果未知，请到网页核对后再继续');
+    if (this.paperScanAssignmentPending.has(batchKey)) throw new ApiError('该扫描批次指派正在提交，请勿重复确认');
+    if (this.paperScanAssignedBatches.has(batchKey)) throw new ApiError('该扫描批次已提交指派，请先到网页核对后再继续');
+    const pageInfo = students.filter(student => !student.graded).map(student => ({
+      id: Number(student.id),
+      name: String(student.name || ''),
+      pages: Number(student.pages),
+      graded: false,
+      other_info: student.other_info && typeof student.other_info === 'object' ? student.other_info : {},
+      images: Array.isArray(student.images) ? student.images : [],
+    }));
+    if (!pageInfo.length) throw new ApiError('没有待提交的未批改识别学生');
+    for (const student of pageInfo) {
+      if (!student || !Number(student.id) || !Number.isFinite(Number(student.pages)) || Number(student.pages) < 0) throw new ApiError('待指派学生数据无效，未提交');
+    }
+    const body = { obj_id: objId, class_id: clsId, page_info: pageInfo, correct_display_6: autoCorrect ? 1 : 0, identifier: String(identifier) };
+    this.paperScanAssignmentPending.add(batchKey);
+    try {
+      await this.client.request('/tea/test/no_pad/deal_not_stu_data/', { body, writeIntent: true });
+      this.paperScanAssignedBatches.add(batchKey);
+      return true;
+    } catch (error) {
+      if (error?.uncertain) this.paperScanAssignmentUncertain.add(batchKey);
+      throw error;
+    } finally {
+      this.paperScanAssignmentPending.delete(batchKey);
+    }
+  }
+
+  async loadPaperParseResults({ objectId, classId } = {}) {
+    const objId = Number(objectId) || 0, clsId = Number(classId) || 0;
+    if (!objId || !clsId) throw new ApiError('解析状态查询缺少有效作业或班级 ID');
+    const data = await this.client.request('/tea/test/no_pad/refresh_parse_result/', { params: { obj_id: objId, class_id: clsId } });
+    if (!Array.isArray(data)) throw new ApiError('解析状态响应格式不符合预期');
+    this.paperParseResults = data;
+    return data;
+  }
+
+  async loadPaperCorrectionProgress({ objectId, classId } = {}) {
+    const objId = Number(objectId) || 0, clsId = Number(classId) || 0;
+    if (!objId || !clsId) throw new ApiError('扫描批改进度查询缺少有效作业或班级 ID');
+    const data = await this.client.request('/tea/test/no_pad/refresh_correct_result/', {
+      params: { obj_id: objId, class_id: clsId },
+    });
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ApiError('扫描批改进度响应格式不符合预期');
+    if (data.stu_data !== undefined && !Array.isArray(data.stu_data)) throw new ApiError('扫描批改进度 stu_data 格式不符合预期');
+    if (data.complete_num !== undefined && !Number.isFinite(Number(data.complete_num))) throw new ApiError('扫描批改总完成数格式不符合预期');
+    if (data.all_num !== undefined && !Number.isFinite(Number(data.all_num))) throw new ApiError('扫描批改总题数格式不符合预期');
+    this.paperCorrectionProgress = data;
+    return data;
+  }
+
+  async generateTaskPaperPdf({ taskId } = {}) {
+    if (this.paperPdfWriteUncertain) throw new ApiError('上次试卷生成结果未知，请到网页核对后再继续');
+    const id = Number(taskId) || 0;
+    if (!id) throw new ApiError('缺少有效作业 ID');
+    if (this.paperPdfGeneratedTasks.has(id)) throw new ApiError('该作业已请求生成 PDF；请勿重复生成，核对网页或使用已返回的下载地址');
+    const body = { html_url: `https://tea.5gzhike.com/b/paper-print?tea_task_id=${id}&save=1`, obj_id: id };
+    try {
+      const data = await this.client.request('/tea/test/no_pad/print_pdf/', { body });
+      this.paperPdfGeneratedTasks.add(id);
+      if (typeof data?.download_url !== 'string' || !data.download_url) {
+        this.paperPdfWriteUncertain = true;
+        throw new ApiError('试卷生成响应缺少 download_url；生成结果未知，请到网页核对');
+      }
+      let url;
+      try { url = new URL(data.download_url); } catch { throw new ApiError('试卷下载地址无效'); }
+      if (url.protocol !== 'https:' || !['tea.5gzhike.com', 'file.5gzhike.com'].includes(url.hostname.toLowerCase())) {
+        this.paperPdfWriteUncertain = true;
+        throw new ApiError('试卷生成已响应但下载地址域名不受信任；请到网页核对，程序不会重放');
+      }
+      return url;
+    } catch (error) {
+      if (error?.uncertain) this.paperPdfWriteUncertain = true;
+      else if (!(error instanceof ApiError) || /下载地址无效/.test(error.message)) this.paperPdfWriteUncertain = true;
+      throw error;
+    }
+  }
+
+  async downloadTaskPaperPdf(url, filePath) {
+    const { writeFile } = require('node:fs/promises');
+    if (typeof filePath !== 'string' || !filePath.trim()) throw new ApiError('请输入本地 PDF 保存路径');
+    const target = new URL(url);
+    if (target.protocol !== 'https:' || !['tea.5gzhike.com', 'file.5gzhike.com'].includes(target.hostname.toLowerCase())) throw new ApiError('试卷下载地址域名不受信任');
+    const response = await this.client.fetch(target, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(30000) });
+    if (!response.ok) throw new ApiError('试卷 PDF 下载失败');
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length < 8 || bytes.subarray(0, 5).toString('ascii') !== '%PDF-') throw new ApiError('下载响应不是有效 PDF，未写入文件');
+    await writeFile(filePath, bytes, { flag: 'wx', mode: 0o600 });
+    return { filePath, size: bytes.length };
+  }
+
   // 网页版新编辑页用 common/exam/info/new；旧初始化接口字段不同，读取失败时按旧接口兜底。
   async loadExamDetail(teaExamId) {
     if (!teaExamId) throw new ApiError('请选择考试');
@@ -585,6 +1800,181 @@ class FeatureStore {
     const fallback = await this.client.request('/tea/test/common/exam/info/', { params: { exam_id: teaExamId } });
     if (!fallback || typeof fallback !== 'object') throw new ApiError('考试详情响应格式不符合预期');
     return fallback;
+  }
+
+  async loadExamScoreOptions(stageId) {
+    const id = Number(stageId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('考试成绩查询缺少有效学段');
+    const data = await this.client.request('/exam/common/info/', { apiHost: 'paper-api', params: { stage_id: id } });
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ApiError('考试成绩筛选项响应格式不符合预期');
+    if (!Array.isArray(data.grade_list) || !Array.isArray(data.subject_list)) throw new ApiError('考试成绩筛选项缺少年级或学科列表');
+    this.examScoreOptions = data;
+    return data;
+  }
+
+  async loadExamScoreList({ stageId, page = 1, perPage = 10, gradeId = '', subjectId = '', startDate = '', endDate = '' } = {}) {
+    const stage = Number(stageId), current = Number(page), size = Number(perPage);
+    if (!Number.isSafeInteger(stage) || stage <= 0) throw new ApiError('考试成绩查询缺少有效学段');
+    if (!Number.isSafeInteger(current) || current <= 0 || !Number.isSafeInteger(size) || size <= 0 || size > 100) throw new ApiError('考试成绩分页参数无效');
+    const params = { stage_id: stage, page: current, per_page: size };
+    for (const [key, value] of [['grade_id', gradeId], ['subject_id', subjectId]]) {
+      if (value === '' || value === null || value === undefined) continue;
+      const parsed = Number(value);
+      if (!Number.isSafeInteger(parsed) || parsed <= 0) throw new ApiError(`${key} 参数无效`);
+      params[key] = parsed;
+    }
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    const validDate = value => !value || (datePattern.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value);
+    if (!validDate(startDate) || !validDate(endDate) || (startDate && endDate && startDate > endDate)) throw new ApiError('考试成绩日期范围无效');
+    if (startDate) params.start_date = startDate;
+    if (endDate) params.end_date = endDate;
+    const data = await this.client.request('/exam/score/list/', { apiHost: 'paper-api', params });
+    const result = data?.data && !Array.isArray(data.data) ? data.data : data;
+    if (!result || !Array.isArray(result.exam_list)) throw new ApiError('考试成绩列表响应格式不符合预期');
+    const examIds = new Set();
+    for (const exam of result.exam_list) {
+      const examId = Number(exam?.exam_id);
+      if (!Number.isSafeInteger(examId) || examId <= 0 || examIds.has(examId) || !Array.isArray(exam.subject_list)) throw new ApiError('考试成绩列表字段无效');
+      examIds.add(examId);
+      const subjectIds = new Set();
+      for (const subject of exam.subject_list) {
+        const subjectId = Number(subject?.exam_subject_id);
+        if (!Number.isSafeInteger(subjectId) || subjectId <= 0 || subjectIds.has(subjectId)) throw new ApiError('考试科目列表字段无效');
+        subjectIds.add(subjectId);
+      }
+    }
+    this.examScores = result.exam_list;
+    this.examScoreMeta = { page: Number(result.cur_page) || current, perPage: Number(result.per_page) || size, total: Number(result.total_count) || 0, totalPage: Number(result.total_page) || 0 };
+    return this.examScores;
+  }
+
+  async loadExamScoreClasses({ venuePlanId } = {}) {
+    const id = Number(venuePlanId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('读取考试统计缺少有效考场方案');
+    const loadClassType = async classType => {
+      const data = await this.client.request('/exam/score/venue_plan_cls/', { apiHost: 'paper-api', params: { venue_plan_id: id, class_type: classType } });
+      const rows = data && Object.hasOwn(data, 'data') ? data.data : data;
+      if (!Array.isArray(rows)) throw new ApiError('考试统计班级列表响应格式不符合预期');
+      const seen = new Set();
+      return rows.map(row => {
+        const classId = Number(row?.class_id);
+        if (!Number.isSafeInteger(classId) || classId <= 0 || seen.has(classId)) throw new ApiError('考试统计班级列表字段无效');
+        seen.add(classId);
+        return { id: classId, name: String(row.class_name || `班级 ${classId}`) };
+      });
+    };
+    const [admin, teaching] = await Promise.all([loadClassType(1), loadClassType(3)]);
+    this.examScoreClasses = { admin, teaching };
+    return this.examScoreClasses;
+  }
+
+  async loadExamScoreReport({ examSubjectId, venuePlanId, classIds = [], tab = 'distribution' } = {}) {
+    const subject = Number(examSubjectId), venue = Number(venuePlanId);
+    const classes = [...new Set(classIds.map(Number))];
+    if (![subject, venue].every(value => Number.isSafeInteger(value) && value > 0) || !classes.length || classes.some(value => !Number.isSafeInteger(value) || value <= 0)) throw new ApiError('读取考试统计缺少有效科目、考场方案或班级');
+    const route = { distribution: '/exam/score/class_score/', questions: '/exam/score/question_score_rate/', knowledge: '/exam/score/knowledge_score_rate/' }[tab];
+    if (!route) throw new ApiError('未知考试统计类型');
+    const data = await this.client.request(route, { apiHost: 'paper-api', params: { exam_subject_id: subject, venue_plan_id: venue, class_ids: classes.join('|') } });
+    const result = data?.data && !Array.isArray(data.data) ? data.data : data;
+    if (!result || typeof result !== 'object' || Array.isArray(result)) throw new ApiError('考试统计响应格式不符合预期');
+    let report;
+    if (tab === 'distribution') {
+      if (!Array.isArray(result.cls_list)) throw new ApiError('考试班级分布缺少 cls_list');
+      const seen = new Set();
+      const rows = result.cls_list.map(row => {
+        const classId = Number(row?.class_id);
+        if (!Number.isSafeInteger(classId) || classId <= 0 || seen.has(classId) || !Array.isArray(row.score_list)) throw new ApiError('考试班级分布行字段无效');
+        seen.add(classId);
+        return { classId, className: String(row.class_name || ''), bands: row.score_list.map(value => value === null || value === '' ? null : Number.isFinite(Number(value)) ? Number(value) : null) };
+      });
+      report = { tab, studentCount: Number(result.stu_num) || 0, average: result.avg_score ?? null, median: result.mid_score ?? null, rows };
+    } else if (tab === 'questions') {
+      if (!Array.isArray(result.q_list)) throw new ApiError('题目得分率缺少 q_list');
+      const seen = new Set();
+      const rows = result.q_list.map(row => {
+        const id = Number(row?.q_id);
+        if (!Number.isSafeInteger(id) || id <= 0 || seen.has(id)) throw new ApiError('题目得分率行字段无效');
+        seen.add(id);
+        return { id, no: row.q_no ?? null, type: String(row.q_type_name || ''), score: row.score ?? null, average: row.avg_score ?? null, rate: row.score_rate ?? null };
+      });
+      report = { tab, averageRate: result.avg_score ?? null, lowestRate: result.low_score ?? null, lowestQuestionNo: result.low_score_q_no ?? null, rows };
+    } else {
+      if (!Array.isArray(result.k_list)) throw new ApiError('知识点掌握率缺少 k_list');
+      const seen = new Set();
+      const rows = result.k_list.map(row => {
+        const id = Number(row?.k_id);
+        if (!Number.isSafeInteger(id) || id <= 0 || seen.has(id)) throw new ApiError('知识点掌握率行字段无效');
+        seen.add(id);
+        return { id, name: String(row.k_name || ''), rate: row.score_rate ?? null };
+      });
+      report = { tab, averageRate: result.cls_avg_score ?? null, below70: result.lt_70 ?? null, above85: result.gt_85 ?? null, rows };
+    }
+    this.examScoreReport = report;
+    return report;
+  }
+
+  async changeExamCorrector({ examId, classId } = {}) {
+    return this.assignExamCorrector({ examId, classId, teacherId: this.client.uid });
+  }
+
+  async loadExamCorrectorTeachers() {
+    const data = await this.client.request('/tea/test/common/school/tea/list/');
+    const grades = checkedArray(data, 'grade_list', '教师列表');
+    return grades.map(grade => ({
+      id: Number(grade.grade_id) || 0,
+      name: String(grade.grade_name || ''),
+      teachers: Array.isArray(grade.tea_list) ? grade.tea_list.map(teacher => ({
+        id: Number(teacher.tea_id) || 0,
+        name: String(teacher.tea_name || ''),
+      })).filter(teacher => teacher.id > 0) : [],
+    })).filter(grade => grade.teachers.length);
+  }
+
+  async assignExamCorrector({ examId, classId, teacherId } = {}) {
+    if (this.examCorrectorWriteUncertain) throw new ApiError('上次更换批改人结果未知，请到网页核对后再继续');
+    const id = Number(examId) || 0, clsId = Number(classId) || 0, teaId = Number(teacherId) || 0;
+    if (!id || !clsId || !teaId) throw new ApiError('指派批改人缺少考试、班级或教师 ID');
+    const key = `${id}:${clsId}`;
+    if (this.examCorrectorChangedClasses.has(key) || this.examCorrectorPendingVerification.has(key)) throw new ApiError('该考试班级已有批改人变更请求，请刷新列表核对后再操作');
+    try {
+      const data = await this.client.request('/tea/test/v2/change_correct/', { body: { exam_id: id, cls_list: [{ cls_id: clsId, teacher_id: teaId }] }, writeIntent: true });
+      this.examCorrectorChangedClasses.add(key);
+      this.examCorrectorPendingVerification.add(key);
+      this.examCorrectorTargets.set(key, teaId);
+      return data;
+    } catch (error) {
+      if (error?.uncertain) this.examCorrectorWriteUncertain = true;
+      throw error;
+    }
+  }
+
+  verifyExamCorrector({ examId, classId, teacherId } = {}) {
+    const key = `${Number(examId) || 0}:${Number(classId) || 0}`;
+    const rows = Array.isArray(this.exams) ? this.exams : [];
+    const exam = rows.find(item => Number(item.exam_id ?? item.id) === Number(examId));
+    const cls = exam?.correct_info?.find(item => Number(item.cls_id ?? item.class_id) === Number(classId));
+    const actual = Number(cls?.teacher_id ?? cls?.tea_id ?? cls?.correct_teacher_id) || 0;
+    if (actual !== Number(teacherId)) return false;
+    this.examCorrectorPendingVerification.delete(key);
+    this.examCorrectorTargets.delete(key);
+    this.examCorrectorChangedClasses.delete(key);
+    return true;
+  }
+
+  verifyPendingExamCorrectors() {
+    for (const key of this.examCorrectorPendingVerification) {
+      const [examId, classId] = key.split(':').map(Number);
+      this.verifyExamCorrector({ examId, classId, teacherId: this.examCorrectorTargets.get(key) });
+    }
+    return this.examCorrectorPendingVerification.size;
+  }
+
+  async loadExamPublishInfo(examId) {
+    const id = Number(examId) || 0;
+    if (!id) throw new ApiError('查看考试发布信息缺少考试 ID');
+    const data = await this.client.request('/tea/test/v2/exam/info/', { params: { tea_exam_id: id } });
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ApiError('考试发布信息响应格式不符合预期');
+    return data;
   }
 
   // 发布：网页 sendTask/sendExam 都是 {object_id, object_type, send_type}；
@@ -637,6 +2027,13 @@ class FeatureStore {
     return data;
   }
 
+  async loadExamCorrectionClasses(examId) {
+    const id = Number(examId) || 0;
+    if (!id) throw new ApiError('考试批改班级查询缺少考试 ID');
+    const data = await this.client.request('/tea/test/v2/get_exam_cls/', { params: { exam_id: id } });
+    return checkedArray(data, 'cls_list', '考试批改班级');
+  }
+
   async loadObjectResults({ objectId, objectType, classId }) {
     if (!objectId) throw new ApiError('查看结果缺少资源 ID');
     if (!classId) throw new ApiError('查看结果缺少班级');
@@ -661,6 +2058,22 @@ class FeatureStore {
     const data = await this.client.request('/rs/get_question/', { body: { ids: questionIds } });
     if (!Array.isArray(data)) throw new ApiError('题目详情响应格式不符合预期');
     return data;
+  }
+
+  async loadQuestionReplacementCandidates({ questionId, catalogId, excludeQuestionIds } = {}) {
+    const qId = Number(questionId), chapterId = Number(catalogId);
+    if (!Number.isSafeInteger(qId) || qId <= 0 || !Number.isSafeInteger(chapterId) || chapterId <= 0) throw new ApiError('替换题目缺少有效题目或章节 ID');
+    if (!Array.isArray(excludeQuestionIds)) throw new ApiError('替换题目缺少已选题目列表');
+    const excluded = [...new Set(excludeQuestionIds.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))];
+    if (!excluded.includes(qId)) excluded.push(qId);
+    const data = await this.client.request('/tea/test/no_pad/change_question_preview/', { body: { q_id: qId, catalog_id: chapterId, exclude_q_ids: excluded } });
+    if (!Array.isArray(data?.resource_list)) throw new ApiError('替换题目候选响应格式不符合预期');
+    return data.resource_list.map(item => {
+      const id = Number(item?.id);
+      if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('替换题目候选缺少有效题目 ID');
+      if (excluded.includes(id)) throw new ApiError('替换题目候选包含已选题目，拒绝展示');
+      return { ...item, id };
+    });
   }
 
   // 保存作业：POST /tea/test/teaching/create/update/task/info/。
@@ -806,6 +2219,262 @@ class FeatureStore {
     return data && typeof data === 'object' ? data : {};
   }
 
+  async loadCorrectionQuestion({ kind, taskId, examId, question, ask, classId, receiveType = 1, type = 0 } = {}) {
+    if (!question?.q_id || !ask?.ask_id || !Number(classId)) throw new ApiError('批改作答查询缺少题目、小问或班级 ID');
+    const params = {
+      q_id: Number(question.q_id), q_no: question.q_no ?? '', ask_id: Number(ask.ask_id),
+      receive_class_id: Number(classId), type: Number(type) || 0,
+    };
+    let path;
+    if (kind === 'task') {
+      if (!Number(taskId)) throw new ApiError('批改作答查询缺少作业 ID');
+      path = '/tea/test/teaching/task/correction/question/';
+      params.tea_task_id = Number(taskId);
+      params.receive_type = Number(receiveType) || 0;
+    } else if (kind === 'exam') {
+      if (!Number(examId)) throw new ApiError('批改作答查询缺少考试 ID');
+      path = '/tea/test/teaching/exam/correction/question/';
+      params.tea_exam_id = Number(examId);
+    } else throw new ApiError('未知批改对象类型');
+    const data = await this.client.request(path, { params });
+    if (!data || !Array.isArray(data.ask_list)) throw new ApiError('学生作答响应格式不符合预期');
+    return data;
+  }
+
+  async loadAiCorrectionRecords({ objectType, objectIds, classId = 0 } = {}) {
+    const ids = (Array.isArray(objectIds) ? objectIds : [objectIds]).map(Number).filter(id => id > 0);
+    if (!ids.length || ![1, 2].includes(Number(objectType))) throw new ApiError('AI 批改记录查询缺少有效对象类型或 ID');
+    const data = await this.client.request('/tea/test/teaching/correction/ai/record/', { params: {
+      object_type: Number(objectType), object_id: ids.join('|'), class_id: Number(classId) || 0,
+    } });
+    if (!Array.isArray(data)) throw new ApiError('AI 批改记录响应格式不符合预期');
+    return data;
+  }
+
+  async loadAiCorrectionDetail(taskDetailId) {
+    const id = Number(taskDetailId) || 0;
+    if (!id) throw new ApiError('AI 批改详情缺少 task_detail_id');
+    const data = await this.client.request('/tea/test/teaching/correction/ai/detail/', { params: { task_detail_id: id } });
+    if (!data || typeof data !== 'object' || !Array.isArray(data.result)) throw new ApiError('AI 批改详情响应缺少 result');
+    return data.result;
+  }
+
+  async saveAiCorrectionDetail(taskDetailId, item) {
+    const id = Number(taskDetailId) || 0;
+    const title = String(item?.title || '');
+    if (!id || !title || !item || typeof item !== 'object' || Array.isArray(item)) throw new ApiError('AI 批改保存缺少详情 ID 或结果项');
+    if (this.aiCorrectionWriteUncertain) throw new ApiError('上次 AI 批改保存结果未知，请到网页核对后再继续');
+    const key = `${id}:${title}`;
+    if (this.aiCorrectionSavedDetails.has(key)) throw new ApiError('该 AI 批改项已提交，请重新读取并核对');
+    if (this.aiCorrectionWriteInFlight.has(key)) throw new ApiError('该 AI 批改项正在提交，请勿重复确认');
+    const source = { ...item };
+    const body = { task_detail_id: id, title, content: [], other: {} };
+    if (title === '综合评价' || title === '作文润色') {
+      delete source.title;
+      delete source.content;
+      body.other = source;
+    } else {
+      delete source.other;
+      if (!Array.isArray(source.content)) throw new ApiError('AI 批改项缺少 content，不能安全保存');
+      body.content = source.content;
+    }
+    this.aiCorrectionWriteInFlight.add(key);
+    try {
+      const data = await this.client.request('/tea/test/teaching/correction/ai/detail/save/', { body, writeIntent: true });
+      this.aiCorrectionSavedDetails.add(key);
+      return data;
+    } catch (error) {
+      if (error?.uncertain) this.aiCorrectionWriteUncertain = true;
+      throw error;
+    } finally {
+      this.aiCorrectionWriteInFlight.delete(key);
+    }
+  }
+
+  async submitAiCorrectionStudent({ objectType, objectId, subjectId, classId = 0, stageId, question, ask, student, standardId, questionTypeId } = {}) {
+    if (this.aiCorrectionWriteUncertain) throw new ApiError('上次 AI 批改结果未知，请到网页核对后再继续');
+    const type = Number(objectType), id = Number(objectId), subject = Number(subjectId), stage = Number(stageId);
+    const qId = Number(question?.q_id), askId = Number(ask?.ask_id), stuId = Number(student?.stu_id), detailId = Number(student?.detail_id);
+    const standard = Number(standardId), qType = Number(questionTypeId);
+    if (![1, 2].includes(type) || ![id, subject, stage, qId, askId, stuId, detailId, standard, qType].every(value => Number.isSafeInteger(value) && value > 0)) throw new ApiError('AI 批改缺少有效对象、题目、小问、学生明细、标准或题型');
+    if (Number(student?.correct_status) !== 2 && Number(student?.current_status) !== 2) throw new ApiError('当前学生作答不是网页标记的待审状态');
+    const key = [type, id, Number(classId) || 0, qId, askId, stuId, detailId].join(':');
+    if (this.aiCorrectionSubmittedStudents.has(key)) throw new ApiError('该学生题目已提交 AI 批改，请重新读取并核对');
+    if (this.aiCorrectionWriteInFlight.has(key)) throw new ApiError('该学生题目 AI 批改正在提交，请勿重复确认');
+    const body = {
+      subject_id: subject, object_id: id, object_type: type,
+      q_list: [{ q_id: qId, ask_id: askId, stu_list: [{ stu_id: stuId, detail_id: detailId }], std_id: standard, q_type_id: qType }],
+      class_id: Number(classId) || 0, stage_id: stage,
+    };
+    this.aiCorrectionWriteInFlight.add(key);
+    try {
+      const result = await this.client.request('/tea/test/teaching/correction/ai/submit/', { body, writeIntent: true });
+      this.aiCorrectionSubmittedStudents.add(key);
+      return result;
+    } catch (error) {
+      if (error?.uncertain) this.aiCorrectionWriteUncertain = true;
+      throw error;
+    } finally {
+      this.aiCorrectionWriteInFlight.delete(key);
+    }
+  }
+
+  async loadAiCorrectionStandards({ subjectId, classId = 0 } = {}) {
+    const subject = Number(subjectId);
+    const stage = Number(await this.loadStage()) || 0;
+    if (!subject || !stage) throw new ApiError('AI 批改标准查询缺少有效学段或学科');
+    const data = await this.client.request('/tea/test/teaching/correction/ai/standard/', { params: {
+      stage_id: stage, subject_id: subject, receive_class_id: Number(classId) || 0,
+    } });
+    if (!Array.isArray(data?.standard_list)) throw new ApiError('AI 批改标准响应缺少 standard_list');
+    return data.standard_list.map(item => ({
+      name: String(item.name || ''),
+      modelList: Array.isArray(item.model_list) ? item.model_list.map(model => ({ id: model.id, name: String(model.name || '') })) : [],
+    }));
+  }
+
+  async searchCustomCorrectionStandards({ name = '', qTypeId = '', subjectId = 0, stageId = 0, gradeId = 0, page = 1, pageSize = 20 } = {}) {
+    const teacherId = Number(this.client.uid);
+    const query = {
+      name: String(name), q_type_id: String(qTypeId), subject_id: Number(subjectId) || 0,
+      stage_id: Number(stageId) || 0, grade_id: Number(gradeId) || 0, type: 3,
+      cur_page: Math.max(1, Number(page) || 1), per_page: Math.max(1, Math.min(100, Number(pageSize) || 20)), tea_id: teacherId,
+    };
+    const data = await this.client.request(`/setting_manage/aic/search_correct_standard/${encodeURIComponent(JSON.stringify(query))}`, { apiHost: 'school' });
+    if (!Array.isArray(data?.standard_list)) throw new ApiError('自定义批改标准响应缺少 standard_list');
+    return { standards: data.standard_list, total: Number(data.total_num) || 0, totalPage: Number(data.total_page) || 1, page: Number(data.cur_page) || 1, pageSize: Number(data.per_page) || 20 };
+  }
+
+  async loadCustomCorrectionStandardDictionaries() {
+    const [questionTypes, subjects, stageGrades] = await Promise.all([
+      this.client.request('/setting_manage/aic/get_q_type/', { apiHost: 'school' }),
+      this.client.request('/setting_manage/aic/get_subject/', { apiHost: 'school' }),
+      this.client.request('/setting_manage/aic/get_stage_grade/', { apiHost: 'school' }),
+    ]);
+    if (!Array.isArray(questionTypes?.q_types) || !Array.isArray(subjects?.s_list) || !Array.isArray(stageGrades?.stage_info)) throw new ApiError('自定义批改标准筛选字典响应格式不符合预期');
+    return { questionTypes: questionTypes.q_types, subjects: subjects.s_list, stageGrades: stageGrades.stage_info };
+  }
+
+  async loadCustomCorrectionStandardModels(type = 2) {
+    const data = await this.client.request(`/setting_manage/aic/get_model/${encodeURIComponent(JSON.stringify({ type: Number(type) || 2 }))}`, { apiHost: 'school' });
+    if (!Array.isArray(data?.standard_list)) throw new ApiError('自定义批改标准模板响应缺少 standard_list');
+    return data.standard_list;
+  }
+
+  async loadCustomCorrectionArticleStyles(questionTypeId) {
+    const id = Number(questionTypeId);
+    if (!id) throw new ApiError('读取作文评分样式缺少有效题型 ID');
+    const data = await this.client.request(`/setting_manage/aic/get_article_style/${encodeURIComponent(JSON.stringify({ q_type_id: id }))}`, { apiHost: 'school' });
+    if (!Array.isArray(data?.style_list)) throw new ApiError('作文评分样式响应缺少 style_list');
+    return data.style_list;
+  }
+
+  async deleteCustomCorrectionStandard(id) {
+    if (this.customStandardWriteUncertain) throw new ApiError('上次自定义批改标准删除结果未知，请到网页核对后再继续');
+    const standardId = Number(id), userId = Number(this.client.uid);
+    if (!standardId || !userId) throw new ApiError('删除自定义批改标准缺少有效标准或用户 ID');
+    try {
+      return await this.client.request('/setting_manage/aic/del_standard/', { apiHost: 'school', body: { ids: [standardId], user_id: userId, user_from: 2 } });
+    } catch (error) {
+      if (error?.uncertain) this.customStandardWriteUncertain = true;
+      throw error;
+    }
+  }
+
+  async editCustomCorrectionStandard(modeInfo) {
+    if (this.customStandardWriteUncertain) throw new ApiError('上次自定义批改标准写入结果未知，请到网页核对后再继续');
+    const info = modeInfo && typeof modeInfo === 'object' && !Array.isArray(modeInfo) ? structuredClone(modeInfo) : null;
+    const userId = Number(this.client.uid);
+    if (!info || !Number(info.standard_id) || !userId || !Array.isArray(info.rating_dimension) || !Array.isArray(info.stage_grade_ids) || info.stage_grade_ids.length === 0 || !String(info.name || '').trim()) throw new ApiError('标准详情缺少保存必需的原始字段，拒绝写入');
+    let total = 0;
+    for (const dimension of info.rating_dimension) {
+      if (!String(dimension?.title || '').trim() || !String(dimension?.content || '').trim() || !/^\d+$/.test(String(dimension?.weight ?? ''))) throw new ApiError('每项评分维度必须包含名称、描述和整数权重');
+      total += Number(dimension.weight);
+    }
+    if (!info.rating_dimension.length || total !== 100) throw new ApiError('评分维度权重总和必须为 100');
+    const body = { ...info, user_id: userId, user_from: 2, school_id: Number(this.client.schoolId) || 0, standard_id: Number(info.standard_id) };
+    this.customStandardWriteUncertain = true;
+    try {
+      const result = await this.client.request('/setting_manage/aic/edit_standard/', { apiHost: 'school', body });
+      return result;
+    } catch (error) {
+      if (!error?.uncertain) this.customStandardWriteUncertain = false;
+      throw error;
+    }
+  }
+
+  async loadCustomCorrectionStandard(id) {
+    const standardId = Number(id);
+    if (!standardId) throw new ApiError('读取自定义批改标准缺少有效 ID');
+    const data = await this.client.request(`/setting_manage/aic/preview_standard/${encodeURIComponent(JSON.stringify({ id: standardId }))}`, { apiHost: 'school' });
+    if (!data || typeof data !== 'object' || !Array.isArray(data.correct_res)) throw new ApiError('自定义批改标准详情响应缺少 correct_res');
+    return data;
+  }
+
+  async loadAiCorrectionQuestions({ objectType, objectId, receiveType = 0, classId = 0, completeList = [0, 1] } = {}) {
+    const type = Number(objectType);
+    const id = Number(objectId);
+    const stage = Number(await this.loadStage()) || 0;
+    if (![1, 2].includes(type) || !id || !stage) throw new ApiError('AI 批改候选查询缺少有效学段、对象类型或 ID');
+    if (!Array.isArray(completeList) || completeList.some(value => ![0, 1, 2].includes(Number(value)))) throw new ApiError('AI 批改状态筛选无效');
+    const data = await this.client.request('/tea/test/teaching/correction/ai/q_list/', { body: {
+      stage_id: stage, object_type: type, object_id: id, complete_list: completeList.map(Number),
+      receive_type: Number(receiveType) || 0, receive_class_id: Number(classId) || 0,
+    } });
+    if (!Array.isArray(data?.q_list) || !Array.isArray(data?.standard_list)) throw new ApiError('AI 批改候选响应缺少 q_list 或 standard_list');
+    return { questions: data.q_list, standards: data.standard_list.map(item => ({ name: String(item.name || ''), modelList: Array.isArray(item.model_list) ? item.model_list.map(model => ({ id: model.id, name: String(model.name || '') })) : [] })), subjectId: data.subject_id };
+  }
+
+  async submitCorrection({ kind, taskId, examId, question, ask, student, result, score, remark = '', imageUrl = '' } = {}) {
+    if (this.correctionWriteUncertain) throw new ApiError('上次批改结果未知，请到网页核对后再继续');
+    const objectId = Number(kind === 'task' ? taskId : (student?.tea_exam_id || examId));
+    if (!['task', 'exam'].includes(kind) || !objectId) throw new ApiError('提交批改缺少有效作业或考试 ID');
+    if (!question?.q_id || !ask?.ask_id || !student?.stu_id) throw new ApiError('提交批改缺少题目、小问或学生');
+    if (imageUrl && (typeof imageUrl !== 'string' || !/^https:\/\/file\.5gzhike\.com\//.test(imageUrl))) throw new ApiError('批注图片 URL 不可信');
+    if (!Number(student.task_detail_id)) throw new ApiError('学生作答缺少 task_detail_id，不能安全提交批改');
+    const verdict = Number(result);
+    if (![1, 2, 3].includes(verdict)) throw new ApiError('批改结论无效');
+    const originScore = Number(ask.ask_score) || 0;
+    const finalScore = Number(score);
+    if (!Number.isFinite(finalScore) || finalScore < 0 || (originScore > 0 ? finalScore > originScore : finalScore > 99)) throw new ApiError(originScore > 0 ? `得分需在 0 到 ${originScore} 之间` : '无分值题得分/正确率需在 0 到 99 之间');
+    const answerNew = (student.answer_new || [])
+      .filter(item => Number(item.r_type) === 2)
+      .map(item => { const copy = { ...item }; delete copy.preview_url; return copy; });
+    try {
+      return await this.client.request('/tea/test/teaching/correction/submit/', { body: {
+        object_id: objectId,
+        object_type: kind === 'task' ? 1 : 2,
+        stu_id: Number(student.stu_id),
+        q_id: Number(question.q_id),
+        ask_id: Number(ask.ask_id),
+        result: verdict,
+        score: finalScore,
+        origin_score: originScore,
+        task_detail_id: Number(student.task_detail_id),
+        image_url: String(imageUrl || ''),
+        remake: String(remark || ''),
+        answer_new: answerNew,
+        mark_review: Number(student.correct_status) === 2 ? 1 : 0,
+      } });
+    } catch (error) {
+      if (error.uncertain) this.correctionWriteUncertain = true;
+      throw error;
+    }
+  }
+
+  async returnTaskQuestion({ taskId, student, question, ask, reason = '' } = {}) {
+    if (this.correctionWriteUncertain) throw new ApiError('上次批改或退回结果未知，请到网页核对后再继续');
+    if (!Number(taskId) || !Number(student?.stu_id) || !Number(question?.q_id) || !Number(ask?.ask_id)) throw new ApiError('退回缺少作业、学生、题目或小问 ID');
+    try {
+      return await this.client.request('/tea/test/v2/task/question/back/', { body: {
+        tea_task_id: Number(taskId), stu_id: Number(student.stu_id), q_id: Number(question.q_id), ask_id: Number(ask.ask_id), mark: String(reason || ''), imgs: [],
+      } });
+    } catch (error) {
+      if (error?.uncertain) this.correctionWriteUncertain = true;
+      throw error;
+    }
+  }
+
   // 列表：网页 classAnalysis 的筛选表单。cls_id 由 UI 的 class_id 映射而来，
   // 默认 per_page 20、近 30 天，响应带回 count/num_pages 供分页控件使用。
   async loadLessonAnalyses({ gradeId = 0, clsId = 0, subjectId = 0, teaId, lessonType = -1, startDate = '', endDate = '', curPage = 1, perPage = 20, stageId } = {}) {
@@ -889,6 +2558,94 @@ class FeatureStore {
     this.studyRole = Number(data?.role) || 1;
     this.studyDuty = Number(data?.duty) || 0;
     return this.studyClasses;
+  }
+
+  async loadLegacyStudyWrongClasses() {
+    const data = await this.client.request('/tea/study/class/list/', { params: { role: 0, query_book: 0 } });
+    const classes = checkedArray(data, 'class_list', '错题分析班级');
+    this.studyWrongClasses = classes;
+    const unique = new Map();
+    for (const row of classes) {
+      const id = Number(row.subject_id);
+      if (id > 0 && !unique.has(id)) unique.set(id, { id, name: String(row.subject_name || id) });
+    }
+    this.studyWrongSubjects = [...unique.values()];
+    return classes;
+  }
+
+  async loadLegacyStudyWrong({ subjectId, classId, objectType = 401, orderBy = 'asc', orderByTime = 'asc', beginDate = '', endDate = '', curPage = 1 } = {}) {
+    const subject = Number(subjectId) || 0;
+    const classValue = Number(classId) || 0;
+    if (!subject || !classValue) throw new ApiError('请选择错题分析的学科和班级');
+    if (!['asc', 'desc'].includes(orderBy) || !['asc', 'desc'].includes(orderByTime)) throw new ApiError('错题排序值无效');
+    const body = {
+      subject_id: subject, class_id: classValue, object_type: Number(objectType),
+      order_by: orderBy, order_by_time: orderByTime,
+      begin_date: String(beginDate || ''), end_date: String(endDate || ''), cur_page: Math.max(1, Number(curPage) || 1),
+    };
+    const data = await this.client.request('/tea/study/wrong/', { body });
+    if (!data || !Array.isArray(data.object_list)) throw new ApiError('错题分析响应缺少 object_list');
+    this.studyWrongPages = {
+      count: Number(data.count) || 0,
+      numPages: Math.max(1, Number(data.num_pages) || 1),
+      curPage: Number(data.cur_page) || body.cur_page,
+      perPage: Math.max(1, Number(data.per_page) || 10),
+      objectList: data.object_list,
+    };
+    return this.studyWrongPages.objectList;
+  }
+
+  async loadLegacyWrongScanClasses() {
+    const data = await this.client.request('/tea/study/class/list/');
+    this.studyWrongScanClasses = checkedArray(data, 'class_list', '错题重扫班级');
+    const subjects = new Map();
+    for (const row of this.studyWrongScanClasses) {
+      const id = Number(row.subject_id);
+      if (id > 0 && !subjects.has(id)) subjects.set(id, { id, name: String(row.subject_name || id) });
+    }
+    this.studyWrongScanSubjects = [...subjects.values()];
+    return this.studyWrongScanClasses;
+  }
+
+  async loadLegacyWrongScanStudents({ classIds = [], gradeId = 0 } = {}) {
+    const ids = classIds.map(Number).filter(id => id > 0);
+    const data = await this.client.request('/tea/study/class/stu/', { body: { class_ids: ids, grade_id: Number(gradeId) || 0 } });
+    this.studyWrongScanStudents = Array.isArray(data?.class_list) ? data.class_list : [];
+    this.studyWrongScanFollow = Array.isArray(data?.follow_list) ? data.follow_list : [];
+    return this.studyWrongScanStudents;
+  }
+
+  async loadLegacyWrongScan({ type = 1, subjectId, studentId, beginDate = '', endDate = '', curPage = 1, perPage = 20 } = {}) {
+    const body = {
+      type: Number(type), subject_id: Number(subjectId) || 0, stu_id: Number(studentId) || 0,
+      begin_date: String(beginDate || ''), end_date: String(endDate || ''),
+      cur_page: Math.max(1, Number(curPage) || 1), per_page: Math.max(1, Number(perPage) || 20),
+    };
+    if (![1, 2, 3].includes(body.type) || !body.subject_id || !body.stu_id) throw new ApiError('请选择学科和学生');
+    if (!body.begin_date || !body.end_date) throw new ApiError('请选择开始和结束日期');
+    const data = await this.client.request('/tea/study/wrong_scan/list/', { body });
+    if (!data || !Array.isArray(data.obj_list)) throw new ApiError('错题重扫响应缺少 obj_list');
+    this.studyWrongScanPages = {
+      count: Number(data.count) || 0, numPages: Math.max(1, Number(data.num_pages) || 1),
+      curPage: Number(data.cur_page) || body.cur_page, perPage: Number(data.per_page) || body.per_page,
+      objectList: data.obj_list,
+    };
+    return this.studyWrongScanPages.objectList;
+  }
+
+  async loadLegacyWrongScanDetail({ qIds = [], type = 1, id, curPage = 1, perPage = 20 } = {}) {
+    const ids = Array.isArray(qIds) ? qIds : [];
+    if (!ids.length || !Number(id) || ![1, 2, 3].includes(Number(type))) throw new ApiError('错题重扫详情缺少题目或记录 ID');
+    const data = await this.client.request('/tea/study/wrong_scan/detail/', { body: {
+      q_ids: ids, type: Number(type), id: Number(id), cur_page: Math.max(1, Number(curPage) || 1), per_page: Math.max(1, Number(perPage) || 20),
+    } });
+    if (!data || !Array.isArray(data.object_list)) throw new ApiError('错题重扫详情响应缺少 object_list');
+    this.studyWrongScanDetails = {
+      count: Number(data.count) || 0, numPages: Math.max(1, Number(data.num_pages) || 1),
+      curPage: Number(data.cur_page) || Number(curPage) || 1, perPage: Number(data.per_page) || Number(perPage) || 20,
+      objectList: data.object_list,
+    };
+    return this.studyWrongScanDetails.objectList;
   }
 
   // 网页 validForm：grade_id/catalog_id/degree/class_ids/begin_date/end_date/object_types/subject_id/book_id。
@@ -1084,9 +2841,260 @@ class FeatureStore {
     };
   }
 
-  async setStudyFollow({ classId, stuId, status = 1 }) {
-    if (!classId || !stuId) throw new ApiError('设置关注缺少班级或学生 ID');
-    return this.client.request('/tea/study/new/follow/set/', { body: { class_id: Number(classId), stu_id: Number(stuId), ...(status === -1 ? { status: -1 } : {}) } });
+  async loadLegacyStudyStudent({ subjectId, classId, studentId, beginDate, endDate, format = 'day' } = {}) {
+    const body = {
+      subject_id: Number(subjectId) || 0,
+      class_id: Number(classId) || 0,
+      stu_id: Number(studentId) || 0,
+      format: String(format),
+      begin_date: String(beginDate || ''),
+      end_date: String(endDate || ''),
+    };
+    if (!body.subject_id || !body.class_id || !body.stu_id || body.format !== 'day' || !/^\d{4}-\d{2}-\d{2}$/.test(body.begin_date) || !/^\d{4}-\d{2}-\d{2}$/.test(body.end_date) || body.begin_date > body.end_date) throw new ApiError('旧版学生学情筛选不完整或无效');
+    const data = await this.client.request('/tea/study/stu/', { body });
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.count_list) || !Array.isArray(data.score_list) || !Array.isArray(data.right_list)) throw new ApiError('旧版学生学情响应缺少 count_list/score_list/right_list');
+    const lists = [['count_list', 'count'], ['score_list', 'score'], ['right_list', 'right']];
+    for (const [key, metric] of lists) {
+      if (data[key].some(item => !item || typeof item !== 'object' || !Object.hasOwn(item, 'cell') || !Object.hasOwn(item, metric))) throw new ApiError(`旧版学生学情 ${key} 数据结构无效`);
+    }
+    return { count: data.count_list, score: data.score_list, right: data.right_list };
+  }
+
+  async loadLegacyStudyGroups({ subjectId, classIds } = {}) {
+    const ids = (classIds || []).map(Number).filter(id => Number.isSafeInteger(id) && id > 0);
+    const subject = Number(subjectId) || 0;
+    if (!subject || !ids.length) throw new ApiError('旧版小组列表缺少学科或班级');
+    const data = await this.client.request('/tea/study/class/group_label/', { body: { class_ids: ids, subject_id: subject } });
+    if (!Array.isArray(data?.group_list) || data.group_list.some(item => !item || !Number(item.id) || !Number(item.class_id) || !Number(item.type))) throw new ApiError('旧版小组列表响应结构无效');
+    return data.group_list;
+  }
+
+  async loadLegacyStudyGroup({ subjectId, classId, groupId, type, beginDate, endDate, format = 'day' } = {}) {
+    const body = { subject_id: Number(subjectId) || 0, class_id: Number(classId) || 0, group_id: Number(groupId) || 0, type: Number(type) || 0, format: String(format), begin_date: String(beginDate || ''), end_date: String(endDate || '') };
+    if (!body.subject_id || !body.class_id || !body.group_id || !body.type || body.format !== 'day' || !/^\d{4}-\d{2}-\d{2}$/.test(body.begin_date) || !/^\d{4}-\d{2}-\d{2}$/.test(body.end_date) || body.begin_date > body.end_date) throw new ApiError('旧版小组学情筛选不完整或无效');
+    const data = await this.client.request('/tea/study/group/', { body });
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.count_list) || !Array.isArray(data.score_list) || !Array.isArray(data.right_list)) throw new ApiError('旧版小组学情响应缺少 count_list/score_list/right_list');
+    for (const [key, metric] of [['count_list', 'count'], ['score_list', 'score'], ['right_list', 'right']]) if (data[key].some(item => !item || typeof item !== 'object' || !Object.hasOwn(item, 'cell') || !Object.hasOwn(item, metric))) throw new ApiError(`旧版小组学情 ${key} 数据结构无效`);
+    return { count: data.count_list, score: data.score_list, right: data.right_list };
+  }
+
+  async loadLegacyStudyKnowledgeGraph(form = {}) {
+    const body = {
+      grade_id: Number(form.gradeId) || 0,
+      class_ids: (form.classIds || []).map(Number).filter(id => Number.isSafeInteger(id) && id > 0),
+      begin_date: String(form.beginDate || ''),
+      end_date: String(form.endDate || ''),
+      object_types: (form.objectTypes || []).map(Number).filter(Number.isFinite),
+      subject_id: Number(form.subjectId) || 0,
+      book_id: Number(form.bookId) || 0,
+    };
+    if (!body.grade_id || !body.class_ids.length || !body.subject_id || !body.book_id || !body.object_types.length || !/^\d{4}-\d{2}-\d{2}$/.test(body.begin_date) || !/^\d{4}-\d{2}-\d{2}$/.test(body.end_date) || body.begin_date > body.end_date) throw new ApiError('旧版知识图谱筛选不完整或无效');
+    if (form.student) {
+      const classId = Number(form.student.class_id) || 0;
+      const studentId = Number(form.student.id) || 0;
+      if (!body.class_ids.includes(classId) || !studentId) throw new ApiError('旧版知识图谱学生不属于已选班级');
+      body.class_ids = [classId];
+      body.stu_id = studentId;
+    }
+    const data = await this.client.request('/tea/study/knowledge/graph/', { body });
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !data.book || typeof data.book !== 'object' || !data.summary || typeof data.summary !== 'object' || !Array.isArray(data.good_list) || !Array.isArray(data.bad_list) || !Array.isArray(data.tree_list)) throw new ApiError('旧版知识图谱响应结构无效');
+    const walk = nodes => nodes.every(node => node && typeof node === 'object' && !Array.isArray(node) && Object.hasOwn(node, 'id') && (node.children === undefined || Array.isArray(node.children) && walk(node.children)));
+    if (!walk(data.tree_list) || [...data.good_list, ...data.bad_list].some(item => !item || typeof item !== 'object' || !Object.hasOwn(item, 'name'))) throw new ApiError('旧版知识图谱节点结构无效');
+    return { book: data.book, summary: data.summary, good: data.good_list, bad: data.bad_list, tree: data.tree_list };
+  }
+
+  async loadLegacyStudyKnowledgeList(form = {}) {
+    const body = {
+      grade_id: Number(form.gradeId) || 0,
+      class_ids: (form.classIds || []).map(Number).filter(id => Number.isSafeInteger(id) && id > 0),
+      begin_date: String(form.beginDate || ''), end_date: String(form.endDate || ''),
+      object_types: (form.objectTypes || []).map(Number).filter(Number.isFinite),
+      subject_id: Number(form.subjectId) || 0, book_id: Number(form.bookId) || 0,
+    };
+    if (!body.grade_id || !body.class_ids.length || !body.subject_id || !body.book_id || !body.object_types.length || !/^\d{4}-\d{2}-\d{2}$/.test(body.begin_date) || !/^\d{4}-\d{2}-\d{2}$/.test(body.end_date) || body.begin_date > body.end_date) throw new ApiError('旧版知识点筛选不完整或无效');
+    const data = await this.client.request('/tea/study/knowledge/list/', { body });
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.cls_list) || !Array.isArray(data.k_list)) throw new ApiError('旧版知识点响应缺少 cls_list/k_list');
+    if (data.k_list.some(item => !item || typeof item !== 'object' || !Object.hasOwn(item, 'name') || !Array.isArray(item.score_list) || item.score_list.length !== data.cls_list.length)) throw new ApiError('旧版知识点得分率行结构无效');
+    return { classes: data.cls_list, points: data.k_list, params: data.params || {} };
+  }
+
+  async loadLegacyStudyKnowledgeDetail(form = {}, point = {}) {
+    const source = form.params && typeof form.params === 'object' ? form.params : form;
+    const params = source.grade_id !== undefined ? { ...source } : {
+      grade_id: Number(source.gradeId) || 0,
+      class_ids: (source.classIds || []).map(Number).filter(id => Number.isSafeInteger(id) && id > 0),
+      begin_date: String(source.beginDate || ''), end_date: String(source.endDate || ''),
+      object_types: (source.objectTypes || []).map(Number).filter(Number.isFinite),
+      subject_id: Number(source.subjectId) || 0, book_id: Number(source.bookId) || 0,
+    };
+    const qList = Array.isArray(point.q_list) ? point.q_list : null;
+    if (!params.grade_id || !Array.isArray(params.class_ids) || !params.class_ids.length || !params.subject_id || !params.book_id || !Array.isArray(params.object_types) || !params.object_types.length || !/^\d{4}-\d{2}-\d{2}$/.test(params.begin_date || '') || !/^\d{4}-\d{2}-\d{2}$/.test(params.end_date || '') || params.begin_date > params.end_date || !qList) throw new ApiError('旧版知识点详情参数缺少网页筛选或 q_list');
+    const data = await this.client.request('/tea/study/knowledge/detail/', { body: { ...params, q_list: qList } });
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Object.hasOwn(data, 'grade_avg_score') || !Object.hasOwn(data, 'grade_avg_count') || !Array.isArray(data.section_list) || !Array.isArray(data.stu_list)) throw new ApiError('旧版知识点详情响应结构无效');
+    if (data.section_list.some(item => !item || typeof item !== 'object' || !Object.hasOwn(item, 'section') || !Object.hasOwn(item, 'count')) || data.stu_list.some(item => !item || typeof item !== 'object' || !['stu_name', 'grade_name', 'class_name', 'count', 'right_count', 'wrong_count', 'score'].every(key => Object.hasOwn(item, key)))) throw new ApiError('旧版知识点详情区间或学生结构无效');
+    return { gradeAvgScore: data.grade_avg_score, gradeAvgCount: data.grade_avg_count, sections: data.section_list, students: data.stu_list };
+  }
+
+  async loadLegacyStudyScoreList(form = {}) {
+    const body = {
+      class_ids: (form.classIds || []).map(Number).filter(id => Number.isSafeInteger(id) && id > 0),
+      begin_date: String(form.beginDate || ''), end_date: String(form.endDate || ''),
+      subject_ids: (form.subjectIds || []).map(Number).filter(id => Number.isSafeInteger(id) && id > 0),
+      object_types: (form.objectTypes || []).map(Number).filter(Number.isFinite),
+    };
+    if (!body.class_ids.length || !body.subject_ids.length || !body.object_types.length || !/^\d{4}-\d{2}-\d{2}$/.test(body.begin_date) || !/^\d{4}-\d{2}-\d{2}$/.test(body.end_date) || body.begin_date > body.end_date) throw new ApiError('旧版成绩表筛选不完整或无效');
+    const data = await this.client.request('/tea/study/score/list/', { body });
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.subject_list) || !Array.isArray(data.class_score_list)) throw new ApiError('旧版成绩表响应缺少 subject_list/class_score_list');
+    if (data.class_score_list.some(row => !row || typeof row !== 'object' || !Object.hasOwn(row, 'class_name') || !Array.isArray(row.score_list) || row.score_list.length !== data.subject_list.length || row.score_list.some(score => !score || typeof score !== 'object' || !Object.hasOwn(score, 'score')))) throw new ApiError('旧版成绩表班级/学科列结构无效');
+    return { subjects: data.subject_list, classes: data.class_score_list };
+  }
+
+  async loadLegacyStudyScoreClass(form = {}, classId) {
+    const id = Number(classId);
+    if (!Number.isSafeInteger(id) || id <= 0 || !(form.classIds || []).map(Number).includes(id)) throw new ApiError('旧版成绩详情班级不在已选范围');
+    const body = {
+      class_ids: [id], begin_date: String(form.beginDate || ''), end_date: String(form.endDate || ''),
+      subject_ids: (form.subjectIds || []).map(Number).filter(value => Number.isSafeInteger(value) && value > 0),
+      object_types: (form.objectTypes || []).map(Number).filter(Number.isFinite),
+    };
+    if (!body.subject_ids.length || !body.object_types.length || !/^\d{4}-\d{2}-\d{2}$/.test(body.begin_date) || !/^\d{4}-\d{2}-\d{2}$/.test(body.end_date) || body.begin_date > body.end_date) throw new ApiError('旧版成绩详情筛选无效');
+    const [subjectData, studentData] = await Promise.all([
+      this.client.request('/tea/study/score/subject/', { body }),
+      this.client.request('/tea/study/score/stu/', { body }),
+    ]);
+    if (!subjectData || !Array.isArray(subjectData.score_list) || subjectData.score_list.some(row => !row || typeof row !== 'object' || !Object.hasOwn(row, 'subject_id') || !Object.hasOwn(row, 'object_name') || !Object.hasOwn(row, 'avg_score'))) throw new ApiError('旧版班级学科成绩响应结构无效');
+    if (!studentData || !Array.isArray(studentData.subject_list) || !Array.isArray(studentData.stu_list) || studentData.stu_list.some(row => !row || typeof row !== 'object' || !Object.hasOwn(row, 'stu_id') || !Object.hasOwn(row, 'stu_name') || !Array.isArray(row.score_list) || row.score_list.length !== studentData.subject_list.length || !Object.hasOwn(row, 'sum_score'))) throw new ApiError('旧版班级学生成绩响应结构无效');
+    return { subjects: subjectData.score_list, subjectList: studentData.subject_list, students: studentData.stu_list };
+  }
+
+  async loadLegacyStudyScoreStudent(form = {}, classId, student) {
+    const id = Number(classId);
+    const studentId = Number(student?.stu_id);
+    if (!Number.isSafeInteger(id) || id <= 0 || !Number.isSafeInteger(studentId) || studentId <= 0 || !Array.isArray(form.classIds) || !form.classIds.map(Number).includes(id)) throw new ApiError('旧版学生成绩详情目标无效');
+    const body = { begin_date: String(form.beginDate || ''), end_date: String(form.endDate || ''), object_types: (form.objectTypes || []).map(Number).filter(Number.isFinite), class_id: id, stu_id: studentId };
+    if (!body.object_types.length || !/^\d{4}-\d{2}-\d{2}$/.test(body.begin_date) || !/^\d{4}-\d{2}-\d{2}$/.test(body.end_date) || body.begin_date > body.end_date) throw new ApiError('旧版学生成绩详情筛选无效');
+    const data = await this.client.request('/tea/study/score/stu/detail/', { body });
+    if (!data || !Array.isArray(data.subject_list) || !Array.isArray(data.score_list) || data.score_list.some(item => !item || typeof item !== 'object' || !Object.hasOwn(item, 'subject_id') || !Object.hasOwn(item, 'object_id') || !Object.hasOwn(item, 'object_name') || !Object.hasOwn(item, 'score'))) throw new ApiError('旧版学生成绩单响应结构无效');
+    return { subjects: data.subject_list, scores: data.score_list };
+  }
+
+  async loadLegacyStudyScoreDistribution(test) {
+    const ids = Array.isArray(test?.test_ids) ? test.test_ids.map(Number).filter(id => Number.isSafeInteger(id) && id > 0) : [];
+    if (!ids.length || ids.length !== test.test_ids.length) throw new ApiError('旧版成绩分布缺少网页返回的 test_ids');
+    const data = await this.client.request('/tea/study/score/subject/detail/', { body: { test_ids: ids } });
+    if (!data || !Array.isArray(data.section_list) || data.section_list.some(item => !item || typeof item !== 'object' || !Object.hasOwn(item, 'section') || !Object.hasOwn(item, 'count'))) throw new ApiError('旧版成绩分布响应缺少 section_list');
+    return data.section_list;
+  }
+
+  buildLegacyStudyScoreCsv(detail, { className = '', beginDate = '', endDate = '' } = {}) {
+    if (!detail || !Array.isArray(detail.subjectList) || !Array.isArray(detail.students) || !detail.students.length) throw new ApiError('没有可导出的旧版班级成绩');
+    if (detail.students.some(student => !student || typeof student.stu_name !== 'string' || !Array.isArray(student.score_list) || student.score_list.length !== detail.subjectList.length)) throw new ApiError('旧版班级学生成绩列结构无效');
+    const rows = [
+      [`${beginDate}~${endDate} ${className}综合成绩单`],
+      ['姓名', ...detail.subjectList.map(subject => subject.name), '综合成绩'],
+      ...detail.students.map(student => [student.stu_name, ...student.score_list.map(score => `${score.score} (${score.sequence})`), String(student.sum_score)]),
+    ];
+    const cell = value => {
+      let text = String(value ?? '');
+      if (/^[=+@]/.test(text)) text = `'${text}`;
+      return `"${text.replaceAll('"', '""')}"`;
+    };
+    return `\uFEFF${rows.map(row => row.map(cell).join(',')).join('\r\n')}\r\n`;
+  }
+
+  buildLegacyStudySubjectScoreCsv(detail, { className = '', subjectName = '', beginDate = '', endDate = '' } = {}) {
+    if (!detail || !Array.isArray(detail.subjects) || !detail.subjects.length) throw new ApiError('没有可导出的旧版学科任务成绩');
+    if (detail.subjects.some(item => !item || typeof item !== 'object' || !Object.hasOwn(item, 'object_name') || !Object.hasOwn(item, 'avg_score'))) throw new ApiError('旧版学科任务成绩列结构无效');
+    const rows = [
+      [`${beginDate}~${endDate} ${className}${subjectName}成绩`],
+      ['时间', '标题', '类型', '提交人数', '平均成绩'],
+      ...detail.subjects.map(item => [item.object_time ?? '', item.object_name, item.object_display ?? '', String(item.count ?? ''), String(item.avg_score ?? '')]),
+    ];
+    const cell = value => {
+      let text = String(value ?? '');
+      if (/^[=+@]/.test(text)) text = `'${text}`;
+      return `"${text.replaceAll('"', '""')}"`;
+    };
+    return `\uFEFF${rows.map(row => row.map(cell).join(',')).join('\r\n')}\r\n`;
+  }
+
+  async saveLegacyStudyScoreCsv(content, filePath) {
+    const { writeFile } = require('node:fs/promises');
+    if (typeof content !== 'string' || !content.startsWith('\uFEFF')) throw new ApiError('旧版班级成绩 CSV 内容无效');
+    if (typeof filePath !== 'string' || !filePath.trim()) throw new ApiError('请输入本地 CSV 保存路径');
+    const bytes = Buffer.from(content, 'utf8');
+    await writeFile(filePath, bytes, { flag: 'wx', mode: 0o600 });
+    return { filePath, size: bytes.length };
+  }
+
+  async loadLegacyStudyWork(form = {}) {
+    const body = this.studyWorkBody(form);
+    if (!body.grade_id || !body.class_ids.length || !body.subject_ids.length || !body.object_types.length || !/^\d{4}-\d{2}-\d{2}$/.test(body.begin_date) || !/^\d{4}-\d{2}-\d{2}$/.test(body.end_date) || body.begin_date > body.end_date) throw new ApiError('旧版任务统计筛选不完整或无效');
+    const data = await this.client.request('/tea/study/work/', { body });
+    const arrays = ['day_count_list', 'type_count_list', 'subject_count_list', 'class_count_list'];
+    if (!data || typeof data !== 'object' || Array.isArray(data) || arrays.some(key => !Array.isArray(data[key]))) throw new ApiError('旧版任务统计响应缺少图表数据');
+    for (const key of arrays) if (data[key].some(item => !item || typeof item !== 'object' || Array.isArray(item))) throw new ApiError(`旧版任务统计 ${key} 结构无效`);
+    return data;
+  }
+
+  async loadLegacyStudyWorkDetail(form = {}) {
+    const body = this.studyWorkBody(form);
+    if (!body.grade_id || !body.class_ids.length || !body.subject_ids.length || !body.object_types.length || !/^\d{4}-\d{2}-\d{2}$/.test(body.begin_date) || !/^\d{4}-\d{2}-\d{2}$/.test(body.end_date) || body.begin_date > body.end_date) throw new ApiError('旧版任务统计筛选不完整或无效');
+    const data = await this.client.request('/tea/study/work/detail/', { body });
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.type_list) || !Array.isArray(data.work_list)) throw new ApiError('旧版任务统计明细响应缺少 type_list/work_list');
+    const keys = ['subject_name', 'total_work_count', 'extend_object_list', 'finish_work_percent', 'total_ask_count', 'right_percent', 'correct_count', 'correct_percent', 'teacher_correct_percent'];
+    if (data.work_list.some(row => !row || typeof row !== 'object' || Array.isArray(row) || keys.some(key => !Object.hasOwn(row, key)) || !Array.isArray(row.extend_object_list))) throw new ApiError('旧版任务统计学科行结构无效');
+    return { types: data.type_list, subjects: data.work_list };
+  }
+
+  buildLegacyStudyWorkCsv(detail, { gradeName = '', classNames = [], beginDate = '', endDate = '' } = {}) {
+    if (!detail || !Array.isArray(detail.types) || !Array.isArray(detail.subjects) || !detail.subjects.length) throw new ApiError('没有可导出的旧版任务统计明细');
+    if (detail.subjects.some(row => !row || typeof row !== 'object' || !Array.isArray(row.extend_object_list))) throw new ApiError('旧版任务统计明细结构无效');
+    const title = `${gradeName}${classNames.length ? classNames.join('、') : ''}${beginDate}~${endDate}学科任务统计`;
+    const percent = value => typeof value === 'string' ? '/' : `${value ?? ''}%`;
+    const count = (values, index) => {
+      const item = values[index];
+      return item && typeof item === 'object' ? item.count ?? '' : item ?? '';
+    };
+    const rows = [
+      [title],
+      ['学科', '任务数', ...detail.types, '完成率', '习题量', '得分率', '主观题数', '阅卷率', '师阅率'],
+      ...detail.subjects.map(row => [
+        row.subject_name, row.total_work_count,
+        ...detail.types.map((_, index) => count(row.extend_object_list, index)),
+        percent(row.finish_work_percent), row.total_ask_count, percent(row.right_percent), row.correct_count,
+        percent(row.correct_percent), percent(row.teacher_correct_percent),
+      ]),
+    ];
+    const cell = value => {
+      let text = String(value ?? '');
+      if (/^[=+@]/.test(text)) text = `'${text}`;
+      return `"${text.replaceAll('"', '""')}"`;
+    };
+    return `\uFEFF${rows.map(row => row.map(cell).join(',')).join('\r\n')}\r\n`;
+  }
+
+  async saveLegacyStudyWorkCsv(content, filePath) {
+    const { writeFile } = require('node:fs/promises');
+    if (typeof content !== 'string' || !content.startsWith('\uFEFF')) throw new ApiError('旧版任务统计 CSV 内容无效');
+    if (typeof filePath !== 'string' || !filePath.trim()) throw new ApiError('请输入本地 CSV 保存路径');
+    const bytes = Buffer.from(content, 'utf8');
+    await writeFile(filePath, bytes, { flag: 'wx', mode: 0o600 });
+    return { filePath, size: bytes.length };
+  }
+
+  async setStudyFollow({ classId, stuId, status = 1, legacy = false }) {
+    const classNumber = Number(classId), studentNumber = Number(stuId);
+    if (!Number.isSafeInteger(classNumber) || classNumber <= 0 || !Number.isSafeInteger(studentNumber) || studentNumber <= 0 || ![1, -1].includes(Number(status))) throw new ApiError('设置关注缺少有效的班级、学生或状态');
+    const version = legacy ? 'legacy' : 'modern';
+    if (this.studyFollowWriteUncertain[version]) throw new ApiError('上次特别关注写入结果未知，请先到网页核对');
+    const body = { class_id: classNumber, stu_id: studentNumber, ...(Number(status) === -1 ? { status: -1 } : {}) };
+    try {
+      return await this.client.request(legacy ? '/tea/study/follow/set/' : '/tea/study/new/follow/set/', { body });
+    } catch (error) {
+      if (error?.uncertain) this.studyFollowWriteUncertain[version] = true;
+      throw error;
+    }
   }
 
   // ===== 历年学情（网页 HistoricalAnalysis step 301/302/303）=====
@@ -1389,10 +3397,11 @@ class FeatureStore {
 
   // 提交批改：网页 submitCorrectionData 的 pageType 4 分支。
   // result 1 答对 / 2 答错 / 3 半对；有分值（ask_score>0）时 score 为实际分，否则为 1-99 的百分比。
-  async submitPushCorrection({ perId, question, ask, student, result, score = 0, remark = '' } = {}) {
+  async submitPushCorrection({ perId, question, ask, student, result, score = 0, remark = '', imageUrl = '' } = {}) {
     if (!Number(perId)) throw new ApiError('提交批改缺少推送记录 ID');
     if (!student || !student.stu_id) throw new ApiError('提交批改缺少学生');
     if (!question || !question.q_id || !ask || !ask.ask_id) throw new ApiError('提交批改缺少题目或小问');
+    if (imageUrl && (typeof imageUrl !== 'string' || !/^https:\/\/file\.5gzhike\.com\//.test(imageUrl))) throw new ApiError('批注图片 URL 不可信');
     const verdict = Number(result);
     if (![1, 2, 3].includes(verdict)) throw new ApiError('请先选择批改结论（1 答对 / 2 答错 / 3 半对）');
     const askScore = Number(question.ask_score) || 0;
@@ -1420,7 +3429,7 @@ class FeatureStore {
       result: verdict,
       remake: remark || '',
       // 终端不做图片批注，image_url 保持空串，服务端按无批注保存。
-      image_url: '',
+      image_url: String(imageUrl || ''),
       task_detail_id: Number(student.task_detail_id) || 0,
       answer_new: answerNew,
       // 网页 mark_review：学生当前处于 AI 批改待审核（correct_status 2）时标记为复核。
@@ -1775,13 +3784,286 @@ class FeatureStore {
     });
   }
 
-  // 网页 change_book 用 TEACHING_BOOK(stage_id) 取全阶段教材；复制/移动可先换书再选章节。
+  // 网页教材选择器（change_book）使用 TEACHING_BOOK_ALL；资源筛选仍走 TEACHING_BOOK。
   async loadBooks() {
     const stageId = await this.loadStage();
-    const data = await this.client.request('/tea/test/teaching/book/', { params: { stage_id: stageId } });
+    const data = await this.client.request('/tea/test/teaching/book_all/', { params: { stage_id: stageId } });
     if (!Array.isArray(data)) throw new ApiError('教材列表响应格式不符合预期');
     this.books = data;
     return data;
+  }
+
+  async loadBookTree() {
+    const stageId = Number(await this.loadStage());
+    if (![1, 2, 3].includes(stageId)) throw new ApiError('教材树读取缺少有效学段');
+    const data = await this.client.request('/tea/test/common/book/tree/', { body: { stage_id: stageId } });
+    if (!Array.isArray(data?.book_tree) || data.book_tree.some(item => !item || typeof item !== 'object' || Array.isArray(item) || !Number.isSafeInteger(Number(item.value)) || Number(item.value) <= 0 || typeof item.prefix !== 'string')) throw new ApiError('教材树响应缺少有效学科 value/prefix');
+    return data.book_tree;
+  }
+
+  paperContext() {
+    return {
+      uid: this.client.uid || '',
+      name: String(this.teacherInfo?.tea_name || this.teacherName || ''),
+      _from: 2,
+      stage_id: Number(this.stageId || 0),
+      subject_id: Number(this.currentCatalog?.subject_id) || 0,
+      uuid: this.client.uuid,
+    };
+  }
+
+  async loadPaperContext() {
+    const context = this.paperContext();
+    if (!context.name) {
+      const profile = await this.client.request('/tea/test/teaching/tea/info/');
+      context.name = String(profile?.tea_name || '');
+      if (context.name) this.teacherInfo = profile;
+    }
+    if (!context.stage_id) context.stage_id = await this.loadStage();
+    if (!context.subject_id) {
+      const catalog = this.currentCatalog || await this.loadCurrentCatalog();
+      context.subject_id = Number(catalog.subject_id) || 0;
+    }
+    if (!context.uid || !context.name || !context.stage_id || !context.subject_id) throw new ApiError('试卷解析资源上下文不完整：需要登录教师、学段和学科信息');
+    return context;
+  }
+
+  async loadPaperTasks({ fileName = '', status = '', startDate = '', endDate = '', page = 1, pageSize = 10 } = {}) {
+    const context = await this.loadPaperContext();
+    const data = await this.client.request('/api/tasks', {
+      apiHost: 'paper', context,
+      params: { file_name: String(fileName), status: String(status), start_date: String(startDate), end_date: String(endDate), page: Number(page) || 1, page_size: Number(pageSize) || 10 },
+    });
+    if (!data || !Array.isArray(data.items)) throw new ApiError('解析任务列表响应缺少 items 数组');
+    this.paperTasks = data.items;
+    this.paperTaskMeta = { page: Number(data.page) || 1, totalPage: Number(data.total_page) || 1, total: Number(data.total) || 0, pageSize: Number(data.page_size) || Number(pageSize) || 10 };
+    return this.paperTasks;
+  }
+
+  async loadPaperTaskDetail(taskId) {
+    const id = Number(taskId);
+    if (!id) throw new ApiError('解析任务缺少有效 task_id');
+    const data = await this.client.request('/api/extract/detail', { apiHost: 'paper', context: await this.loadPaperContext(), params: { task_id: id } });
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !('status' in data)) throw new ApiError('解析任务详情响应缺少 status');
+    this.paperTaskDetail = data;
+    return data;
+  }
+
+  async createPaperParseTask({ mode, urls, book } = {}) {
+    if (this.paperTaskCreateUncertain) throw new ApiError('上次试卷解析创建结果未知，请先到网页核对；不会重试');
+    const context = await this.loadPaperContext();
+    if (!book || Number(book.stage_id) !== Number(context.stage_id) || Number(book.subject_id) !== Number(context.subject_id) || !Number(book.press_id) || !Number(book.grade_id) || !Number(book.volume_id) || !Number(book.book_id)) throw new ApiError('请从当前教师教材目录选择完整教材信息后再上传');
+    if (!Array.isArray(urls) || !urls.length || urls.some(url => { try { const parsed = new URL(url); return parsed.protocol !== 'https:' || parsed.hostname !== 'gxketang.oss-cn-beijing.aliyuncs.com' || !parsed.pathname.startsWith('/paper_cutting/'); } catch { return true; } })) throw new ApiError('试卷文件地址不符合网页 OSS 上传规则');
+    if (mode === 'pdf' && urls.length !== 1 || mode === 'image' && urls.length > 20 || !['pdf', 'image'].includes(mode)) throw new ApiError('试卷文件类型或数量不符合网页限制');
+    const key = `${mode}:${urls.join('|')}`;
+    if (this.paperTaskCreateStarted.has(key)) throw new ApiError('这些试卷文件已提交创建请求，请先刷新任务列表核对');
+    const body = Object.fromEntries(['stage_id', 'subject_id', 'press_id', 'grade_id', 'volume_id', 'book_id'].map(field => [field, Number(field === 'stage_id' || field === 'subject_id' ? context[field] : book[field])]));
+    if (mode === 'pdf') body.pdf_url = urls[0];
+    else body.image_url = urls;
+    this.paperTaskCreateStarted.add(key);
+    this.paperTaskCreateUncertain = true;
+    try {
+      const data = await this.client.request('/api/extract', { apiHost: 'paper', context, body });
+      const taskId = Number(data?.task_id);
+      if (!Number.isSafeInteger(taskId) || taskId <= 0) throw new ApiError('解析任务创建响应缺少有效 task_id，结果未知');
+      this.paperTaskCreateUncertain = false;
+      return taskId;
+    } catch (error) {
+      this.paperTaskCreateUncertain = Boolean(error?.uncertain || /结果未知/.test(error?.message || ''));
+      throw error;
+    }
+  }
+
+  async uploadAndCreatePaperParseTask({ filePaths, book, progress, clientFactory, now } = {}) {
+    if (this.paperTaskCreateUncertain) throw new ApiError('上次试卷解析创建结果未知，请先到网页核对；不会重试');
+    const { readPaperParseFiles, uploadPaperParseFiles } = require('./oss-upload');
+    let prepared;
+    try { prepared = await readPaperParseFiles(filePaths); }
+    catch (error) { throw new ApiError(error.message); }
+    const context = await this.loadPaperContext();
+    if (!book || Number(book.stage_id) !== Number(context.stage_id) || Number(book.subject_id) !== Number(context.subject_id) || !Number(book.press_id) || !Number(book.grade_id) || !Number(book.volume_id) || !Number(book.book_id)) throw new ApiError('请从当前教师教材目录选择完整教材信息后再上传');
+    const credentials = await this.client.request('/public/get_oss_token/', { apiHost: 'material', context, params: { type: 2 } });
+    let urls;
+    try {
+      const factory = clientFactory || (options => { const { Upload } = require('ali-oss'); return new Upload(options); });
+      urls = await uploadPaperParseFiles(credentials, prepared.files, { clientFactory: factory, progress, now });
+    } catch (error) {
+      this.paperTaskCreateUncertain = true;
+      throw new ApiError(error.message || '试卷 OSS 上传失败');
+    }
+    return this.createPaperParseTask({ mode: prepared.mode, urls, book });
+  }
+
+  async loadPaperTaskParse({ taskId, questionIndex = '' } = {}) {
+    const id = Number(taskId);
+    if (!id) throw new ApiError('解析结果查询缺少有效 task_id');
+    const index = questionIndex === '' || questionIndex === null || questionIndex === undefined ? '' : String(questionIndex);
+    if (index && !/^\d+(,\d+)*$/.test(index)) throw new ApiError('题目序号必须是网页返回的数字索引');
+    const data = await this.client.request('/api/extract/parse', {
+      apiHost: 'paper', context: await this.loadPaperContext(),
+      params: { task_id: id, question_indexs: index },
+    });
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !('status' in data)) throw new ApiError('解析结果响应缺少 status');
+    this.paperTaskParseResult = data;
+    return data;
+  }
+
+  async loadPrintablePaper(paperId) {
+    const id = Number(paperId) || 0;
+    if (!id) throw new ApiError('缺少有效试卷 ID');
+    const data = await this.client.request('/tea/serve/get/html/data/', { params: { paper_id: id, is_top: 1 } });
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !Array.isArray(data.group)) throw new ApiError('试卷预览响应缺少 group 列表');
+    this.printablePaper = { paperId: id, name: String(data.name || ''), top: data.top ?? null, groups: data.group };
+    return this.printablePaper;
+  }
+
+  async createPrintablePaperPdf({ paperId, paperName, answer } = {}) {
+    if (this.paperPdfTaskWriteUncertain) throw new ApiError('上次 PDF 生成结果未知，请到网页核对后再继续');
+    const id = Number(paperId) || 0;
+    if (!id || typeof paperName !== 'string' || !paperName.trim() || ![0, 1].includes(Number(answer))) throw new ApiError('PDF 生成参数不完整');
+    const key = `${id}:${Number(answer)}`;
+    if (this.paperPdfTasks.has(key)) throw new ApiError('该试卷和答案选项已请求生成，请使用已有任务或到网页核对');
+    try {
+      const data = await this.client.request('/tea/serve/make/pdf/', { body: { paper_id: id, paper_name: paperName, answer: Number(answer) } });
+      const taskId = Number(data?.task_id) || 0;
+      if (!taskId) { this.paperPdfTaskWriteUncertain = true; throw new ApiError('PDF 生成响应缺少 task_id，结果未知，请到网页核对'); }
+      this.paperPdfTasks.set(key, { taskId, paperId: id, answer: Number(answer), status: 'pending' });
+      return taskId;
+    } catch (error) {
+      if (error?.uncertain) this.paperPdfTaskWriteUncertain = true;
+      else if (!(error instanceof ApiError) || /缺少 task_id/.test(error.message)) this.paperPdfTaskWriteUncertain = true;
+      throw error;
+    }
+  }
+
+  async loadPrintablePaperPdfStatus(taskId) {
+    const id = Number(taskId) || 0;
+    if (!id) throw new ApiError('PDF 状态查询缺少 task_id');
+    const data = await this.client.request('/tea/serve/check/pdf/status/', { params: { task_id: id } });
+    const status = Number(data?.status);
+    if (![0, 1, 2].includes(status)) throw new ApiError('PDF 状态响应缺少有效 status');
+    let downloadUrl = '';
+    if (status === 1) {
+      try {
+        const url = new URL(data.download_url);
+        if (url.protocol !== 'https:' || !['tea.5gzhike.com', 'file.5gzhike.com'].includes(url.hostname.toLowerCase()) || url.username || url.password) throw new Error('unsafe');
+        downloadUrl = url.toString();
+      } catch { throw new ApiError('PDF 已完成但下载地址无效或不受信任；请到网页核对'); }
+    }
+    const current = [...this.paperPdfTasks.values()].find(task => task.taskId === id);
+    if (current) Object.assign(current, { status, downloadUrl });
+    return { taskId: id, status, downloadUrl };
+  }
+
+  async loadPrintablePaperPdfStatusByTask(taskId) {
+    const status = await this.loadPrintablePaperPdfStatus(taskId);
+    if (status.status === 0) return { ...status, label: '生成中' };
+    if (status.status === 1) return { ...status, label: '已完成' };
+    return { ...status, label: '生成失败' };
+  }
+
+  async deletePaperTaskQuestion({ taskId, questionIndex, questionCount } = {}) {
+    if (this.paperQuestionDeleteUncertain) throw new ApiError('上次切题删除结果未知，请到网页核对后再继续');
+    const id = Number(taskId) || 0;
+    const index = Number(questionIndex);
+    const count = Number(questionCount) || 0;
+    if (!id || !Number.isSafeInteger(index) || index < 0) throw new ApiError('删除切题缺少有效任务或题目索引');
+    if (count <= 1) throw new ApiError('至少保留一道题，不能删除最后一道题');
+    const key = `${id}:${index}`;
+    if (this.paperDeletedQuestions.has(key)) throw new ApiError('该题删除请求已发送，请先到网页核对');
+    try {
+      const data = await this.client.request('/api/extract/question/delete', { apiHost: 'paper', context: await this.loadPaperContext(), body: { task_id: id, question_index: index } });
+      this.paperDeletedQuestions.add(key);
+      return data;
+    } catch (error) {
+      if (error?.uncertain) this.paperQuestionDeleteUncertain = true;
+      throw error;
+    }
+  }
+
+  async reparsePaperTaskQuestion({ taskId, questionIndex } = {}) {
+    if (this.paperQuestionParseUncertain) throw new ApiError('上次题目重新解析结果未知，请到网页核对后再继续');
+    const id = Number(taskId) || 0;
+    const index = Number(questionIndex);
+    if (!id || !Number.isSafeInteger(index) || index < 0) throw new ApiError('重新解析缺少有效任务或题目索引');
+    const key = `${id}:${index}`;
+    if (this.paperParsedQuestions.has(key)) throw new ApiError('该题已请求重新解析，请先刷新任务详情核对');
+    try {
+      const data = await this.client.request('/api/question-parse', {
+        apiHost: 'paper', context: await this.loadPaperContext(),
+        body: { task_id: id, questions: [{ question_index: index }] },
+      });
+      this.paperParsedQuestions.add(key);
+      return data;
+    } catch (error) {
+      if (error?.uncertain) this.paperQuestionParseUncertain = true;
+      throw error;
+    }
+  }
+
+  async verifyPaperTaskQuestion({ taskId, question } = {}) {
+    if (this.paperQuestionVerifyUncertain) throw new ApiError('上次题目校验结果未知，请到网页核对后再继续');
+    const id = Number(taskId) || 0;
+    const questionIndex = Number(question?.id);
+    if (!id || !Number.isSafeInteger(questionIndex) || questionIndex < 0) throw new ApiError('题目校验缺少有效任务或网页题目 ID');
+    if (typeof question?.text !== 'string' || question.question_mode === undefined || question.question_mode === null) throw new ApiError('题目详情未提供网页校验所需的 text/question_mode，未发送请求');
+    const key = `${id}:${questionIndex}`;
+    if (this.paperVerifiedQuestions.has(key)) throw new ApiError('该题已请求校验，请先刷新任务详情核对');
+    try {
+      const data = await this.client.request('/api/extract/questions', {
+        apiHost: 'paper', context: await this.loadPaperContext(),
+        body: { task_id: id, question_index: questionIndex, text: question.text, question_mode: question.question_mode },
+      });
+      this.paperVerifiedQuestions.add(key);
+      return data;
+    } catch (error) {
+      if (error?.uncertain) this.paperQuestionVerifyUncertain = true;
+      throw error;
+    }
+  }
+
+  async savePaperParsedQuestion({ taskId, question } = {}) {
+    if (this.paperParseResultWriteUncertain) throw new ApiError('上次解析题目保存结果未知，请到网页核对后再继续');
+    const id = Number(taskId);
+    const questionIndex = Number(question?.id);
+    if (!id || !Number.isSafeInteger(questionIndex) || questionIndex < 0) throw new ApiError('解析题目保存缺少网页返回的任务/题目 ID');
+    const key = `${id}:${questionIndex}`;
+    if (this.paperSavedQuestions.has(key)) throw new ApiError('该题保存请求已响应，请先到网页核对');
+    const required = ['category', 'degree', 'q_type_id', 'q_type_name', 'ability_id_list', 'ability_list', 'qk_list', 'ask_list', 'content', 'c_id'];
+    if (!required.every(field => Object.hasOwn(question, field))) throw new ApiError('解析结果缺少网页保存所需字段，未发送请求');
+    if (!Array.isArray(question.ability_id_list) || !Array.isArray(question.ability_list) || !Array.isArray(question.qk_list) || !Array.isArray(question.ask_list) || typeof question.content !== 'string') throw new ApiError('解析题目字段类型不符合网页保存契约');
+    const normalized = Object.fromEntries(required.map(field => [field, question[field]]));
+    this.paperParseResultWriteUncertain = true;
+    try {
+      const data = await this.client.request('/api/extract/parse-result', {
+        apiHost: 'paper', context: await this.loadPaperContext(),
+        body: { task_id: id, question_index: questionIndex, question: normalized },
+      });
+      this.paperSavedQuestions.add(key);
+      this.paperParseResultWriteUncertain = false;
+      return data;
+    } catch (error) {
+      if (error?.uncertain) this.paperParseResultWriteUncertain = true;
+      else this.paperParseResultWriteUncertain = false;
+      throw error;
+    }
+  }
+
+  async verifyAllPaperTaskQuestions(taskId) {
+    if (this.paperVerifyAllUncertain) throw new ApiError('上次全题校验结果未知，请到网页核对后再继续');
+    const id = Number(taskId) || 0;
+    if (!id) throw new ApiError('全题校验缺少有效任务 ID');
+    if (this.paperVerifiedTasks.has(id)) throw new ApiError('该任务已请求全题校验，请先刷新详情核对');
+    try {
+      const data = await this.client.request('/api/extract/questions', {
+        apiHost: 'paper', context: await this.loadPaperContext(), body: { task_id: id },
+      });
+      this.paperVerifiedTasks.add(id);
+      return data;
+    } catch (error) {
+      if (error?.uncertain) this.paperVerifyAllUncertain = true;
+      throw error;
+    }
   }
 
   // 分享给老师：COMMON_SCHOOL_TEA_LIST 返回 grade_list[].tea_list[]；
@@ -1797,14 +4079,20 @@ class FeatureStore {
     return this.shareTeachers;
   }
 
-  async shareHandout({ resourceId, objectType = 3, teacherIds = [] }) {
+  async shareHandout({ resourceId, objectType = 3, teacherIds = [], allowResourceType = false }) {
     if (!resourceId) throw new ApiError('请选择要分享的资源');
-    if (![3, 4, 5].includes(Number(objectType))) throw new ApiError('分享对象类型需为 3 讲义 / 4 作业 / 5 考试');
+    if (![3, 4, 5].includes(Number(objectType)) && !(allowResourceType && [1, 2].includes(Number(objectType)))) throw new ApiError('分享对象类型需为 3 讲义 / 4 作业 / 5 考试');
     if (!Array.isArray(teacherIds) || !teacherIds.length) throw new ApiError('请至少选择一位老师');
-    const data = await this.client.request('/tea/test/common/share/resource/', {
-      body: { object_id: resourceId, object_type: Number(objectType), user_list: teacherIds.map(Number).filter(id => id > 0) },
-    });
-    return data || {};
+    if (this.resourceWriteUncertain) throw new ApiError('上次资源写入结果未知，请到网页核对后再继续');
+    try {
+      const data = await this.client.request('/tea/test/common/share/resource/', {
+        body: { object_id: resourceId, object_type: Number(objectType), user_list: teacherIds.map(Number).filter(id => id > 0) },
+      });
+      return data || {};
+    } catch (error) {
+      if (error.uncertain) this.resourceWriteUncertain = true;
+      throw error;
+    }
   }
 
   // 考试收藏：COMMON_COLLECT_TOGGLE，resource_type 5，is_collection 传目标值。
@@ -1926,8 +4214,15 @@ class FeatureStore {
 
   // 删除：网页 confirmDeleteRecording 先按 canDeleteRecording 门控，再 POST {video_id}。
   async deleteRecordedCourse(videoId) {
-    if (!videoId) throw new ApiError('请选择录播');
-    return this.client.request('/tea/recorded-course/video/delete/', { body: { video_id: Number(videoId) } });
+    const id = Number(videoId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('请选择有效录播');
+    if (this.recordedWriteUncertain) throw new ApiError('上次录播删除结果未知，请到网页核对后再继续');
+    try {
+      return await this.client.request('/tea/recorded-course/video/delete/', { body: { video_id: id } });
+    } catch (error) {
+      if (error?.uncertain) this.recordedWriteUncertain = true;
+      throw error;
+    }
   }
 
   // 上传链路（网页 UploadRecording + RecordedUploadTask）：先建任务拿到对象路径，
@@ -2028,6 +4323,17 @@ class FeatureStore {
     return this.handoutResultClasses;
   }
 
+  async loadHandoutLessons({ teaHandoutId, classId } = {}) {
+    if (!Number(teaHandoutId) || !Number(classId)) throw new ApiError('讲义课次列表缺少讲义或班级 ID');
+    const data = await this.client.request('/tea/test/v2/handout/result/get_handout_lesson/', {
+      params: { tea_handout_id: Number(teaHandoutId), cls_id: Number(classId) },
+    });
+    if (!Array.isArray(data)) throw new ApiError('讲义课次响应格式不符合预期');
+    const lessons = data.map(item => ({ ...item, lesson_id: Number(item.lesson_id) || 0 }));
+    if (lessons.length > 1 && !lessons.some(item => item.lesson_id === 0)) lessons.unshift({ lesson_id: 0, title: '全部', date: '', time: '', add_time: '', down_time: '' });
+    return lessons;
+  }
+
   async loadHandoutResults({ teaHandoutsId, classId, lessonId = 0 }) {
     if (!teaHandoutsId || !classId) throw new ApiError('查看结果缺少讲义或班级');
     const data = await this.client.request('/tea/test/v2/handout/result/stu/', {
@@ -2036,6 +4342,55 @@ class FeatureStore {
     if (!data || !Array.isArray(data.stu_list)) throw new ApiError('讲义结果响应格式不符合预期');
     this.handoutResult = data;
     return data;
+  }
+
+  async loadHandoutStudentDetail({ teaHandoutId, studentId, lessonId = 0 } = {}) {
+    if (!Number(teaHandoutId) || !Number(studentId)) throw new ApiError('讲义学生明细缺少讲义或学生 ID');
+    const data = await this.client.request('/tea/test/v2/handout/result/stu/detail/', {
+      params: { tea_handout_id: Number(teaHandoutId), stu_id: Number(studentId), lesson_id: Number(lessonId) || 0 },
+    });
+    if (!data || !Array.isArray(data.q_list)) throw new ApiError('讲义学生明细响应格式不符合预期');
+    return data;
+  }
+
+  async loadHandoutRateList(teaHandoutId) {
+    if (!Number(teaHandoutId)) throw new ApiError('得分率分布缺少讲义 ID');
+    const data = await this.client.request('/tea/test/v2/handout/graph/area/', { params: { tea_handout_id: Number(teaHandoutId) } });
+    if (!data || !Array.isArray(data.rate_list)) throw new ApiError('讲义得分率分布响应格式不符合预期');
+    return data.rate_list;
+  }
+
+  async loadObjectRateList({ objectType, objectId } = {}) {
+    if (![1, 2, 3].includes(Number(objectType)) || !Number(objectId)) throw new ApiError('得分率分布缺少有效资源类型或 ID');
+    const data = await this.client.request('/tea/test/v2/object/graph/area/', { params: { object_type: Number(objectType), object_id: Number(objectId) } });
+    if (!data || !Array.isArray(data.rate_list)) throw new ApiError('对象得分率分布响应格式不符合预期');
+    return data.rate_list;
+  }
+
+  async loadObjectPushHistory({ objectId, objectType } = {}) {
+    const id = Number(objectId) || 0, type = Number(objectType) || 0;
+    if (!id || ![1, 2].includes(type)) throw new ApiError('推送记录缺少有效作业/考试 ID 或类型');
+    const data = await this.client.request('/tea/test/teaching/push/list/', { params: { object_id: id, object_type: type } });
+    if (!Array.isArray(data?.push_list)) throw new ApiError('推送记录响应缺少 push_list');
+    return data.push_list;
+  }
+
+  async loadHandoutQuestionStats({ teaHandoutId, classId, lessonId = 0 } = {}) {
+    if (!Number(teaHandoutId) || !Number(classId)) throw new ApiError('逐题统计缺少讲义或班级 ID');
+    const data = await this.client.request('/tea/test/v2/handout/result/question/list/', {
+      params: { tea_handout_id: Number(teaHandoutId), class_id: Number(classId), lesson_id: Number(lessonId) || 0 },
+    });
+    if (!data || !Array.isArray(data.q_list)) throw new ApiError('逐题统计响应格式不符合预期');
+    return data.q_list;
+  }
+
+  async loadHandoutKnowledgeStats({ teaHandoutId, classId, lessonId = 0 } = {}) {
+    if (!Number(teaHandoutId) || !Number(classId)) throw new ApiError('知识点统计缺少讲义或班级 ID');
+    const data = await this.client.request('/tea/test/v2/handout/result/knowledge/detail/', {
+      params: { tea_handout_id: Number(teaHandoutId), class_id: Number(classId), lesson_id: Number(lessonId) || 0 },
+    });
+    if (!data || !Array.isArray(data.k_list)) throw new ApiError('知识点统计响应格式不符合预期');
+    return data.k_list;
   }
 
   async loadEvaluationOptions() {
@@ -2048,6 +4403,7 @@ class FeatureStore {
     if (!classId) throw new ApiError('请选择班级');
     if (!['score_desc', 'score_asc', 'name_asc', 'count_desc'].includes(sort)) throw new ApiError('排序条件无效');
     if ((startDate && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) || (endDate && !/^\d{4}-\d{2}-\d{2}$/.test(endDate))) throw new ApiError('日期格式应为 YYYY-MM-DD');
+    if (startDate && endDate && startDate > endDate) throw new ApiError('开始日期不能晚于结束日期');
     const params = { class_id: classId, subject_id: subjectId, keyword: keyword.trim(), sort };
     if (startDate && endDate) { params.start_date = startDate; params.end_date = endDate; }
     const data = await this.client.request('/tea/test/common/score/summary/', { params });
@@ -2065,6 +4421,127 @@ class FeatureStore {
     if (!Array.isArray(data?.detail_list) || !data.summary) throw new ApiError('评价明细响应格式不符合预期');
     this.detail = data;
     return data;
+  }
+
+  async exportEvaluation({ mode = 'summary', type = 'student', row = null, filePath } = {}) {
+    const { writeFile } = require('node:fs/promises');
+    if (!this.report || !this.evalContext) throw new ApiError('请先加载综合评价报表');
+    if (!['summary', 'current', 'detail'].includes(mode)) throw new ApiError('综合评价导出模式无效');
+    if (!['student', 'group'].includes(type)) throw new ApiError('综合评价对象类型无效');
+    if (mode === 'detail' && (!row || !Number.isSafeInteger(Number(row.id)) || Number(row.id) <= 0)) throw new ApiError('请选择有效的学生或小组');
+    if (mode === 'detail' && (!Array.isArray(this.detail?.detail_list) || !this.detail.detail_list.length)) throw new ApiError('当前没有可导出的评价明细');
+    if (mode === 'current' && !Array.isArray(this.report[`${type}_list`])) throw new ApiError('当前报表对象列表无效');
+    if (typeof filePath !== 'string' || !filePath.trim()) throw new ApiError('请输入 XLSX 保存路径');
+    const report = this.report;
+    const params = {
+      class_id: Number(report.class_info?.id ?? this.evalContext.class_id),
+      subject_id: Number(report.subject_id ?? this.evalContext.subject_id) || 0,
+      start_date: report.start_date,
+      end_date: report.end_date,
+      mode,
+      keyword: report.keyword || '',
+      sort: report.sort || 'score_desc',
+    };
+    if (!params.class_id || !params.start_date || !params.end_date) throw new ApiError('报表缺少导出所需班级或日期范围');
+    if (mode === 'current') params.type = type === 'group' ? 2 : 1;
+    if (mode === 'detail') { params.type = type === 'group' ? 2 : 1; params.obj_id = Number(row.id); delete params.sort; }
+    const url = new URL('/tea/test/common/score/export/', 'https://teaapi.5gzhike.com');
+    url.search = new URLSearchParams({
+      sessionid: this.client.sessionid || 'null', u: this.client.uid || 'null', device: '66666',
+      login_client: '6', school_id: this.client.schoolId || 0, from_xf: '0', uuid: this.client.uuid,
+      ...params,
+    }).toString();
+    const response = await this.client.fetch(url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(30000) });
+    if (!response.ok) throw new ApiError(`综合评价 XLSX 下载失败（HTTP ${response.status}）`);
+    const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase();
+    if (contentType && !contentType.includes('spreadsheetml') && !contentType.includes('application/octet-stream') && !contentType.includes('application/zip')) throw new ApiError('导出响应不是 XLSX 文件');
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b || ![0x03, 0x05, 0x07].includes(bytes[2]) || ![0x04, 0x06, 0x08].includes(bytes[3])) throw new ApiError('导出响应不是有效的 XLSX/ZIP 文件，未写入本地');
+    await writeFile(filePath, bytes, { flag: 'wx', mode: 0o600 });
+    return { filePath, size: bytes.length };
+  }
+
+  async changeTeacherName(name) {
+    const newName = String(name || '').trim();
+    if (this.profileWriteUncertain) throw new ApiError('上次个人设置写入结果未知，请到网页核对后再继续');
+    if ([...newName].length < 2 || [...newName].length > 5 || !/^\p{Script=Han}+$/u.test(newName)) throw new ApiError('姓名需为 2～5 个汉字');
+    try {
+      await this.client.request('/base/mySetting/change_name/', { publicApi: true, body: { new_name: newName } });
+      return newName;
+    } catch (error) {
+      if (error.uncertain) this.profileWriteUncertain = true;
+      throw error;
+    }
+  }
+
+  async loadSchoolPermissions() {
+    const data = await this.client.request('/base/get_school_permisions/', { publicApi: true });
+    const permissionData = Array.isArray(data) ? data[1] : data;
+    if (!Array.isArray(permissionData?.modules) || permissionData.modules.some(item => !item || item.module_id == null || item.is_open == null)) throw new ApiError('学校模块权限响应缺少 modules/module_id/is_open');
+    this.schoolPermissions = permissionData.modules;
+    return this.schoolPermissions;
+  }
+
+  async getTeacherHeadSignature() {
+    const data = await this.client.request('/tea/oss/sign/');
+    if (!data || typeof data.host !== 'string' || typeof data.oss_cdn !== 'string' || typeof data.policy !== 'string' || typeof data.accessid !== 'string' || typeof data.signature !== 'string' || typeof data.dir !== 'string') throw new ApiError('头像签名响应缺少必要字段');
+    const host = new URL(data.host);
+    if (host.protocol !== 'https:' || !/(^|\.)aliyuncs\.com$/i.test(host.hostname)) throw new ApiError('头像上传目标不受信任');
+    return data;
+  }
+
+  async uploadTeacherHead(filePath) {
+    const { readTeacherHead, uploadTeacherHead } = require('./oss-upload');
+    const image = await readTeacherHead(filePath);
+    const signature = await this.getTeacherHeadSignature();
+    return uploadTeacherHead(signature, image, this.client.fetch);
+  }
+
+  async registerTeacherHead(headUrl) {
+    if (this.profileHeadWriteUncertain) throw new ApiError('上次头像登记结果未知，请到网页核对后再继续');
+    const url = new URL(String(headUrl || ''));
+    if (url.protocol !== 'https:' || !/^file\.5gzhike\.com$/i.test(url.hostname)) throw new ApiError('头像地址不符合签名上传的 CDN 域名');
+    try {
+      await this.client.request('/base/mySetting/change_head/', { publicApi: true, body: { head_url: url.toString() } });
+      return url.toString();
+    } catch (error) {
+      if (error.uncertain) this.profileHeadWriteUncertain = true;
+      throw error;
+    }
+  }
+
+  async changeTeacherPassword(password) {
+    const newPassword = String(password || '');
+    if (this.profileWriteUncertain) throw new ApiError('上次个人设置写入结果未知，请到网页核对后再继续');
+    if (newPassword.length < 6 || newPassword.length > 16 || /[^$_0-9a-z]/.test(newPassword)) throw new ApiError('密码需为 6～16 位，仅允许网页支持的数字、小写字母、下划线和美元符号');
+    try {
+      await this.client.request('/base/mySetting/change_psw/', { publicApi: true, body: { new_psw: newPassword } });
+      return true;
+    } catch (error) {
+      if (error.uncertain) this.profileWriteUncertain = true;
+      if (String(error.message || '').includes(newPassword)) throw new ApiError(error.message.replaceAll(newPassword, '[已隐藏]'), error.code, error.uncertain);
+      throw error;
+    }
+  }
+
+  async cancelTeacherAccount() {
+    if (this.accountCancelWriteUncertain) throw new ApiError('上次注销请求结果未知，请联系平台核实；程序不会再次请求');
+    try {
+      return await this.client.request('/tea/test/center/cancellation/', { writeIntent: true });
+    } catch (error) {
+      if (error.uncertain) this.accountCancelWriteUncertain = true;
+      throw error;
+    }
+  }
+
+  async logoutTeacherSession() {
+    if (this.logoutWriteUncertain) throw new ApiError('上次服务端退出结果未知，请核实会话状态；程序不会再次请求');
+    try {
+      return await this.client.request('/base/account/logout/', { publicApi: true, writeIntent: true });
+    } catch (error) {
+      if (error.uncertain) this.logoutWriteUncertain = true;
+      throw error;
+    }
   }
 }
 
