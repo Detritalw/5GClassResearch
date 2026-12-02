@@ -23,9 +23,9 @@ class ApiClient {
   }
 
   async request(path, { publicApi = false, apiHost = '', params = {}, body, writeIntent = false, context = {} } = {}) {
-    const origin = apiHost === 'ai' ? 'https://aiapi.5gzhike.com' : apiHost === 'ai-public' ? 'https://publicapi.5gzhike.com' : apiHost === 'material' ? 'https://ktzyapi.5gzhike.com' : ['paper', 'paper-api'].includes(apiHost) ? 'https://papercut.5gzhike.com' : apiHost === 'school' ? 'https://schoolapi.5gzhike.com' : publicApi ? 'https://publicapi.5gzhike.com' : 'https://teaapi.5gzhike.com';
+    const origin = apiHost === 'ai' ? 'https://aiapi.5gzhike.com' : apiHost === 'ai-public' ? 'https://publicapi.5gzhike.com' : apiHost === 'material' ? 'https://ktzyapi.5gzhike.com' : apiHost === 'paper' ? 'https://papercut.5gzhike.com' : apiHost === 'school' ? 'https://schoolapi.5gzhike.com' : publicApi ? 'https://publicapi.5gzhike.com' : 'https://teaapi.5gzhike.com';
     const url = new URL(path, origin);
-    const query = ['ai', 'paper-api'].includes(apiHost) ? params : apiHost === 'material' ? { uid: this.uid || 'null', ...context, ...params } : apiHost === 'paper' ? { ...context, ...params } : apiHost === 'school' ? { sessionid: this.sessionid || 'null', u: this.uid || 'null', device: '66666', login_client: '6', school_id: this.schoolId, from_xf: '0', uuid: this.uuid, ...params } : { sessionid: this.sessionid || 'null', u: this.uid || 'null', device: '66666', login_client: '6', school_id: this.schoolId, from_xf: '0', uuid: this.uuid, ...params };
+    const query = apiHost === 'ai' ? params : apiHost === 'material' ? { uid: this.uid || 'null', ...context, ...params } : apiHost === 'paper' ? { ...context, ...params } : apiHost === 'school' ? { sessionid: this.sessionid || 'null', u: this.uid || 'null', device: '66666', login_client: '6', school_id: this.schoolId, from_xf: '0', uuid: this.uuid, ...params } : { sessionid: this.sessionid || 'null', u: this.uid || 'null', device: '66666', login_client: '6', school_id: this.schoolId, from_xf: '0', uuid: this.uuid, ...params };
     url.search = new URLSearchParams(query).toString();
     const write = body !== undefined;
     const uncertainWrite = write || writeIntent;
@@ -33,13 +33,14 @@ class ApiClient {
     try {
       response = await this.fetch(url, {
         method: write ? 'POST' : 'GET',
-        headers: { ...(write ? { 'Content-Type': 'application/json' } : {}), ...(['paper', 'paper-api'].includes(apiHost) && this.sessionid ? { sessionid: this.sessionid } : {}) },
+        headers: { ...(write ? { 'Content-Type': 'application/json' } : {}), ...(apiHost === 'paper' && this.sessionid ? { sessionid: this.sessionid } : {}) },
         body: write ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(20000),
         redirect: 'error',
       });
       if (!response.ok) throw new Error('http');
       result = await response.json();
+      if (typeof result?.response !== 'string' || !result.response.trim()) throw new Error('invalid response envelope');
     } catch {
       throw new ApiError(uncertainWrite ? '请求中断，结果未知。请查询网页明细核对，程序不会自动重试。' : '读取失败，请检查网络后按 r 重试。', undefined, uncertainWrite);
     }

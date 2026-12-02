@@ -233,17 +233,22 @@ test('account panel opens and closes the school module permission view without w
   const calls = [];
   const client = makeClient(async (url, options) => {
     calls.push({ url, options });
-    return { ok: true, json: async () => ({ response: 'ok', data: [{}, { modules: [{ module_id: 16, is_open: 1 }, { module_id: 18, is_open: 0 }] }] }) };
+    return { ok: true, json: async () => ({ response: 'ok', data: {
+      '1': { app_name: '教师端', modules: [{ module_id: 16, module_name: '文档预览', is_open: 1 }, { module_id: 18, is_open: 0 }] },
+      '2': { app_name: '其他端', modules: [{ module_id: 99, module_name: '其他端模块', is_open: 1 }] },
+    } }) };
   });
   const features = new FeatureStore(client);
   const app = new App({ client, classes: new Map(), subjects: [], user: '教师' });
   app.live = true; app.features = features; app.onChange = () => {};
   app.accountPicker = { items: [{ uid: '17', name: '教师' }], active: '17', index: 0 };
   await app.handleAccountPicker('p');
-  assert.deepEqual(app.schoolPermissionView.rows, [{ moduleId: 16, isOpen: 1 }, { moduleId: 18, isOpen: 0 }]);
-  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+  assert.deepEqual(app.schoolPermissionView.rows, [{ moduleId: 16, name: '文档预览', isOpen: 1 }, { moduleId: 18, name: '', isOpen: 0 }]);
+  for (const [width, height] of [[64, 22], [80, 24], [100, 30], [120, 36]]) {
     const output = app.render(width, height);
     assert.ok(output.split('\n').every(line => textWidth(line.replace(/\x1b\[[0-9;]*m/g, '')) <= width));
+    assert.match(output, /文档预览/);
+    assert.doesNotMatch(output, /其他端模块/);
   }
   await app.handleAccountPicker('b');
   assert.equal(app.schoolPermissionView, null);

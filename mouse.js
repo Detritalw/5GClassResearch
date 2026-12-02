@@ -12,7 +12,7 @@ const DISABLE_MOUSE = '\x1b[?1000l\x1b[?1006l';
 function mouseInput(input, onMouse, onPaste) {
   const keyboard = new PassThrough();
   const decoder = new StringDecoder('utf8');
-  let buffer = '', timer, pasting = false, pasted = '';
+  let buffer = '', timer, pasting = false, pasted = '', pressedButton = null;
   const flush = () => {
     if (buffer) keyboard.write(buffer);
     buffer = '';
@@ -53,8 +53,15 @@ function mouseInput(input, onMouse, onPaste) {
       if (match) {
         buffer = buffer.slice(match[0].length);
         const code = Number(match[1]);
-        if (match[4] === 'M' && !(code & 32)) {
-          if (code === 0 || code === 64 || code === 65) onMouse({ x: Number(match[2]) - 1, y: Number(match[3]) - 1, action: code === 0 ? 'click' : code === 64 ? 'up' : 'down' });
+        const x = Number(match[2]) - 1, y = Number(match[3]) - 1;
+        if (match[4] === 'M' && code & 32) {
+          if (pressedButton !== null) onMouse({ x, y, action: 'move', button: pressedButton });
+        } else if (match[4] === 'M') {
+          if (code === 0) { pressedButton = 0; onMouse({ x, y, action: 'click' }); }
+          else if (code === 64 || code === 65) onMouse({ x, y, action: code === 64 ? 'up' : 'down' });
+        } else if (pressedButton !== null && (code & 3) === pressedButton) {
+          pressedButton = null;
+          onMouse({ x, y, action: 'up' });
         }
         continue;
       }

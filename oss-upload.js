@@ -11,6 +11,7 @@ const MAX_AI_ATTACHMENT_BYTES = 100 * 1024 * 1024;
 const MAX_PAPER_PDF_BYTES = 100 * 1024 * 1024;
 const MAX_PAPER_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_SCAN_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_EXAM_SCAN_ZIP_BYTES = 400 * 1024 * 1024;
 const MAX_CORRECTION_IMAGE_BYTES = 20 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const BUCKET = 'gxketang';
@@ -311,6 +312,64 @@ async function uploadScanAnswerImage(credentials, filePath, { clientFactory, now
   return `${ossCdn.replace(/\/$/, '')}/${key}`;
 }
 
+async function readExamScanImages(filePaths) {
+  if (!Array.isArray(filePaths) || filePaths.length < 2 || filePaths.length % 2 !== 0) throw new Error('考试扫描图片必须为至少两张的偶数页，并按正反面配对');
+  if (filePaths.length > 200) throw new Error('考试扫描图片最多支持 200 页');
+  const JSZip = require('jszip');
+  const zip = new JSZip();
+  let totalBytes = 0;
+  for (let index = 0; index < filePaths.length; index++) {
+    const filePath = String(filePaths[index] || '');
+    let info;
+    try { info = await stat(filePath); } catch { throw new Error(`无法读取考试扫描图片：第 ${index + 1} 张`); }
+    if (!info.isFile() || info.size <= 0 || info.size > MAX_SCAN_IMAGE_BYTES) throw new Error(`考试扫描图片无效或超过 20MB：第 ${index + 1} 张`);
+    const extension = path.extname(filePath).toLowerCase();
+    if (!['.jpg', '.jpeg', '.png', '.bmp', '.tif', '.tiff'].includes(extension)) throw new Error(`考试扫描仅支持 JPG/PNG/BMP/TIF：第 ${index + 1} 张`);
+    let buffer;
+    try { buffer = await readFile(filePath); } catch { throw new Error(`无法读取考试扫描图片：第 ${index + 1} 张`); }
+    const valid = extension === '.png' ? buffer.length >= 8 && buffer.subarray(0, 8).equals(PNG_SIGNATURE)
+      : extension === '.jpg' || extension === '.jpeg' ? buffer.length >= 4 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer.at(-2) === 0xff && buffer.at(-1) === 0xd9
+        : extension === '.bmp' ? buffer.length >= 2 && buffer.subarray(0, 2).toString() === 'BM'
+          : buffer.length >= 4 && (buffer.subarray(0, 4).equals(Buffer.from([0x49, 0x49, 0x2a, 0x00])) || buffer.subarray(0, 4).equals(Buffer.from([0x4d, 0x4d, 0x00, 0x2a])));
+    if (!valid) throw new Error(`考试扫描图片内容与扩展名不匹配：第 ${index + 1} 张`);
+    totalBytes += buffer.length;
+    if (totalBytes > MAX_EXAM_SCAN_ZIP_BYTES) throw new Error('考试扫描图片总大小不能超过 400MB');
+    zip.file(`${index}.${extension.slice(1)}`, buffer);
+  }
+  const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+  if (buffer.length > MAX_EXAM_SCAN_ZIP_BYTES) throw new Error('考试扫描 ZIP 不能超过 400MB');
+  return { buffer, totalPages: filePaths.length };
+}
+
+async function uploadExamScanZip(credentials, buffer, { clientFactory, uploadPath, now = Date.now(), randomBytes } = {}) {
+  if (typeof clientFactory !== 'function') throw new Error('OSS client factory is required');
+  if (!Buffer.isBuffer(buffer) || buffer.length < 22 || buffer.length > MAX_EXAM_SCAN_ZIP_BYTES || buffer[0] !== 0x50 || buffer[1] !== 0x4b || ![3, 5].includes(buffer[2]) || ![4, 6].includes(buffer[3])) throw new Error('考试扫描上传内容不是有效 ZIP');
+  const { endpoint, accesskeyid, accesskeysecret, securitytoken, bucket, oss_cdn: ossCdn, expiration } = credentials || {};
+  if (![endpoint, accesskeyid, accesskeysecret, securitytoken, bucket, ossCdn, expiration].every(value => typeof value === 'string' && value)) throw new Error('考试扫描 OSS 临时凭证不完整');
+  const expiry = Date.parse(expiration);
+  const timestamp = typeof now === 'function' ? now() : now;
+  if (!Number.isFinite(expiry) || expiry <= timestamp) throw new Error('考试扫描 OSS 凭证已过期');
+  if (!/^[a-z0-9-]+\.aliyuncs\.com$/.test(endpoint) || bucket !== 'gxketang') throw new Error('考试扫描 OSS 目标无效');
+  let cdn;
+  try { cdn = new URL(ossCdn); } catch { throw new Error('考试扫描 CDN 无效'); }
+  if (cdn.protocol !== 'https:' || cdn.hostname !== 'file.5gzhike.com' || cdn.username || cdn.password) throw new Error('考试扫描 CDN 不可信');
+  if (typeof uploadPath !== 'string' || !uploadPath.trim() || uploadPath.startsWith('/') || uploadPath.split('/').some((part, index, parts) => !part && index !== parts.length - 1 || part === '.' || part === '..')) throw new Error('请设置与网页 EXAM_SCAN_PATH 一致的 ZIP 上传目录');
+  const random = randomBytes ? randomBytes(8) : require('node:crypto').randomBytes(8);
+  if (!Buffer.isBuffer(random) || random.length !== 8) throw new Error('考试扫描 ZIP 随机标识生成失败');
+  const stamp = new Date(timestamp);
+  const date = [stamp.getFullYear(), stamp.getMonth() + 1, stamp.getDate(), stamp.getHours(), stamp.getMinutes(), stamp.getSeconds()].map(value => String(value).padStart(2, '0')).join('');
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  const suffix = Array.from(random, byte => alphabet[byte % alphabet.length]).join('');
+  const key = `${uploadPath.replace(/\/$/, '')}/${date}_${suffix}.zip`;
+  let result;
+  try {
+    const client = clientFactory({ region: endpoint.replace('.aliyuncs.com', ''), accessKeyId: accesskeyid, accessKeySecret: accesskeysecret, stsToken: securitytoken, bucket, secure: true });
+    result = await client.put(key, buffer, { mime: 'application/zip' });
+  } catch { throw new Error('考试扫描 ZIP 上传结果未知，请先核对 OSS，不要自动重试'); }
+  if (!result?.res || Number(result.res.status) < 200 || Number(result.res.status) >= 300 || !Number.isFinite(Number(result.res.status)) || result.name !== key) throw new Error('考试扫描 ZIP 上传结果未知，请先核对 OSS，不要自动重试');
+  return { key, url: `${ossCdn.replace(/\/+$/, '')}/${key.split('/').map(encodeURIComponent).join('/')}` };
+}
+
 async function readCorrectionImage(filePath) {
   let info;
   try { info = await stat(filePath); } catch { throw new Error('无法读取批注图片'); }
@@ -414,4 +473,4 @@ async function uploadPaperParseFiles(credentials, files, { clientFactory, now = 
   return urls;
 }
 
-module.exports = { readPhotoPng, uploadPhotoPng, readTeacherHead, uploadTeacherHead, materialFileInfo, readMaterialFile, uploadMaterialFile, readAiAttachment, uploadAiAttachment, readScanImage, uploadScanAnswerImage, readCorrectionImage, uploadCorrectionImage, readPaperParseFiles, uploadPaperParseFiles, MAX_PAPER_PDF_BYTES, MAX_PAPER_IMAGE_BYTES, MAX_SCAN_IMAGE_BYTES, MAX_CORRECTION_IMAGE_BYTES, MAX_PNG_BYTES, MAX_TEACHER_HEAD_BYTES, MAX_MATERIAL_BYTES, MAX_AI_ATTACHMENT_BYTES };
+module.exports = { readPhotoPng, uploadPhotoPng, readTeacherHead, uploadTeacherHead, materialFileInfo, readMaterialFile, uploadMaterialFile, readAiAttachment, uploadAiAttachment, readScanImage, uploadScanAnswerImage, readExamScanImages, uploadExamScanZip, readCorrectionImage, uploadCorrectionImage, readPaperParseFiles, uploadPaperParseFiles, MAX_PAPER_PDF_BYTES, MAX_PAPER_IMAGE_BYTES, MAX_SCAN_IMAGE_BYTES, MAX_EXAM_SCAN_ZIP_BYTES, MAX_CORRECTION_IMAGE_BYTES, MAX_PNG_BYTES, MAX_TEACHER_HEAD_BYTES, MAX_MATERIAL_BYTES, MAX_AI_ATTACHMENT_BYTES };

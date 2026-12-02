@@ -1,7 +1,7 @@
 {
   "generated": "2026-11-30",
   "source": "https://tea.5gzhike.com/js/app.21414588.js",
-  "note": "Current public exam-domain API definitions absent from the older app.6af97ecf catalog. Route resolver maps /exam/* to PAPER_CUT, but this is a dedicated tt.i client, not the generic paper API wrapper. Static evidence only; not an allowlist.",
+  "note": "Current public exam-domain API definitions absent from the older app.6af97ecf catalog. The observed default tt.i calls route to the teacher API with normal query authentication; type 5 is the separate paper-cut transport. Static evidence only; not an allowlist.",
   "entries": [
     {
       "id": "EXAM_COMMON_INFO",
@@ -67,8 +67,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "阅卷配置、转交和组卷人分配按考试年级及学科查询；组卷人分支另带考试 ID 和 origin。"
       }
     },
     {
@@ -92,8 +92,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "TUI 考场方案生成向导已接入；使用当前学段年级/班型候选，预览后确认生成，写入前重查所选班级与人数，未知结果锁定年级；契约测试覆盖请求体与防重。未做授权线上验收。"
       }
     },
     {
@@ -123,8 +123,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "新版考务 J 页按当前学段和服务端分页读取考试列表；未做授权线上验收。"
       }
     },
     {
@@ -148,8 +148,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "考试列表提供完整创建向导；按公开网页固定类型、当前学段年级/科目、有效日期确认创建，写入前重核选项，未知结果锁定学段。"
       }
     },
     {
@@ -185,8 +185,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "从新版考务列表选择考试后读取科目与进度，并校验返回科目归属；未做授权线上验收。"
       }
     },
     {
@@ -210,8 +210,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "科目页支持确认分配组卷人；重新核对科目状态及候选名单，结果未知时不重试。"
       }
     },
     {
@@ -241,8 +241,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "新版考务 J/v 按当前教师学段读取并分页显示考场方案。 未做授权线上验收。"
       }
     },
     {
@@ -266,8 +266,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "TUI 考场方案生成向导已接入；使用当前学段年级/班型候选，预览后确认生成，写入前重查所选班级与人数，未知结果锁定年级；契约测试覆盖请求体与防重。未做授权线上验收。"
       }
     },
     {
@@ -297,8 +297,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "从考场方案打开分组及座位；也按当前导出范围读取分组并在本地生成 XLSX。 未做授权线上验收。"
       }
     },
     {
@@ -322,8 +322,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "未发布和未开始收录的科目可从本学段方案分页列表确认关联；提交前重查原绑定和当前方案。"
       }
     },
     {
@@ -347,8 +347,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "新版考务科目页提供逐科时间编辑与显式确认；限制在考试日期范围内并校验结束时间晚于开始时间，提交前重读并校验完整科目列表，未知结果锁定考试。mock 覆盖精确请求体、防过期、取消/无效输入与防重；未授权线上验收。"
       }
     },
     {
@@ -372,8 +372,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "考场方案 X 导出时使用 type=1/2 查询班级或考场范围，同当前方案详情读取组成 XLSX 导出流程。 未做授权线上验收。"
       }
     },
     {
@@ -384,12 +384,21 @@
       "params": [],
       "definition": "EXAM_SCORE_ADMIN_CLASSES(t){return\"/exam/score/make_admin_cls_list/\"+Object(c[\"d\"])(t)}",
       "source": "app.21414588.js + current public chunks",
-      "calls": [],
-      "methods": [],
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "ds(tt[\"g\"].EXAM_SCORE_ADMIN_CLASSES({exam_id:this.examId}))",
+          "context": "全科成绩导出弹窗从当前考试详情读取行政班；要求考试、科目与考场方案 ID 有效。响应读取 cls_list，逐项校验 cls_id 唯一并读取 cls_name、stu_num；默认勾选返回的行政班。"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "考试成绩班级范围页提供全科导出入口；按当前考试 ID 读取并校验唯一行政班及人数。"
       }
     },
     {
@@ -400,12 +409,21 @@
       "params": [],
       "definition": "EXAM_SCORE_ALL_SUBJECTS(t){return\"/exam/score/stu_subject_score/\"+Object(c[\"d\"])(t)}",
       "source": "app.21414588.js + current public chunks",
-      "calls": [],
-      "methods": [],
+      "calls": [
+        {
+          "method": "get",
+          "file": "chunk-452202bd.8a75076b.js",
+          "snippet": "ds(tt[\"g\"].EXAM_SCORE_ALL_SUBJECTS({exam_subject_id:this.examSubjectId,venue_plan_id:this.venuePlanId,class_ids:encodeURIComponent(t.map(e=>e.id).join(\"|\"))}))",
+          "context": "全科成绩导出预览按所选行政班 ID 以 | 拼接查询；响应为班级数组，每项读取 cls_id/stu_list，学生读取 stu_id/name/stu_name/exam_no/score/subject_list，科目读取 subject_id/subject_name/score；离线解析前端 cs() 映射与重复/越界校验。"
+        }
+      ],
+      "methods": [
+        "GET"
+      ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "从当前考试成绩科目作用域读取所选行政班全部学科成绩，验证班级、学生、科目唯一性并提供本地 XLSX 导出预览。"
       }
     },
     {
@@ -510,8 +528,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "考试统计按 4 读取当前科目、考场方案及已选班级的学生成绩；GET 使用教师域标准会话，未做授权线上验收。"
       }
     },
     {
@@ -535,8 +553,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "仅从当前考试成绩名单选人并按 Enter 读取逐题及小题得分；不改分、不提供通用调用，未做授权线上验收。"
       }
     },
     {
@@ -610,8 +628,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "从当前考试的可收录科目进入，按服务端考场列表展示应到、已收录和缺考人数；未做授权线上验收。"
       }
     },
     {
@@ -635,8 +653,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "从当前科目返回的考场选择目标，按科目、考场方案及考场读取学生收录状态；不下载扫描件、不修改记录，未做授权线上验收。"
       }
     },
     {
@@ -660,8 +678,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "新版考务收录名单支持逐人确认取消缺考或删除答题卡，提交前重查科目与名册，结果未知不重试。"
       }
     },
     {
@@ -685,8 +703,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "新版考务收录名单支持逐人确认缺考，明示已有答卷作废，原样传递考号，结果未知不重试。"
       }
     },
     {
@@ -710,8 +728,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "新版考试收录已接入 HGWebService 扫描、图片顺序/格式/页数校验、与考场待收名单页数复核、EXAM_SCAN_PATH OSS ZIP 上传、显式确认和未知结果防重；仅 mock 验证，待授权扫描仪联测。"
       }
     },
     {
@@ -735,8 +753,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "仅对本机持久化且按账号/考试/科目/考场隔离的已提交批次提供手动刷新，校验响应批次范围并保存脱敏状态；该 GET 触发识别、不自动轮询，待授权联测。"
       }
     },
     {
@@ -766,8 +784,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "新版考务 J/m 按当前学段读取本人教师阅卷及 AI 复核任务。 未做授权线上验收。"
       }
     },
     {
@@ -791,8 +809,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "从本人任务选择试卷和模式，查询题目、份数进度及参考题面。 未做授权线上验收。"
       }
     },
     {
@@ -822,8 +840,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "仅对当前任务未完成题目按批读取作答，核验题目归属并合并记录；评分写入由独立确认流程发起。未做授权线上验收。"
       }
     },
     {
@@ -847,8 +865,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "本人阅卷题目下暂存、校验并明确确认批量评分；逐份处理部分失败，提交结果未知时锁定题目且不自动重试。未做授权线上验收。"
       }
     },
     {
@@ -878,8 +896,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "新版考务 J/p 按学段分页读取本人组卷任务。 未做授权线上验收。"
       }
     },
     {
@@ -903,8 +921,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "本人组卷任务 f 向导仅对已保存 papering 任务开放；按当前学段/学科选择教材与叶子章节，提交前重读任务状态、教材和章节，显式确认后发送准确 {paper_id,c_ids}，未知结果锁定试卷。仅 mock 验证，未做授权线上验收。"
       }
     },
     {
@@ -928,8 +946,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "本人组卷任务 e 通过预览初始化终端编辑器，支持标题/副标题/考生输入栏/注意事项、10 个模板开关、题组排序、题组名称、小问及填空分值、题目内部排序和跨题组移动；保存前重读任务与预览并核对版本，显式确认后按公开 Vs 契约发送精确 payload，未知结果锁定试卷，成功后 GET 回读。仅 mock 验证，未做授权线上验收。"
       }
     },
     {
@@ -953,8 +971,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "papering 任务按 a 读取预览和已有答题卡，按公开纸张/分栏/卡头常量生成 A4/A3 分页坐标；终端可调纸型、分栏、考号方式/位数、墨水、选择题组数/每组题数和自动铺满。保存前重读任务与预览，验证题目签名、坐标父子关系、选项/填空完整性和纸张边界，显式确认后精确发送 paper_id/base_config/point/html_config；未知结果锁定，成功后 GET /answersheet/ 回读。仅 mock 验证，未做授权线上验收。"
       }
     },
     {
@@ -984,8 +1002,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "从本人组卷任务选择已保存试卷，显示已保存答题卡的纸型、身份区及各题答题区域；不渲染打印布局或写入配置。 未做授权线上验收。"
       }
     },
     {
@@ -1009,8 +1027,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "TUI 提供教材、章节/知识点、五档难度、题型数量和资源来源配置，逐项复核后提交网页契约；按返回 paper_id 只读载入预览。未知结果锁定，禁止重发；生成后完整编辑仍由网页继续。"
       }
     },
     {
@@ -1046,8 +1064,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "从本人组卷任务选择已保存试卷，显示题组、题干、小问、分值、选项及参考答案文本。 未做授权线上验收。"
       }
     },
     {
@@ -1077,8 +1095,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "新版考务科目页 m 查看当前试卷的阅卷配置和题目教师分配。"
       }
     },
     {
@@ -1102,8 +1120,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "从当前未发布阅卷配置执行只读检查，展示收录和教师分配问题，不发布。"
       }
     },
     {
@@ -1127,8 +1145,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "从已发布配置的当前题目打开试卷考场及座位名单。"
       }
     },
     {
@@ -1152,8 +1170,8 @@
       ],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫及完整业务上下文，暂未接入。"
+        "status": "implemented",
+        "reason": "从已返回考场按试卷及题目读取学生批改结果，区分缺考、未出分和零分。"
       }
     },
     {
@@ -1177,8 +1195,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "当前题目未发布时可审核并保存批改模式、规则和教师份数；保存前重查配置及候选教师。"
       }
     },
     {
@@ -1202,8 +1220,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "新版考务允许对通过预检的当前试卷确认发布；提交前重新核验配置和检查版本，结果未知不重试。"
       }
     },
     {
@@ -1227,8 +1245,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "已发布题目支持审核后转交剩余批改份数，校验转出教师、候选教师和剩余任务。"
       }
     },
     {
@@ -1258,8 +1276,8 @@
       ],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前独立考试域写入端点；虽已确认路由分流至 PAPER_CUT，仍未核验 tt.i 认证、权限守卫与写入结果处理，不接入。"
+        "status": "implemented",
+        "reason": "已发布阅卷结果页按当前试卷、题目、考场和学生答卷版本校验后逐小问改分；显式审核确认，未知结果锁定答卷并禁止重发。"
       }
     }
   ]

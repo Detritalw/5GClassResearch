@@ -1,13 +1,234 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 const { ApiError } = require('./api');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { parseSafeExternalUrl } = require('./safe-url');
 const { streamAssistantCompletion } = require('./ai-stream');
+const { buildAnswerSheetDraft, buildAnswerSheetPayload, optionsFromDraft } = require('./answer-sheet');
+const {
+  applyKnowledgeCheckResult, buildBulkAddQuestions, buildKnowledgeCheckPayload,
+  buildQuestionSavePayload, normalizeQuestionPreview, questionFingerprint, selectedKnowledgeIds,
+} = require('./question-editor');
 
 function checkedArray(data, key, label) {
   if (!Array.isArray(data?.[key])) throw new ApiError(`${label}响应格式不符合预期`);
   return data[key];
+}
+
+function cloneQuestion(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function isObjectValue(value) {
+  return value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function questionContext(value) {
+  const stageId = Number(value?.stage_id ?? value?.stageId);
+  const subjectId = Number(value?.subject_id ?? value?.subjectId);
+  if (![1, 2, 3].includes(stageId) || !Number.isSafeInteger(subjectId) || subjectId <= 0) {
+    throw new ApiError('题目缺少网页请求上下文 stage_id/subject_id');
+  }
+  return { stage_id: stageId, subject_id: subjectId };
+}
+
+function comparableQuestion(question) {
+  const value = cloneQuestion(question);
+  delete value.is_deal_error;
+  for (const ask of value.ask_list || []) {
+    for (const option of ask.option_list || []) {
+      delete option.answer_list;
+      delete option.answer_input;
+      delete option.answer_edit_index;
+    }
+  }
+  return value;
+}
+
+function questionSaveMatches(expected, saved) {
+  const wanted = comparableQuestion(expected);
+  const actual = comparableQuestion(saved);
+  const fields = ['q_num', 'category', 'degree', 'better', 'share', 'qk_list', 'content', 'c_id', 'old_cid', 'q_type_id', 'ability_id_list', 'ability_list', 'ask_list'];
+  return fields.every(field => JSON.stringify(wanted[field]) === JSON.stringify(actual[field]));
+}
+
+function examScoreNumber(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function examMarkingVersion(data) {
+  return createHash('sha256').update(JSON.stringify(data)).digest('hex');
+}
+
+function currentExamId(value, label) {
+  const id = Number(value);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError(`${label} ID 无效`);
+  return id;
+}
+
+function buildCurrentExamMakePaperPayload({ task, groups, template, sort, text }) {
+  const validId = (value, label, allowZero = false) => {
+    const id = Number(value);
+    if (value == null || value === '' || !Number.isSafeInteger(id) || id < (allowZero ? 0 : 1)) throw new ApiError(`${label}无效，请重新读取试卷`);
+    return id;
+  };
+  const score = value => {
+    const number = Number(value);
+    if (value == null || value === '' || !Number.isFinite(number) || number < 0) throw new ApiError('小问分值无效');
+    return number;
+  };
+  const askScore = ask => {
+    const fillScores = ask.fill_score;
+    if (!Array.isArray(fillScores) || !fillScores.length || !fillScores.every(value => value != null && value !== '')) return score(ask.score);
+    const parts = fillScores.map(score);
+    if (Math.abs(parts.reduce((sum, value) => sum + value, 0) - score(ask.score)) > 1e-6) throw new ApiError('填空题各空分值与总分不一致');
+    return parts;
+  };
+  const groupTypes = { '由易到难': 'easy_hard', '由难到易': 'hard_easy', '自定义': 'custom' };
+  const templateLabels = ['主标题', '副标题', '装订线', '保密标记', '试卷信息栏', '考生输入栏', '誊分栏', '注意事项', '大题及注释', '大题评分区'];
+  if (!Array.isArray(template) || !groupTypes[sort]) throw new ApiError('试卷排版配置无效');
+  const baseConfig = Object.fromEntries(['title', 'subtitle', 'line', 'secrecy', 'paper_info', 'stu_input', 'score', 'notice', 'ques_desc', 'ques_score'].map((key, index) => [key, template.includes(templateLabels[index]) ? 1 : 0]));
+  baseConfig.group_type = groupTypes[sort];
+  if (!Array.isArray(groups)) throw new ApiError('试卷分组数据无效');
+  const unsupported = [];
+  const inconsistent = [];
+  let questionNumber = 0;
+  const questions = groups.map((group, groupIndex) => {
+    if (!Array.isArray(group?.items)) throw new ApiError('试卷分组数据无效');
+    let current = null;
+    const list = [];
+    for (const item of group.items) {
+      if (item?.paperSource) {
+        current = null;
+        if (!Array.isArray(item.ask_list) || !item.ask_list.length) throw new ApiError('试卷小问信息不完整');
+        const source = item.paperSource;
+        if (item.ask_list.some(ask => [4, '4'].includes(ask.display) || ask.type === '连线题' || ask.linkOptions)) unsupported.push(++questionNumber);
+        list.push({
+          q_id: validId(item.q_id ?? source.q_id, '试题 ID'),
+          q_no: ++questionNumber,
+          q_type_id: validId(source.q_type_id ?? 0, '题目类型 ID', true),
+          ask_list: item.ask_list.map((ask, index) => ({
+            ask_id: validId(ask.ask_id ?? ask.id, '小问 ID'), ask_no: index + 1,
+            display: validId(ask.display, '展示形式'), score: askScore(ask),
+          })),
+        });
+        continue;
+      }
+      const source = item?.sourceQuestion;
+      const ask = source?.ask_list?.[item.sourceAskIndex];
+      if (!source || !ask) throw new ApiError('试题缺少资源标识，请从习题库重新引用');
+      if ([4, '4'].includes(ask.display) || ask.type === '连线题' || ask.linkOptions) unsupported.push(++questionNumber);
+      const questionId = validId(source.id, '试题 ID');
+      if (!current || current.q_id !== questionId) {
+        current = { q_id: questionId, q_no: ++questionNumber, q_type_id: validId(source.q_type_id ?? source.type_id ?? 0, '题目类型 ID', true), ask_list: [] };
+        list.push(current);
+      }
+      current.ask_list.push({
+        ask_id: validId(ask.ask_id ?? ask.id, '小问 ID'), ask_no: current.ask_list.length + 1,
+        display: validId(ask.display, '展示形式'), score: askScore({ ...ask, score: item.score, fill_score: item.fill_score }),
+      });
+    }
+    for (const question of list) {
+      const displays = new Set(question.ask_list.map(ask => String(Number(ask.display))));
+      if (displays.size > 1) inconsistent.push(question.q_no);
+    }
+    for (const question of list) if (new Set(question.ask_list.map(ask => ask.ask_id)).size !== question.ask_list.length) throw new ApiError('同一道题的小问标识重复');
+    return { group_no: groupIndex + 1, group_name: group.title, q_list: list };
+  });
+  if (unsupported.length) throw new ApiError(`第 ${unsupported.join('、')} 题包含连线题，暂不支持保存试卷或生成答题卡`);
+  if (inconsistent.length) throw new ApiError(`第 ${inconsistent.join('、')} 题的一题多问展示形式不一致`);
+  if (!text || typeof text !== 'object' || Array.isArray(text) || !String(text.title || '').trim()) throw new ApiError('请填写试卷标题');
+  return { exam_subject_id: validId(task?.exam_subject_id, '考试科目 ID'), paper_id: validId(task?.paper_id ?? 0, '试卷 ID', true), base_config: baseConfig, name: text.title, subtitle: text.subtitle || '', input_cols: text.studentInfo == null ? '' : String(text.studentInfo), notices: text.notice == null ? '' : String(text.notice), questions };
+}
+
+function buildCurrentExamEditorDraft(preview, task) {
+  const data = preview?.data?.base_config ? preview.data : preview;
+  if (!data?.base_config || !Array.isArray(data.questions) || !data.questions.length) throw new ApiError('试卷预览数据不完整');
+  if (data.paper_id != null && task?.paper_id != null && Number(data.paper_id) !== Number(task.paper_id)) throw new ApiError('预览内容与当前试卷不一致');
+  const templateKeys = ['title', 'subtitle', 'line', 'secrecy', 'paper_info', 'stu_input', 'score', 'notice', 'ques_desc', 'ques_score'];
+  const templateLabels = ['主标题', '副标题', '装订线', '保密标记', '试卷信息栏', '考生输入栏', '誊分栏', '注意事项', '大题及注释', '大题评分区'];
+  const sortLabels = { easy_hard: '由易到难', hard_easy: '由难到易', custom: '自定义' };
+  const base = data.base_config;
+  if (!sortLabels[base.group_type] || templateKeys.some(key => ![0, 1].includes(Number(base[key])))) throw new ApiError('试卷模板或排序配置不完整');
+  const groups = data.questions.map((group, groupIndex) => {
+    if (group?.group_no == null || !Array.isArray(group.q_list)) throw new ApiError('试卷题组数据不完整');
+    return { title: String(group.group_name || '题组 ' + group.group_no), sourceGroupNo: group.group_no, sourceIndex: groupIndex, items: group.q_list.map(question => {
+      if (question?.q_id == null || !Array.isArray(question.ask_list) || !question.ask_list.length) throw new ApiError('试卷题目或小问数据不完整');
+      if (question.ask_list.some(ask => (ask.ask_id ?? ask.id) == null || ask.display == null || ask.score == null)) throw new ApiError('试卷小问缺少 ID、展示形式或分值');
+      return { paperSource: { ...question }, q_id: question.q_id, ask_list: question.ask_list.map(ask => ({ ...ask, fill_score: Array.isArray(ask.fill_score) ? ask.fill_score.map(Number) : ask.fill_score })) };
+    }) };
+  });
+  const text = { title: String(data.name || ''), subtitle: String(data.subtitle || ''), studentInfo: data.input_cols == null ? '' : String(data.input_cols), notice: data.notices == null ? '' : String(data.notices) };
+  return { groups, template: templateKeys.flatMap((key, index) => Number(base[key]) === 1 ? [templateLabels[index]] : []), sort: sortLabels[base.group_type], text, task: { ...task, exam_subject_id: Number(data.exam_subject_id ?? task.exam_subject_id), paper_id: Number(data.paper_id ?? task.paper_id) } };
+}
+
+function validExamDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+function validExamTime(value) {
+  if (typeof value !== 'string' || !/^\d{2}:\d{2}$/.test(value)) return false;
+  const [hour, minute] = value.split(':').map(Number);
+  return hour <= 23 && minute <= 59;
+}
+
+function uniqueCurrentExamRows(rows, normalize, key = row => row.id) {
+  const seen = new Set();
+  return rows.map(source => {
+    const row = normalize(source);
+    const rowKey = key(row);
+    if (seen.has(rowKey)) throw new ApiError('考试工作台返回重复记录');
+    seen.add(rowKey);
+    return row;
+  });
+}
+
+function examMarkingText(value) {
+  if (Array.isArray(value)) return value.map(examMarkingText).filter(Boolean).join('、');
+  if (value && typeof value === 'object') return examMarkingText(value.content || value.answer || value.text);
+  return String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/&(?:nbsp|amp|lt|gt|quot);/g, entity => ({ '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"' })[entity]).replace(/\s+/g, ' ').trim();
+}
+
+function examMarkingArray(data, label) {
+  const rows = Array.isArray(data) ? data : data?.data;
+  if (!Array.isArray(rows)) throw new ApiError(`${label}响应格式不符合预期`);
+  return rows;
+}
+
+function examMarkingQuestions(rows, requireReference) {
+  return uniqueCurrentExamRows(rows, row => {
+    const id = currentExamId(row?.q_id, '题目'), no = currentExamId(row.q_no, '题号');
+    const total = examScoreNumber(row.need_num), done = examScoreNumber(row.finished_num);
+    const info = row.q_info;
+    if (![total, done].every(value => Number.isSafeInteger(value) && value >= 0) || done > total ||
+        (requireReference && !Array.isArray(info?.ask_list)) || (info?.q_id != null && Number(info.q_id) !== id)) throw new ApiError('阅卷题目字段无效');
+    const parts = (Array.isArray(info?.ask_list) ? info.ask_list : []).map(part => {
+      if (!part || typeof part !== 'object') throw new ApiError('阅卷小问字段无效');
+      const options = Array.isArray(part.options) ? part.options : Array.isArray(part.option_list) ? part.option_list : [];
+      return {
+        id: part.ask_id, full: examScoreNumber(part.score), content: examMarkingText(part.content),
+        options: options.map((option, index) => `${examMarkingText(option?.option) || String.fromCharCode(65 + index)}. ${examMarkingText(option)}`),
+        answer: examMarkingText(part.answer) || options.filter(option => Number(option?.is_right) === 1).map(option => examMarkingText(option.option || option.content)).join('、'),
+        analysis: examMarkingText(part.parse),
+      };
+    });
+    return { id, no, total, done, type: examMarkingText(row.q_type_name), full: examScoreNumber(info?.score), content: examMarkingText(info?.content), rule: examMarkingText(info?.rule), parts };
+  });
+}
+
+function examMarkingImage(value) {
+  if (value && typeof value === 'object') value = value.original_key;
+  if (typeof value !== 'string' || !value.trim()) return '';
+  const raw = value.trim();
+  if (raw.startsWith('//') || raw.includes('\\')) return '';
+  const candidate = /^[a-z][a-z\d+.-]*:/i.test(raw) ? raw : `https://file.5gzhike.com/${raw.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/')}`;
+  const url = parseSafeExternalUrl(candidate, ['https:']);
+  return url?.origin === 'https://file.5gzhike.com' ? url.toString() : '';
 }
 
 // HAR 证据：官方客户端在未开课时拿到 lesson/info 的 { lesson_id: 0, tea_client_id: '' }，
@@ -20,6 +241,40 @@ function buildTeaClientId(uuid, teaId) {
 class FeatureStore {
   constructor(client) {
     this.client = client;
+    if (client && !client.currentExamPaperGeneratedTasks) client.currentExamPaperGeneratedTasks = new Map();
+    this.currentExamPaperGeneratedTasks = client?.currentExamPaperGeneratedTasks || new Map();
+    this.examMarkingSources = new WeakMap();
+    this.examSubjectSources = new WeakMap();
+    this.examListSources = new WeakSet();
+    this.examCreationSources = new WeakMap();
+    this.examCreationLocks = new Set();
+    this.examPaperTeacherSources = new WeakMap();
+    this.examPaperTeacherLocks = new Set();
+    this.examVenueBindingSources = new WeakMap();
+    this.examVenueBindingLocks = new Set();
+    this.examVenuePlanCreationLocks = new Set();
+    this.examVenueClassSources = new WeakMap();
+    this.examScheduleSources = new WeakMap();
+    this.examScheduleLocks = new Set();
+    this.examMarkingConfigSources = new WeakMap();
+    this.examMarkingPublicationChecks = new WeakMap();
+    this.examMarkingPublicationLocks = new Map();
+    this.examMarkingAssignmentSources = new WeakMap();
+    this.examMarkingAssignmentLocks = new Set();
+    this.examMarkingVenueSources = new WeakMap();
+    this.examMarkingResultSources = new WeakMap();
+    this.examMarkingResubmitLocks = new Set();
+    this.examIntakeRosters = new WeakMap();
+    this.examIntakeWriteLocks = new Set();
+    this.examIntakeWriteUncertain = new Set();
+    this.examMarkingSubmitted = new Set();
+    this.examMarkingWriteLocks = new Set();
+    this.currentExamPaperSources = new WeakSet();
+    this.currentExamPaperFinishLocks = new Set();
+    this.currentExamPaperGenerationLocks = new Set();
+    this.currentExamPaperEditLocks = new Set();
+    this.currentExamAnswerSheetLocks = new Set();
+    this.examScoreAdminClassSources = new WeakSet();
     this.classes = [];
     this.students = [];
     this.evalOptions = [];
@@ -150,13 +405,28 @@ class FeatureStore {
     this.paperTaskCreateUncertain = false;
     this.paperTaskCreateStarted = new Set();
     this.paperSavedQuestions = new Set();
+    this.paperSavedQuestionIndexes = new Set();
     this.paperVerifyAllUncertain = false;
     this.paperVerifiedTasks = new Set();
+    this.paperBulkUploadedTasks = new Set();
+    this.paperUploadCompleteTasks = new Set();
+    this.paperUploadCompleteUncertain = false;
+    this.paperParseVerifySubmitLocks = new Set();
+    this.paperParseVerifySubmitUncertain = false;
+    this.paperBulkUploadLocks = new Set();
+    this.paperBulkUploadUncertain = false;
+    this.questionEditUncertain = false;
+    this.questionBulkAddUncertain = false;
+    this.questionEditorSources = new WeakMap();
+    this.questionEditLocks = new Set();
+    this.questionKnowledgeLocks = new Set();
+    this.questionBulkAddLocks = new Set();
     this.correctionWriteUncertain = false;
     this.correctionImageUploadUncertain = false;
     this.aiCorrectionWriteUncertain = false;
     this.aiCorrectionSavedDetails = new Set();
     this.aiCorrectionSubmittedStudents = new Set();
+    this.aiCorrectionSubmittedBatches = new Set();
     this.aiCorrectionWriteInFlight = new Set();
     this.customStandardWriteUncertain = false;
     this.examCorrectorWriteUncertain = false;
@@ -175,6 +445,7 @@ class FeatureStore {
     this.handoutResult = null;
     this.teaId = 0;
     this.classroomLive = { active: null, results: null, ranking: [], analysis: null, tools: [], toolGroups: [], assistant: null, aiActive: false, pollError: '', rollCalls: [] };
+    this.classroomCorrectionUncertain = new Set();
     this.classroomGradeUncertain = false;
     this.classroomEndPending = false;
     this.classroomEndUncertain = false;
@@ -395,6 +666,10 @@ class FeatureStore {
     });
     this.classroomTeaClientId = teaClient;
     if (!data?.info || typeof data.info !== 'object') throw new ApiError('课堂工作台响应缺少 info');
+    if (Number(this.classroomWorkspace?.info?.lesson_id) !== Number(data.info.lesson_id)) {
+      this.classroomLive.aiActive = false;
+      this.onlineStudents = [];
+    }
     this.classroomContext = { classId: Number(classId), subjectId: Number(subjectId), teaClientId: teaClient };
     this.classroomWorkspace = data;
     this.classroomInfo = data.info;
@@ -422,6 +697,7 @@ class FeatureStore {
     const info = this.classroomInfo;
     const context = this.classroomContext;
     if (!info?.lesson_id || !context?.classId || !context.subjectId) throw new ApiError('课堂回看缺少课堂、班级或学科 ID');
+    const aiActive = this.classroomLive.aiActive;
     const previous = { workspace: this.classroomWorkspace, info: this.classroomInfo, students: this.onlineStudents, handouts: this.classroomHandouts, tasks: this.classroomTasks, exams: this.classroomExams, permissions: this.classroomPermissions, date: this.classroomDate, context: this.classroomContext, teaClientId: this.classroomTeaClientId, closed: this.classroomClosed };
     try {
       const data = await this.loadClassroomWorkspace({
@@ -432,6 +708,7 @@ class FeatureStore {
       this.classroomDate = data.info.date_time || date;
       return data;
     } catch (error) {
+      this.classroomLive.aiActive = aiActive;
       Object.assign(this, { classroomWorkspace: previous.workspace, classroomInfo: previous.info, onlineStudents: previous.students, classroomHandouts: previous.handouts, classroomTasks: previous.tasks, classroomExams: previous.exams, classroomPermissions: previous.permissions, classroomDate: previous.date, classroomContext: previous.context, classroomTeaClientId: previous.teaClientId, classroomClosed: previous.closed });
       throw error;
     }
@@ -476,7 +753,41 @@ class FeatureStore {
 
   async pollPhotoAnswer(lessonId, objectId) {
     if (!lessonId || !objectId || this.classroomClosed) throw new ApiError('拍照作答任务已结束');
-    return this.client.request('/tea/test/inlesson/screenshot/', { params: { lesson_id: lessonId, object_id: objectId } });
+    const data = await this.client.request('/tea/test/inlesson/screenshot/', { params: { lesson_id: lessonId, object_id: objectId } });
+    if (Number(data?.object_id) !== Number(objectId) || !Array.isArray(data?.stu_list)) throw new ApiError('拍照作答响应与当前互动不匹配');
+    const counts = { total: data.stu_list.length, submitted: 0, correcting: 0, corrected: 0 };
+    for (const student of data.stu_list) {
+      if (!student || ![0, 1].includes(Number(student.status))) throw new ApiError('拍照作答学生状态无效');
+      if (Number(student.status) === 1) counts.submitted += 1;
+      if (Number(student.correct_status) === 1) counts.corrected += 1;
+      if (Number(student.correct_status) === 2) counts.correcting += 1;
+    }
+    return { object_id: Number(objectId), status: Number(data.status), image_url: '', q_type: Number(data.q_type), counts };
+  }
+
+  async loadClassroomCorrectionStatus(objectType, objectId) {
+    const type = Number(objectType), id = Number(objectId);
+    const active = this.classroomLive.active;
+    if (!this.classroomWorkspace || this.classroomClosed || !active || active.kind !== 'photo' || Number(active.objectId) !== id || ![1, 2, 3].includes(type)) throw new ApiError('请选择当前课堂的拍照作答互动');
+    const data = await this.client.request('/tea/test/v2/inlesson/correct/detail/', { params: { type, obj_id: id } });
+    const lists = ['complete_user', 'not_complete', 'not_sub'].map(key => checkedArray(data, key, '课堂批改状态'));
+    return { complete: lists[0].length, incomplete: lists[1].length, notSubmitted: lists[2].length };
+  }
+
+  async setClassroomCorrection({ active, objectType, objectId, correctType }) {
+    const lessonId = Number(this.classroomInfo?.lesson_id), type = Number(objectType), id = Number(objectId), mode = Number(correctType);
+    const task = this.classroomLive.active;
+    const key = `${lessonId}:${type}:${id}`;
+    if (!this.classroomWorkspace || this.classroomClosed || !task || task.kind !== 'photo' || Number(task.objectId) !== id || !Number.isSafeInteger(lessonId) || lessonId <= 0 || ![1, 2, 3].includes(type) || ![1, 2].includes(mode)) throw new ApiError('批改操作与当前课堂互动不匹配');
+    if (this.classroomCorrectionUncertain.has(key)) throw new ApiError('上次批改操作结果未知，请到网页核对后再继续');
+    try {
+      const result = await this.client.request(`/tea/test/v2/inlesson/correct/${active ? 'begin' : 'end'}/`, { params: active ? { lesson_id: lessonId, type, obj_id: id, correct_type: mode } : { lesson_id: lessonId } });
+      task.correcting = Boolean(active);
+      return result;
+    } catch (error) {
+      if (error?.uncertain) this.classroomCorrectionUncertain.add(key);
+      throw error;
+    }
   }
 
   async endClassroomTool(objectId, objectType) {
@@ -524,6 +835,25 @@ class FeatureStore {
     const data = await this.client.request(`/tea/test/AI/${active ? 'ai_begin' : 'ai_end'}/`, { params: { lesson_id: lessonId } });
     this.classroomLive.aiActive = Boolean(active);
     return data;
+  }
+
+  async loadClassroomStudentMessages(studentId) {
+    const lessonId = Number(this.classroomInfo?.lesson_id);
+    const id = Number(studentId);
+    if (!this.classroomWorkspace || !Number.isSafeInteger(lessonId) || lessonId <= 0 || this.classroomClosed) throw new ApiError('当前课堂不可读取学生对话');
+    if (!this.classroomLive.aiActive || !this.classroomPermissions.some(item => Number(item.id) === 11 && Number(item.status) === 1)) throw new ApiError('请先开启有权限的吉仔助手');
+    if (!Number.isSafeInteger(id) || id <= 0 || !this.onlineStudents.some(student => Number(student.stu_id) === id)) throw new ApiError('请选择当前课堂名册中的学生');
+    const data = await this.client.request('/tea/test/AI/get_stu_msg/', { params: { lesson_id: lessonId, stu_id: id } });
+    return checkedArray(data, 'msg_list', '课堂学生对话').map(message => {
+      if (!message || typeof message.content !== 'string' || !Array.isArray(message.image_list)) throw new ApiError('课堂学生对话条目格式不符合预期');
+      const timestamp = Number(message.timestamp);
+      const time = typeof message.add_time === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(message.add_time) ? message.add_time :
+        Number.isSafeInteger(timestamp) && timestamp > 0 ? new Intl.DateTimeFormat('sv-SE', {
+          timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+        }).format(new Date(timestamp * 1000)) : '';
+      return { role: Number(message.role), type: Number(message.type), content: message.content, imageCount: message.image_list.length, time };
+    });
   }
 
   async loadAssistantInfo(subjectName) {
@@ -1457,6 +1787,144 @@ class FeatureStore {
     return data.q;
   }
 
+  async resolveQuestionEditorContext({ stageId, subjectId } = {}) {
+    const stage = Number(stageId) || await this.loadStage();
+    let subject = Number(subjectId) || 0;
+    if (!subject) {
+      const catalog = this.currentCatalog || await this.loadCurrentCatalog();
+      subject = Number(catalog?.subject_id) || 0;
+    }
+    return questionContext({ stageId: stage, subjectId: subject });
+  }
+
+  async loadQuestionForEdit(questionId, { stageId, subjectId } = {}) {
+    const id = Number(questionId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('题目编辑缺少有效 q_id');
+    const context = await this.resolveQuestionEditorContext({ stageId, subjectId });
+    const data = await this.client.request('/question/preview/', {
+      publicApi: true, params: { q_id: id, stage_id: context.stage_id, subject_id: context.subject_id },
+    });
+    let question;
+    try { question = normalizeQuestionPreview(data, id); }
+    catch (error) { throw new ApiError(error.message); }
+    const original = cloneQuestion(question);
+    this.questionEditorSources.set(question, { id, context, original, fingerprint: questionFingerprint(original) });
+    return question;
+  }
+
+  async loadQuestionKnowledge({ curPage = 1, perPage = 10, content = '' } = {}) {
+    const page = Number(curPage), size = Number(perPage), keyword = String(content ?? '').trim();
+    if (!Number.isSafeInteger(page) || page <= 0) throw new ApiError('知识点页码无效');
+    if (!Number.isSafeInteger(size) || size <= 0 || size > 50) throw new ApiError('知识点每页数量无效');
+    if (keyword.length > 100) throw new ApiError('知识点关键词不得超过 100 字');
+    const book = this.currentCatalog || await this.loadCurrentCatalog();
+    const stageId = Number(await this.loadStage());
+    if (![1, 2, 3].includes(stageId)) throw new ApiError('知识点列表缺少有效学段');
+    const subjectId = Number(book?.subject_id);
+    if (!Number.isSafeInteger(subjectId) || subjectId <= 0) throw new ApiError('知识点列表缺少有效学科');
+    const pressId = Number(book?.press_id), gradeId = Number(book?.grade_id), volumeId = Number(book?.volume_id), bookId = Number(book?.book_id || book?.id);
+    const params = { all: 1, cur_page: page, per_page: size, press_id: pressId, grade_id: stageId === 3 ? '12' : gradeId, volume_id: stageId === 3 ? '' : volumeId, c_id: Number(book?.catalog_id) || 0, content: keyword };
+    if (stageId === 3) params.book_id = bookId;
+    if (!pressId || (stageId === 3 ? !bookId : !gradeId || !volumeId)) throw new ApiError('知识点列表缺少教材上下文');
+    const data = await this.client.request('/knowledge/dlg/index/', {
+      apiHost: 'material', type: 2,
+      context: { stage_id: stageId, subject_id: subjectId },
+      body: params,
+    });
+    if (!Array.isArray(data?.object_list)) throw new ApiError('知识点列表响应缺少 object_list');
+    const items = data.object_list.map((item, index) => {
+      const id = Number(item?.k_id ?? item?.id);
+      const name = String(item?.name ?? item?.k_name ?? '').trim();
+      if (!Number.isSafeInteger(id) || id <= 0 || !name) throw new ApiError(`知识点第 ${index + 1} 项缺少有效 ID 或名称`);
+      return { ...item, k_id: id, name };
+    });
+    const count = Number(data.count);
+    if (!Number.isSafeInteger(count) || count < 0) throw new ApiError('知识点列表响应缺少有效 count');
+    const selectedIds = new Set(selectedKnowledgeIds(this.questionEditorDraft));
+    items.forEach(item => { item.selected = selectedIds.has(item.k_id); });
+    return { items, count, curPage: page, perPage: size, keyword };
+  }
+
+  setQuestionEditorDraft(question) {
+    this.questionEditorDraft = question ? cloneQuestion(question) : null;
+  }
+
+  async checkQuestionKnowledge(question, sourceQuestion = question) {
+    const source = this.questionEditorSources.get(sourceQuestion) || this.questionEditorSources.get(question);
+    const id = Number(source?.id || question?.q_id);
+    if (!id) throw new ApiError('知识点校验缺少编辑器读入的题目');
+    if (this.questionKnowledgeLocks.has(id)) throw new ApiError('该题知识点校验已在进行，请勿重复提交');
+    let payload;
+    try { payload = buildKnowledgeCheckPayload(question); }
+    catch (error) { throw new ApiError(error.message); }
+    const context = source?.context || await this.resolveQuestionEditorContext();
+    this.questionKnowledgeLocks.add(id);
+    try {
+      const data = await this.client.request('/question/k/check/', { apiHost: 'material', context, body: payload });
+      try { return applyKnowledgeCheckResult(question, data); }
+      catch (error) { throw new ApiError(error.message); }
+    } finally { this.questionKnowledgeLocks.delete(id); }
+  }
+
+  async saveEditedQuestion(question, editedQuestion, { isCurrent = () => true } = {}) {
+    const source = this.questionEditorSources.get(question);
+    if (!source) throw new ApiError('题目不是本次编辑器读入的数据，请重新读取');
+    const id = source.id;
+    if (this.questionEditLocks.has(id)) throw new ApiError('该题保存已在进行，请勿重复提交');
+    let payload;
+    try { payload = buildQuestionSavePayload(editedQuestion); }
+    catch (error) { throw new ApiError(error.message); }
+    if (Number(payload.q_id) !== id) throw new ApiError('编辑题目 ID 与读取题目不一致');
+    const context = source.context;
+    this.questionEditLocks.add(id);
+    try {
+      const preview = await this.client.request('/question/preview/', {
+        publicApi: true, params: { q_id: id, stage_id: context.stage_id, subject_id: context.subject_id },
+      });
+      if (!isCurrent()) throw new ApiError('页面已切换，未保存题目');
+      const current = normalizeQuestionPreview(preview, id);
+      if (questionFingerprint(current) !== source.fingerprint) throw new ApiError('题目已在网页或其他会话修改，请重新读取后再编辑');
+      const result = await this.client.request('/question/edit/', { apiHost: 'material', context, body: payload });
+      const readback = await this.client.request('/question/preview/', {
+        publicApi: true, params: { q_id: id, stage_id: context.stage_id, subject_id: context.subject_id },
+      });
+      const saved = normalizeQuestionPreview(readback, id);
+      const expected = buildQuestionSavePayload(editedQuestion);
+      if (!questionSaveMatches(expected, saved)) throw new ApiError('保存请求已响应，但回读题目与提交内容不一致，请到网页核对');
+      this.questionEditorSources.set(saved, { id, context, original: cloneQuestion(saved), fingerprint: questionFingerprint(saved) });
+      return saved;
+    } catch (error) {
+      if (error?.uncertain) this.questionEditUncertain = true;
+      throw error;
+    } finally { this.questionEditLocks.delete(id); }
+  }
+
+  async bulkAddQuestions(questions, { stageId, subjectId, isCurrent = () => true } = {}) {
+    if (this.questionBulkAddUncertain) throw new ApiError('上次题库批量入库结果未知，请到网页核对后再继续');
+    let qList;
+    try { qList = buildBulkAddQuestions(questions); }
+    catch (error) { throw new ApiError(error.message); }
+    const stage = Number(stageId), subject = Number(subjectId);
+    if (![1, 2, 3].includes(stage) || !Number.isSafeInteger(subject) || subject <= 0) throw new ApiError('题库批量入库缺少有效学段或学科');
+    const key = questionFingerprint({ stage, subject, qList });
+    if (this.questionBulkAddLocks.has(key)) throw new ApiError('相同题目已提交批量入库，请到网页核对');
+    this.questionBulkAddLocks.add(key);
+    this.questionBulkAddUncertain = true;
+    try {
+      const result = await this.client.request('/question/bulk_add/', {
+        apiHost: 'material', context: { stage_id: stage, subject_id: subject }, body: { q_list: qList },
+      });
+      if (!isCurrent()) throw new ApiError('页面已切换；题库入库结果未知，请到网页核对');
+      if (!isObjectValue(result) || !Array.isArray(result.q_list)) throw new ApiError('题库入库响应缺少 q_list，结果未知');
+      this.questionBulkAddUncertain = false;
+      return result.q_list;
+    } catch (error) {
+      if (error instanceof ApiError && !error.uncertain && /结果未知/.test(error.message)) throw error;
+      this.questionBulkAddUncertain = true;
+      throw error;
+    }
+  }
+
   async createResourceQuestionAudio(text) {
     if (this.resourceTtsCreateUncertain) throw new ApiError('上次语音生成结果未知，请先核对网页状态；不会自动重试');
     const content = String(text || '').trim();
@@ -1805,11 +2273,1182 @@ class FeatureStore {
   async loadExamScoreOptions(stageId) {
     const id = Number(stageId);
     if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('考试成绩查询缺少有效学段');
-    const data = await this.client.request('/exam/common/info/', { apiHost: 'paper-api', params: { stage_id: id } });
+    const data = await this.client.request('/exam/common/info/', { params: { stage_id: id } });
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new ApiError('考试成绩筛选项响应格式不符合预期');
     if (!Array.isArray(data.grade_list) || !Array.isArray(data.subject_list)) throw new ApiError('考试成绩筛选项缺少年级或学科列表');
     this.examScoreOptions = data;
     return data;
+  }
+
+  async loadCurrentExamList({ page = 1 } = {}) {
+    const stageId = currentExamId(await this.loadStage(), '学段');
+    const current = currentExamId(page, '页码');
+    const data = await this.client.request('/exam/exam_paper/list/', { params: { stage_id: stageId, cur_page: current, per_page: 10 } });
+    const rows = uniqueCurrentExamRows(checkedArray(data, 'exam_paper_list', '考试列表'), row => ({
+      id: currentExamId(row?.id, '考试'), gradeId: examScoreNumber(row.grade_id), stageId, name: String(row.name || ''), grade: String(row.grade_name || ''),
+      subjectIds: Object.freeze(Array.isArray(row.subject_ids) ? row.subject_ids.map(Number).filter(id => Number.isSafeInteger(id) && id > 0) : []),
+      type: String(row.exam_type_name || ''), start: String(row.start_date || ''), end: String(row.end_date || ''),
+      subjects: Array.isArray(row.subject_names) ? row.subject_names.filter(name => typeof name === 'string') : [],
+    }));
+    for (const exam of rows) this.examListSources.add(Object.freeze(exam));
+    return { rows, page: examScoreNumber(data.cur_page) || current, totalPage: examScoreNumber(data.total_page) || 1 };
+  }
+
+  async loadCurrentExamCreationOptions() {
+    const stageId = currentExamId(await this.loadStage(), '学段');
+    const data = await this.client.request('/exam/common/info/', { params: { stage_id: stageId } });
+    const grades = uniqueCurrentExamRows(checkedArray(data, 'grade_list', '考试年级'), row => ({ id: currentExamId(row?.id, '年级'), name: String(row.name || '') }));
+    const subjects = uniqueCurrentExamRows(checkedArray(data, 'subject_list', '考试科目'), row => ({ id: currentExamId(row?.id, '学科'), name: String(row.name || '') }));
+    if (!grades.length || !subjects.length) throw new ApiError('当前学段缺少可用年级或考试科目');
+    const snapshot = Object.freeze({ stageId, grades: Object.freeze(grades), subjects: Object.freeze(subjects), types: Object.freeze([
+      { id: 'weekly', name: '周考' }, { id: 'monthly', name: '月考' }, { id: 'midterm', name: '期中考试' }, { id: 'finals', name: '期末考试' },
+    ]) });
+    this.examCreationSources.set(snapshot, { version: examMarkingVersion({ grades, subjects }), stageId });
+    return snapshot;
+  }
+
+  registerCurrentExamCreation(snapshot, input) {
+    if (!snapshot || !this.examCreationSources.has(snapshot)) throw new ApiError('请从当前学段选项启动考试创建');
+    const name = typeof input?.name === 'string' ? input.name.trim() : '';
+    const gradeId = currentExamId(input?.gradeId, '年级');
+    const type = snapshot.types.find(item => item.id === input?.type);
+    const subjects = [...new Set((Array.isArray(input?.subjectIds) ? input.subjectIds : []).map(Number))];
+    const dates = [input?.startDate, input?.endDate];
+    if (!name || name.length > 100) throw new ApiError('考试名称不能为空且不能超过 100 个字符');
+    if (!snapshot.grades.some(item => item.id === gradeId) || !type || !subjects.length || subjects.some(id => !snapshot.subjects.some(item => item.id === id))) throw new ApiError('年级、考试类型或科目不在当前学段选项中');
+    if (dates.some(date => !validExamDate(date)) || dates[1] < dates[0]) throw new ApiError('考试日期无效或结束日期早于开始日期');
+    const context = Object.freeze({ snapshot, body: Object.freeze({ id: 0, name, exam_type: type.id, grade_id: gradeId, subject_ids: Object.freeze(subjects), start_date: dates[0], end_date: dates[1] }) });
+    this.examCreationSources.set(context, { snapshot, source: this.examCreationSources.get(snapshot) });
+    return context;
+  }
+
+  async createCurrentExam(context, isCurrent) {
+    if (context?.snapshot && this.examCreationLocks.has(context.snapshot.stageId)) throw new ApiError('上次考试创建结果尚待核对，已锁定当前学段');
+    const registered = context && this.examCreationSources.get(context);
+    if (!registered || registered.snapshot !== context.snapshot || registered.source !== this.examCreationSources.get(context.snapshot) || !isCurrent()) throw new ApiError('当前考试创建选项已失效或操作结果尚待核对');
+    this.examCreationSources.delete(context);
+    this.examCreationLocks.add(context.snapshot.stageId);
+    let uncertain = false;
+    try {
+      const fresh = await this.loadCurrentExamCreationOptions();
+      if (!isCurrent() || fresh.stageId !== context.snapshot.stageId || this.examCreationSources.get(fresh).version !== registered.source.version) throw new ApiError('考试年级、科目或类型选项已变化，未创建');
+      await this.client.request('/exam/exam_paper/save/', { body: context.body });
+    } catch (error) {
+      uncertain = !(error instanceof ApiError && !error.uncertain);
+      if (uncertain) throw new ApiError('考试创建结果未知，本次会话已锁定该学段，请到网页核对；不会自动重试', undefined, true);
+      throw error;
+    } finally {
+      if (!uncertain) this.examCreationLocks.delete(context.snapshot.stageId);
+    }
+  }
+
+  async loadCurrentExamSubjects(exam) {
+    const examId = currentExamId(exam?.id, '考试');
+    const data = await this.client.request('/exam/exam_paper/detail/', { params: { exam_id: examId } });
+    if (!Array.isArray(data)) throw new ApiError('考试科目响应格式不符合预期');
+    const subjects = uniqueCurrentExamRows(data, row => {
+      if (currentExamId(row?.exam_id, '考试') !== examId) throw new ApiError('考试科目不属于当前考试');
+      const published = [row.marking_status, row.maring_config_status, row.marking_config?.status].some(status => ['publish', 'published'].includes(status)) || ['processing', 'done'].includes(row.correct_status?.status);
+      return {
+        id: currentExamId(row.exam_subject_id, '考试科目'), examId, name: String(row.subject_name || ''),
+        startTime: String(row.start_time || ''), endTime: String(row.end_time || ''),
+        paperId: examScoreNumber(row.paper_id), subjectId: examScoreNumber(row.subject_id), paperStatus: String(row.paper_status || ''), venue: String(row.venue_name || ''), venueRooms: examScoreNumber(row.venue_rooms),
+        collection: String(row.answer_sheet_collect?.status || ''), marking: String(row.maring_config_status || row.marking_config?.status || ''),
+        grading: String(row.correct_status?.status || ''), canViewIntake: row.paper_status === 'done' && !published,
+        published, paperTeacherId: examScoreNumber(row.make_paper_tea_id), paperTeacherName: String(row.make_paper_tea_name || ''),
+        venuePlanId: examScoreNumber(row.venue_plan_id),
+        venueBindingLocked: published || ['assigning', 'assigned'].includes(row.answer_sheet_collect?.status) || Number(row.answer_sheet_collect?.done_num) > 0,
+      };
+    });
+    for (const subject of subjects) this.examSubjectSources.set(Object.freeze(subject), exam);
+    return subjects;
+  }
+
+  registerCurrentExamSchedule(exam, subjects, rows) {
+    if (!this.examListSources.has(exam) || !Array.isArray(subjects) || !Array.isArray(rows) || !subjects.length || rows.length !== subjects.length || subjects.some(subject => this.examSubjectSources.get(subject) !== exam)) throw new ApiError('请选择当前考试的完整科目列表');
+    if (this.examScheduleLocks.has(exam.id)) throw new ApiError('上次考试时间设置结果尚待核对，请到网页查看');
+    const dates = [exam.start, exam.end];
+    if (!validExamDate(dates[0]) || !validExamDate(dates[1]) || dates[1] < dates[0]) throw new ApiError('当前考试日期范围无效');
+    const byId = new Map(subjects.map(subject => [subject.id, subject]));
+    const normalized = rows.filter(row => row.date || row.start || row.end).map(row => {
+      const subject = byId.get(currentExamId(row.subjectId, '考试科目'));
+      if (!subject || row.examId !== exam.id) throw new ApiError('科目不属于当前考试');
+      if (!validExamDate(row.date)) throw new ApiError('请输入有效的考试日期');
+      if (row.date < dates[0] || row.date > dates[1]) throw new ApiError('科目考试日期超出考试日期范围');
+      if (!validExamTime(row.start) || !validExamTime(row.end)) throw new ApiError('请输入有效的开始和结束时间');
+      if (row.end <= row.start) throw new ApiError('结束时间须晚于开始时间');
+      return Object.freeze({ subjectId: subject.id, date: row.date, start: row.start, end: row.end });
+    });
+    if (!normalized.length) throw new ApiError('请至少完整设置一个科目的考试时间');
+    const context = Object.freeze({ exam, subjects: Object.freeze([...subjects]), rows: Object.freeze(normalized) });
+    this.examScheduleSources.set(context, context);
+    return context;
+  }
+
+  async saveCurrentExamSchedule(context, isCurrent) {
+    if (this.examScheduleSources.get(context) !== context || !isCurrent() || this.examScheduleLocks.has(context.exam.id)) throw new ApiError('当前考试排期已失效或有未核实写入');
+    const subjects = await this.loadCurrentExamSubjects(context.exam);
+    const current = new Map(subjects.map(subject => [subject.id, subject]));
+    if (!isCurrent() || subjects.length !== context.subjects.length || context.subjects.some(subject => {
+      const row = current.get(subject.id);
+      return !row || row.name !== subject.name || row.examId !== subject.examId || row.paperId !== subject.paperId || row.subjectId !== subject.subjectId;
+    })) throw new ApiError('考试科目已变化，未保存排期；请重新打开');
+    const body = { exam_subject_list: context.rows.map(row => ({ exam_subject_id: row.subjectId, exam_date: row.date,
+      start_time: `${row.date} ${row.start}:00`, end_time: `${row.date} ${row.end}:00` })) };
+    this.examScheduleSources.delete(context);
+    this.examScheduleLocks.add(context.exam.id);
+    try {
+      await this.client.request('/exam/exam_paper/time/set/', { body });
+      this.examScheduleLocks.delete(context.exam.id);
+    } catch (error) {
+      if (error instanceof ApiError && !error.uncertain) { this.examScheduleLocks.delete(context.exam.id); throw error; }
+      throw new ApiError('考试时间设置结果未知，本次会话已锁定该考试，请到网页核对', undefined, true);
+    }
+  }
+
+  async loadCurrentExamPaperTeacherOptions(exam, subject) {
+    if (!subject || !this.examListSources.has(exam) || this.examSubjectSources.get(subject) !== exam || subject.published) throw new ApiError('请选择当前考试中尚未发布阅卷的科目');
+    if (this.examPaperTeacherLocks.has(subject.id)) throw new ApiError('上次组卷人设置尚待核对，请到网页查看');
+    return this.readCurrentExamPaperTeacherOptions(exam, subject);
+  }
+
+  async readCurrentExamPaperTeacherOptions(exam, subject) {
+    const gradeId = currentExamId(exam.gradeId, '年级');
+    const info = await this.client.request('/exam/common/info/', { params: { stage_id: exam.stageId } });
+    const matches = checkedArray(info, 'subject_list', '考试科目选项').filter(row => row?.name === subject.name && exam.subjectIds.includes(Number(row.id)));
+    if (matches.length !== 1 || (subject.subjectId !== null && subject.subjectId !== Number(matches[0].id))) throw new ApiError('无法唯一确定当前考试科目');
+    const scopeId = currentExamId(matches[0].id, '学科');
+    const data = await this.client.request('/exam/common/teacher/', { params: { grade_id: gradeId, subject_id: scopeId, origin: 'make_paper_tea', exam_id: exam.id } });
+    if (!Array.isArray(data)) throw new ApiError('组卷人候选响应格式不符合预期');
+    const rows = uniqueCurrentExamRows(data, row => {
+      if (typeof row?.name !== 'string' || !row.name.trim()) throw new ApiError('候选组卷人缺少姓名');
+      return Object.freeze({ id: currentExamId(row.id, '教师'), name: row.name, configured: Boolean(row.is_configured) || Number(row.id) === subject.paperTeacherId });
+    });
+    const options = Object.freeze(rows);
+    this.examPaperTeacherSources.set(options, { exam, subject, scopeId });
+    return options;
+  }
+
+  async saveCurrentExamPaperTeacher(options, teacher, isCurrent) {
+    const source = this.examPaperTeacherSources.get(options);
+    if (!source || !options.includes(teacher) || teacher.configured) throw new ApiError('请选择当前名单中尚未配置的教师');
+    const { exam, subject, scopeId } = source;
+    if (this.examPaperTeacherLocks.has(subject.id)) throw new ApiError('上次组卷人设置尚待核对，请到网页查看');
+    this.examPaperTeacherSources.delete(options);
+    this.examPaperTeacherLocks.add(subject.id);
+    let uncertain = false;
+    try {
+      const freshSubject = (await this.loadCurrentExamSubjects(exam)).find(row => row.id === subject.id);
+      if (!freshSubject || freshSubject.published || ['name', 'subjectId', 'paperId', 'paperStatus', 'paperTeacherId', 'paperTeacherName'].some(key => freshSubject[key] !== subject[key])) throw new ApiError('科目或组卷状态已变化，未提交；请返回刷新');
+      const fresh = await this.readCurrentExamPaperTeacherOptions(exam, freshSubject);
+      if (!isCurrent() || this.examPaperTeacherSources.get(fresh).scopeId !== scopeId || !fresh.some(row => row.id === teacher.id && row.name === teacher.name && !row.configured)) throw new ApiError('操作范围或候选教师已变化，未提交');
+      try {
+        await this.client.request('/exam/exam_paper/make_paper_teacher/', { body: { exam_subject_id: subject.id, teacher_id: teacher.id } });
+      } catch (error) {
+        if (error instanceof ApiError && !error.uncertain) throw error;
+        uncertain = true;
+        throw new ApiError('分配结果未知，本次会话已锁定该科目，请到网页核对', undefined, true);
+      }
+    } finally {
+      if (!uncertain) this.examPaperTeacherLocks.delete(subject.id);
+    }
+  }
+
+  async loadCurrentExamMarkingConfig(exam, subject) {
+    if (!subject || this.examSubjectSources.get(subject) !== exam) throw new ApiError('请选择当前考试返回的科目');
+    const paperId = currentExamId(subject.paperId, '试卷');
+    const data = await this.client.request('/exam/exam_paper/marking_config/', { params: { paper_id: paperId } });
+    if (Number(data?.paper_id) !== paperId || typeof data.maring_config_status !== 'string' || !data.maring_config_status.trim()) throw new ApiError('阅卷配置与当前试卷不符或状态缺失');
+    const questions = uniqueCurrentExamRows(checkedArray(data, 'q_list', '阅卷配置'), row => {
+      const teachers = checkedArray(row, 'tea_correct_info', '题目分配').map(item => Object.freeze({
+        id: examScoreNumber(item?.tea_id), name: examMarkingText(item?.tea_name), need: examScoreNumber(item?.need_num), done: examScoreNumber(item?.finished_num),
+      }));
+      return Object.freeze({ id: currentExamId(row.q_id, '题目'), no: examMarkingText(row.q_no), name: examMarkingText(row.q_type_name),
+        mode: examMarkingText(row.mode), rule: typeof row.rule === 'string' ? row.rule : '', total: examScoreNumber(row.need_all_num),
+        done: teachers.reduce((sum, item) => sum + (item.done ?? 0), 0), teachers: Object.freeze(teachers) });
+    });
+    const config = Object.freeze({ paperId, status: data.maring_config_status, questions: Object.freeze(questions) });
+    this.examMarkingConfigSources.set(config, { subject, version: examMarkingVersion(data) });
+    return config;
+  }
+
+  async loadCurrentExamMarkingCheck(config) {
+    if (!this.examMarkingConfigSources.has(config) || !['pending', 'processing', 'done'].includes(config.status) || config.questions.some(row => !row.no)) {
+      throw new ApiError('当前阅卷配置不可执行发布检查');
+    }
+    const data = await this.client.request('/exam/exam_paper/marking_config/check/', { params: { paper_id: config.paperId } });
+    if (Number(data?.paper_id) !== config.paperId || ![data.sheet_status, data.tea_status].every(status => status === 0 || status === 1)) throw new ApiError('发布检查与当前试卷不符或状态缺失');
+    const format = (status, label, field) => {
+      const details = checkedArray(data, field, '发布检查');
+      if (details.some(item => typeof item !== 'string')) throw new ApiError('发布检查明细不完整');
+      return [`${label}：${status === 0 ? '通过' : '未通过'}`, ...details.map(examMarkingText).filter(Boolean)];
+    };
+    const rows = [...format(data.sheet_status, '答题卡录入', 'check_info'), ...format(data.tea_status, '教师分配', 'tea_check_info')];
+    const check = Object.freeze({ ok: data.sheet_status === 0 && data.tea_status === 0, rows: Object.freeze(rows) });
+    this.examMarkingPublicationChecks.set(check, { config, version: examMarkingVersion(data) });
+    return check;
+  }
+
+  async loadCurrentExamMarkingAssignment(exam, subject, config, question) {
+    if (!subject || !config || this.examSubjectSources.get(subject) !== exam || this.examMarkingConfigSources.get(config)?.subject !== subject || !config.questions.includes(question)) throw new ApiError('请选择当前科目返回的题目');
+    if (!['pending', 'processing', 'done', 'published'].includes(config.status)) throw new ApiError('当前阅卷状态不可调整分配');
+    if (this.currentExamAssignmentLocked(config) || this.currentExamPublicationState(subject) === 'unknown') throw new ApiError('该试卷有未核实的写入，请到网页核对');
+    const teachers = await this.loadCurrentExamMarkingTeachers(exam, subject);
+    const draft = Object.freeze({ teachers, transfer: config.status === 'published' });
+    this.examMarkingAssignmentSources.set(draft, { exam, subject, config, question });
+    return draft;
+  }
+
+  async loadCurrentExamMarkingTeachers(exam, subject) {
+    const params = { grade_id: currentExamId(exam.gradeId, '年级'), subject_id: currentExamId(subject.subjectId, '学科') };
+    const data = await this.client.request('/exam/common/teacher/', { params });
+    if (!Array.isArray(data)) throw new ApiError('候选教师响应格式不符合预期');
+    return Object.freeze(uniqueCurrentExamRows(data, row => {
+      if (typeof row?.name !== 'string' || !row.name.trim()) throw new ApiError('候选教师缺少姓名');
+      return Object.freeze({ id: currentExamId(row.id, '教师'), name: row.name });
+    }));
+  }
+
+  currentExamAssignmentLocked(config) {
+    return this.examMarkingAssignmentLocks.has(config?.paperId);
+  }
+
+  currentExamAssignmentPayload(draft, mode, rule, source, entries) {
+    const scope = this.examMarkingAssignmentSources.get(draft);
+    if (!scope || !Array.isArray(entries) || !entries.length || entries.some(item => !draft.teachers.includes(item?.teacher) || !Number.isSafeInteger(item.count) || item.count <= 0) || new Set(entries.map(item => item.teacher)).size !== entries.length) throw new ApiError('请从候选教师名单选择且每人仅出现一次，份数须为正整数');
+    const { config, question } = scope;
+    const total = entries.reduce((sum, item) => sum + item.count, 0);
+    if (!Number.isSafeInteger(total)) throw new ApiError('份数合计无效');
+    const body = { paper_id: config.paperId, q_id: question.id };
+    if (draft.transfer) {
+      if (!question.teachers.includes(source) || !Number.isSafeInteger(source.id) || source.id <= 0 || entries.some(item => item.teacher.id === source.id)) throw new ApiError('转出教师无效，不能转给本人');
+      if (source.need === null || total > source.need - (source.done ?? 0)) throw new ApiError('转交份数不能超过剩余批改量');
+      return { ...body, tea_id: source.id, tea_info: entries.map(item => ({ tea_id: item.teacher.id, num: item.count })) };
+    }
+    if (!['tea', 'ai'].includes(mode) || (mode === 'ai' && entries.length !== 1)) throw new ApiError('AI 批改必须且只能分配一位复核教师');
+    if (total !== question.total || typeof rule !== 'string' || rule.length > 4096) throw new ApiError('请检查阅卷规则长度，且份数合计必须等于待批总数');
+    return { ...body, mode, rule, need_all_num: total, tea_correct_info: entries.map(item => ({ tea_id: item.teacher.id, tea_name: item.teacher.name, need_num: item.count })) };
+  }
+
+  async saveCurrentExamMarkingAssignment(draft, mode, rule, source, entries, isCurrent) {
+    const body = this.currentExamAssignmentPayload(draft, mode, rule, source, entries);
+    const { exam, subject, config } = this.examMarkingAssignmentSources.get(draft);
+    if (this.currentExamAssignmentLocked(config) || ['pending', 'unknown'].includes(this.currentExamPublicationState(subject))) throw new ApiError('该试卷有未核实的写入，请到网页核对');
+    this.examMarkingAssignmentSources.delete(draft);
+    this.examMarkingAssignmentLocks.add(config.paperId);
+    let uncertain = false;
+    try {
+      const freshSubject = (await this.loadCurrentExamSubjects(exam)).find(item => item.id === subject.id);
+      if (freshSubject?.paperId !== config.paperId || freshSubject.subjectId !== subject.subjectId) throw new ApiError('科目或试卷已变化，未提交');
+      const fresh = await this.loadCurrentExamMarkingConfig(exam, freshSubject);
+      if (this.examMarkingConfigSources.get(fresh).version !== this.examMarkingConfigSources.get(config).version) throw new ApiError('阅卷配置已变化，未提交；请返回刷新');
+      const teachers = await this.loadCurrentExamMarkingTeachers(exam, freshSubject);
+      if (!isCurrent() || entries.some(({ teacher }) => !teachers.some(row => row.id === teacher.id && row.name === teacher.name))) throw new ApiError('操作范围或候选教师已变化，未提交');
+      try {
+        await this.client.request(`/exam/exam_paper/marking_config/${draft.transfer ? 'switch' : 'edit'}/`, { body });
+      } catch (error) {
+        if (error instanceof ApiError && !error.uncertain) throw error;
+        uncertain = true;
+        throw new ApiError('保存结果未知，本次会话已锁定该试卷的分配和发布，请到网页核对', undefined, true);
+      }
+    } finally {
+      if (!uncertain) this.examMarkingAssignmentLocks.delete(config.paperId);
+    }
+  }
+
+  currentExamPublicationState(subject) {
+    return this.examMarkingPublicationLocks.get(subject?.paperId) || '';
+  }
+
+  async publishCurrentExamMarking(exam, subject, check, isCurrent) {
+    const previous = this.examMarkingPublicationChecks.get(check);
+    const configSource = this.examMarkingConfigSources.get(previous?.config);
+    if (!check?.ok || !previous || configSource?.subject !== subject || this.examSubjectSources.get(subject) !== exam) throw new ApiError('只可发布当前通过预检的科目');
+    if (this.currentExamPublicationState(subject) || this.currentExamAssignmentLocked(previous.config)) throw new ApiError('本次会话已锁定该试卷的发布，请到网页核对');
+    const paperId = previous.config.paperId;
+    this.examMarkingPublicationChecks.delete(check);
+    this.examMarkingPublicationLocks.set(paperId, 'pending');
+    try {
+      const freshSubject = (await this.loadCurrentExamSubjects(exam)).find(item => item.id === subject.id);
+      if (freshSubject?.paperId !== paperId) throw new ApiError('科目试卷已变化，未提交；请返回科目列表刷新');
+      const config = await this.loadCurrentExamMarkingConfig(exam, freshSubject);
+      const fresh = await this.loadCurrentExamMarkingCheck(config);
+      const latest = this.examMarkingPublicationChecks.get(fresh);
+      if (!isCurrent() || !fresh.ok || latest.version !== previous.version || this.examMarkingConfigSources.get(config).version !== configSource.version) {
+        throw new ApiError('发布预检或配置已变化，未提交；请按 r 重查');
+      }
+      try {
+        await this.client.request('/exam/exam_paper/marking_config/publish/', { body: { paper_id: paperId } });
+      } catch (error) {
+        if (error instanceof ApiError && !error.uncertain) throw error;
+        this.examMarkingPublicationLocks.set(paperId, 'unknown');
+        throw new ApiError('发布结果未知，本次会话已锁定该试卷；请到网页核对，不会自动重试', undefined, true);
+      }
+      this.examMarkingPublicationLocks.set(paperId, 'published');
+    } finally {
+      if (this.currentExamPublicationState(subject) === 'pending') this.examMarkingPublicationLocks.delete(paperId);
+    }
+  }
+
+  async loadCurrentExamMarkingVenues(config, question) {
+    if (!this.examMarkingConfigSources.has(config) || config.status !== 'published' || !config.questions.includes(question)) throw new ApiError('请选择已发布阅卷配置中的题目');
+    const data = await this.client.request('/exam/exam_paper/marking_config/venue/', { params: { paper_id: config.paperId } });
+    if (Number(data?.paper_id) !== config.paperId) throw new ApiError('阅卷考场与当前试卷不符');
+    const rooms = uniqueCurrentExamRows(checkedArray(data, 'venue_list', '阅卷考场'), row => {
+      const id = row?.venue_id;
+      if (!['number', 'string'].includes(typeof id) || !String(id).trim()) throw new ApiError('阅卷考场 ID 无效');
+      const seats = uniqueCurrentExamRows(checkedArray(row, 'seat_list', '阅卷座位').filter(seat => Number.isSafeInteger(Number(seat?.stu_id)) && Number(seat.stu_id) > 0), seat => Object.freeze({
+        id: Number(seat.stu_id), name: examMarkingText(seat.stu_name), group: examMarkingText(seat.cls_name), seat: examMarkingText(seat.seat_no),
+      }));
+      return Object.freeze({ id: String(id), name: examMarkingText(row.venue_name), seats: Object.freeze(seats) });
+    });
+    for (const room of rooms) this.examMarkingVenueSources.set(room, { config, question });
+    return rooms;
+  }
+
+  async loadCurrentExamMarkingVenueResults(config, question, room) {
+    const source = this.examMarkingVenueSources.get(room);
+    if (!source || source.config !== config || source.question !== question) throw new ApiError('请选择当前题目返回的阅卷考场');
+    const data = await this.client.request('/exam/exam_paper/marking_config/detail/', { params: { paper_id: config.paperId, q_id: question.id, venue_id: room.id } });
+    if (Number(data?.paper_id) !== config.paperId || Number(data.q_id) !== question.id || (data.venue_id != null && String(data.venue_id) !== room.id)) throw new ApiError('阅卷结果与当前试卷、题目或考场不符');
+    const parts = checkedArray(data.q_info, 'ask_list', '阅卷小问').map(part => {
+      const score = examScoreNumber(part?.score ?? part?.full_score);
+      if (score === null || score < 0) throw new ApiError('阅卷小问满分字段无效，不能修改成绩');
+      return score;
+    });
+    const seatIds = new Set(room.seats.map(seat => seat.id));
+    const results = uniqueCurrentExamRows(checkedArray(data, 'stu_list', '阅卷结果'), row => {
+      const id = currentExamId(row?.stu_id, '学生');
+      if (!seatIds.has(id)) throw new ApiError('阅卷结果包含当前考场名单之外的学生，请返回刷新');
+      const scores = checkedArray(row, 'stu_score', '小问得分');
+      const responseId = Number(row.response_id);
+      const student = { id, status: String(row.sub_status ?? ''), responseId: Number.isSafeInteger(responseId) && responseId > 0 ? responseId : null,
+        hasResponse: Number.isSafeInteger(responseId) && responseId > 0, scores: parts.map((_, index) => examScoreNumber(scores[index])),
+        maxScores: [...parts], teacher: examMarkingText(row.currect_tea_name), savedAt: examMarkingText(row.currect_time) };
+      this.examMarkingResultSources.set(student, { config, question, room, version: examMarkingVersion(row) });
+      return student;
+    });
+    const byStudent = new Map(results.map(row => [row.id, row]));
+    return room.seats.map(seat => ({ ...seat, result: byStudent.get(seat.id) || null }));
+  }
+
+  validateCurrentExamRescore(student, values) {
+    if (!this.examMarkingResultSources.has(student) || !student.hasResponse || !Array.isArray(values) || values.length !== student.maxScores.length) throw new ApiError('仅可修改当前试卷中已有作答且小问数完整的学生成绩');
+    return values.map((value, index) => {
+      const score = Number(value);
+      if (!Number.isFinite(score) || score < 0 || score > student.maxScores[index]) throw new ApiError(`第 ${index + 1} 小问得分须在 0 至 ${student.maxScores[index]} 之间`);
+      return score;
+    });
+  }
+
+  currentExamRescoreState(student) {
+    const source = student && this.examMarkingResultSources.get(student);
+    if (student && Number.isSafeInteger(student.responseId) && this.examMarkingResubmitLocks.has(student.responseId)) return 'locked';
+    return !source || !student.hasResponse ? 'unavailable' : 'ready';
+  }
+
+  async rescoreCurrentExamStudent(student, scores, isCurrent) {
+    const source = student && this.examMarkingResultSources.get(student);
+    if (!source || this.currentExamRescoreState(student) !== 'ready' || !isCurrent()) throw new ApiError('当前学生成绩不可修改或上次修改结果尚待核对');
+    const validated = this.validateCurrentExamRescore(student, scores);
+    this.examMarkingResultSources.delete(student);
+    this.examMarkingResubmitLocks.add(student.responseId);
+    try {
+      const fresh = await this.client.request('/exam/exam_paper/marking_config/detail/', { params: {
+        paper_id: source.config.paperId, q_id: source.question.id, venue_id: source.room.id,
+      } });
+      if (!isCurrent() || Number(fresh?.paper_id) !== source.config.paperId || Number(fresh?.q_id) !== source.question.id ||
+        (fresh.venue_id != null && String(fresh.venue_id) !== source.room.id)) throw new ApiError('试卷、题目或考场已变化，未修改成绩');
+      const row = checkedArray(fresh, 'stu_list', '阅卷结果').find(item => Number(item.stu_id) === student.id);
+      const freshParts = checkedArray(fresh.q_info, 'ask_list', '阅卷小问');
+      const responseId = Number(row?.response_id);
+      if (!row || responseId !== student.responseId || examMarkingVersion(row) !== source.version || freshParts.length !== student.maxScores.length) throw new ApiError('学生作答或当前成绩已变化，未修改；请刷新结果');
+      if (!isCurrent()) throw new ApiError('当前页面已变化，未提交成绩');
+      try {
+        await this.client.request('/exam/exam_paper/marking_config/re_submit/', { body: {
+          paper_id: source.config.paperId, q_id: source.question.id, response_id: student.responseId, stu_score: validated,
+        } });
+        this.examMarkingResubmitLocks.delete(student.responseId);
+      } catch (error) {
+        if (error instanceof ApiError && !error.uncertain) { this.examMarkingResubmitLocks.delete(student.responseId); throw error; }
+        throw new ApiError('改分结果未知，本次会话已锁定该答卷，请到网页核对', undefined, true);
+      }
+    } catch (error) {
+      if (error instanceof ApiError && !error.uncertain) this.examMarkingResubmitLocks.delete(student.responseId);
+      throw error;
+    }
+  }
+
+  async loadCurrentExamIntakeRooms(subject) {
+    if (!subject?.canViewIntake) throw new ApiError('当前科目未开放答题卡收录');
+    const subjectId = currentExamId(subject.id, '考试科目');
+    const data = await this.client.request('/exam/exam_paper/sheet/venue/', { params: { exam_subject_id: subjectId } });
+    return uniqueCurrentExamRows(checkedArray(data, 'rooms', '答题卡考场'), row => ({
+      id: currentExamId(row?.room_id, '考场'), planId: currentExamId(row.plan_id, '考场方案'), subjectId,
+      name: String(row.room_name || ''), total: examScoreNumber(row.all_num), collected: examScoreNumber(row.collect_num), absent: examScoreNumber(row.absent_num),
+    }), row => `${row.planId}:${row.id}`);
+  }
+
+  async loadCurrentExamIntakeStudents(subject, room) {
+    if (!subject?.canViewIntake || !room || room.subjectId !== subject.id) throw new ApiError('请从当前科目选择考场');
+    this.examIntakeRosters.delete(room);
+    const data = await this.client.request('/exam/exam_paper/sheet/venue/stu/', { params: {
+      exam_subject_id: currentExamId(subject.id, '考试科目'), plan_id: currentExamId(room.planId, '考场方案'), room_id: currentExamId(room.id, '考场'),
+    } });
+    const labels = new Map([['done', '已录入'], ['absent', '缺考'], ['recognizing', '识别中'], ['failed', '识别失败'], ['', '未录入']]);
+    const rows = uniqueCurrentExamRows(checkedArray(data, 'stu_list', '考场学生收录'), row => Object.freeze({
+      id: currentExamId(row?.stu_id, '学生'), name: String(row.stu_name || ''), examNo: String(row.exam_no ?? ''),
+      subStatus: row.sub_status ?? '', status: labels.get(row.sub_status ?? '') || '未知状态',
+      hasCard: ['done', 'recognizing', 'failed'].includes(row.sub_status) || (Array.isArray(row.scan_pages) && row.scan_pages.length > 0),
+      processed: examScoreNumber(row.processed_pages), total: examScoreNumber(row.all_pages),
+    }));
+    this.examIntakeRosters.set(room, { subject, students: new Set(rows) });
+    return rows;
+  }
+
+  async refreshCurrentExamIntakeBatch(subject, batchId) {
+    if (!subject?.canViewIntake) throw new ApiError('当前科目未开放答题卡收录批次刷新');
+    const subjectId = currentExamId(subject.id, '考试科目');
+    const scanBatchId = currentExamId(batchId, '扫描批次');
+    const data = await this.client.request('/exam/exam_paper/sheet/task/refresh/', { params: { exam_subject_id: subjectId, scan_batch_id: scanBatchId }, writeIntent: true });
+    const result = data?.data && typeof data.data === 'object' ? data.data : data;
+    if (!result || typeof result !== 'object' || Number(result.exam_subject_id) !== subjectId || String(result.scan_batch_id) !== String(scanBatchId)) throw new ApiError('扫描批次刷新响应与当前考试不匹配');
+    const statuses = new Set(['pending', 'processing', 'done', 'partial', 'failed']);
+    if (typeof result.scan_status !== 'string' || !statuses.has(result.scan_status)) throw new ApiError('扫描批次返回了未知状态，未更新本地结果');
+    if (result.error_list != null && !Array.isArray(result.error_list)) throw new ApiError('扫描批次错误列表格式无效');
+    if (result.stu_list != null && !Array.isArray(result.stu_list)) throw new ApiError('扫描批次学生列表格式无效');
+    return {
+      batchId: scanBatchId, subjectId, status: String(result.scan_status || ''),
+      errors: (result.error_list || []).map(row => row && typeof row === 'object' ? {
+        studentId: row.stu_id == null ? null : Number(row.stu_id), reason: String(row.err_info || row.error || row.message || ''),
+      } : { studentId: null, reason: String(row) }),
+      students: (result.stu_list || []).map(row => ({
+        studentId: currentExamId(row.stu_id, '扫描结果学生'), status: String(row.sub_status || ''),
+        processedPages: examScoreNumber(row.processed_pages), totalPages: examScoreNumber(row.all_pages),
+      })),
+    };
+  }
+
+  async collectCurrentExamIntake(subject, room, upload, isCurrent, beforeSubmit = async () => {}) {
+    if (!subject?.canViewIntake || !room || room.subjectId !== subject.id || !upload || !isCurrent()) throw new ApiError('当前考试或考场收录上下文已失效');
+    const pageCount = currentExamId(upload.totalPages, '扫描页数');
+    if (pageCount < 2 || pageCount % 2 !== 0 || typeof upload.url !== 'string' || !upload.url.startsWith('https://file.5gzhike.com/')) throw new ApiError('考试扫描 ZIP 或页数无效，未提交收录');
+    const subjectId = currentExamId(subject.id, '考试科目');
+    const rooms = await this.loadCurrentExamIntakeRooms(subject);
+    if (!isCurrent() || !rooms.some(row => row.id === room.id && row.planId === room.planId)) throw new ApiError('考试科目或考场已变化，未提交收录');
+    const students = await this.loadCurrentExamIntakeStudents(subject, room);
+    const eligible = students.filter(row => ['', 'failed'].includes(row.subStatus));
+    if (students.some(row => row.subStatus === 'recognizing' || row.subStatus === 'done')) throw new ApiError('当前考场已有识别中或已完成答题卡，须先核对名单，禁止重复提交整场扫描');
+    if (!isCurrent() || !eligible.length || eligible.some(row => row.total < 1 || row.total !== pageCount)) throw new ApiError('扫描页数与当前考场待收录考生配置不一致，未提交');
+    const key = `${subjectId}:${room.planId}:${room.id}`;
+    if (this.examIntakeWriteLocks.has(key)) throw new ApiError('该考试考场的上次扫描提交结果尚待核对');
+    this.examIntakeWriteLocks.add(key);
+    this.examIntakeWriteUncertain.delete(key);
+    let uncertain = false;
+    try {
+      const freshRooms = await this.loadCurrentExamIntakeRooms(subject);
+      const freshStudents = await this.loadCurrentExamIntakeStudents(subject, room);
+      const freshEligible = freshStudents.filter(row => ['', 'failed'].includes(row.subStatus));
+      if (!isCurrent() || !freshRooms.some(row => row.id === room.id && row.planId === room.planId) ||
+        freshEligible.length !== eligible.length || freshEligible.some(row => row.total !== pageCount)) throw new ApiError('提交前考试考场或待收录学生配置已变化，未提交');
+      await beforeSubmit();
+      if (!isCurrent()) throw new ApiError('当前考试收录页面已变化，未提交');
+      try {
+        const result = await this.client.request('/exam/exam_paper/sheet/collect/', { body: {
+          exam_subject_id: subjectId, room_id: room.id, file_url: upload.url, total_pages: pageCount,
+        } });
+        const batchId = currentExamId(result?.scan_batch_id ?? result?.data?.scan_batch_id, '扫描批次');
+        return batchId;
+      } catch (error) {
+        if (error instanceof ApiError && !error.uncertain) {
+          this.examIntakeWriteLocks.delete(key);
+          throw error;
+        }
+        uncertain = true;
+        this.examIntakeWriteUncertain.add(key);
+        throw new ApiError('收录提交结果未知；已锁定该考场，请在网页核对，禁止重复提交', undefined, true);
+      }
+    } catch (error) {
+      this.examIntakeRosters.delete(room);
+      if (!uncertain) this.examIntakeWriteLocks.delete(key);
+      throw error;
+    }
+  }
+
+  currentExamIntakeAction(subject, room, student, key) {
+    const roster = this.examIntakeRosters.get(room);
+    if (!subject?.canViewIntake || roster?.subject !== subject || !roster.students.has(student)) return '';
+    if (this.examIntakeWriteLocks.has(`${subject.id}:${student.id}`)) return '';
+    if (key === 'a') {
+      if (student.subStatus === 'absent') return 'restore';
+      if (['', 'done', 'recognizing', 'failed'].includes(student.subStatus)) return 'absent';
+    }
+    if (key === 'd' && student.subStatus !== 'absent' && student.hasCard) return 'delete';
+    return '';
+  }
+
+  async mutateCurrentExamIntakeStudent(exam, subject, room, student, action, isCurrent) {
+    const actionKey = action === 'delete' ? 'd' : 'a';
+    if (!action || subject?.examId !== exam?.id || this.currentExamIntakeAction(subject, room, student, actionKey) !== action) throw new ApiError('当前学生状态不可操作，或上次操作尚待核对');
+    const key = `${subject.id}:${student.id}`;
+    this.examIntakeWriteLocks.add(key);
+    let posted = false;
+    let uncertain = false;
+    try {
+      const freshSubject = (await this.loadCurrentExamSubjects(exam)).find(item => item.id === subject.id);
+      if (!freshSubject?.canViewIntake) throw new ApiError('科目已锁定或未开放答题卡收录，未提交');
+      const freshRooms = await this.loadCurrentExamIntakeRooms(freshSubject);
+      if (!freshRooms.some(item => item.id === room.id && item.planId === room.planId)) throw new ApiError('当前科目的考场已变化，未提交；请返回上级刷新');
+      const fresh = (await this.loadCurrentExamIntakeStudents(freshSubject, room)).find(item => item.id === student.id);
+      if (!isCurrent() || !fresh || ['name', 'examNo', 'subStatus', 'hasCard', 'processed', 'total'].some(field => fresh[field] !== student[field])) {
+        throw new ApiError('当前考场或学生状态已变化，未提交；请按 r 刷新');
+      }
+      this.examIntakeRosters.delete(room);
+      const body = { exam_subject_id: freshSubject.id, stu_id: fresh.id };
+      if (action === 'absent' && fresh.examNo) body.exam_no = fresh.examNo;
+      const endpoint = action === 'absent' ? 'set_absent' : 'delete';
+      posted = true;
+      await this.client.request(`/exam/exam_paper/sheet/stu/${endpoint}/`, { body });
+    } catch (error) {
+      this.examIntakeRosters.delete(room);
+      uncertain = posted && (!(error instanceof ApiError) || error.uncertain);
+      if (uncertain) throw new ApiError('操作结果未知，本次会话已锁定该学生，请到网页核对；不会自动重试', undefined, true);
+      throw error;
+    } finally {
+      if (!uncertain) this.examIntakeWriteLocks.delete(key);
+    }
+  }
+
+  async loadCurrentExamVenuePlans(page = 1, stage = null) {
+    const current = currentExamId(page, '页码'), stageId = currentExamId(stage ?? await this.loadStage(), '学段');
+    const perPage = 10;
+    const data = await this.client.request('/exam/venue_plan/list/', { params: { stage_id: stageId, page: current, per_page: perPage } });
+    const result = data?.data ?? data;
+    const totalPage = Array.isArray(result) ? Math.ceil(result.length / perPage)
+      : examScoreNumber(result?.total_page) ?? Math.ceil((examScoreNumber(result?.total_count) ?? 0) / perPage);
+    const actualPage = Array.isArray(result) ? Math.min(current, totalPage || 1) : examScoreNumber(result?.cur_page) || current;
+    const items = Array.isArray(result) ? result.slice((actualPage - 1) * perPage, actualPage * perPage) : checkedArray(result, 'venue_plan_list', '考场方案');
+    return { page: actualPage, totalPage: totalPage || 1, rows: uniqueCurrentExamRows(items, row => ({
+      id: currentExamId(row?.id, '考场方案'), name: String(row.venue_name || ''), grade: String(row.grade_name || ''), gradeId: examScoreNumber(row.grade_id),
+      classes: Array.isArray(row.class_names) ? row.class_names.filter(name => typeof name === 'string') : [],
+      time: String(row.add_time || ''), author: String(row.add_user_name || ''),
+    })) };
+  }
+
+  async loadCurrentExamVenueClasses(stage, grade, classType) {
+    const stageId = currentExamId(stage, '学段');
+    const gradeId = currentExamId(grade, '年级');
+    if (![1, 3].includes(classType)) throw new ApiError('仅支持行政班或教学班');
+    const data = await this.client.request('/exam/common/class/', { params: { grade_id: gradeId, class_type: classType } });
+    if (!Array.isArray(data)) throw new ApiError('班级列表响应格式不符合预期');
+    return uniqueCurrentExamRows(data, row => {
+      const id = currentExamId(row?.id, '班级');
+      const studentCount = Number(row?.stu_num);
+      if (!Number.isSafeInteger(studentCount) || studentCount < 0 || String(row.grade_id) !== String(gradeId) || Number(row.class_type) !== classType) throw new ApiError('班级与年级、类型或人数不匹配');
+      return Object.freeze({ id, name: String(row.name || ''), gradeId, classType, studentCount });
+    });
+  }
+
+  registerCurrentExamVenueCreation(stage, grade, classType, classes, spec) {
+    const stageId = currentExamId(stage, '学段');
+    const gradeId = currentExamId(grade, '年级');
+    if (![1, 3].includes(classType) || !Array.isArray(classes) || !classes.length || !spec || typeof spec.name !== 'string' || !spec.name.trim() || spec.name.trim().length > 100 || !Array.isArray(spec.classIds) || !spec.classIds.length) throw new ApiError('请提供有效的方案名和班级');
+    const ids = spec.classIds.map(id => currentExamId(id, '班级'));
+    if (new Set(ids).size !== ids.length || classes.length !== ids.length || classes.some(row => row.gradeId !== gradeId || row.classType !== classType || !ids.includes(row.id) || !Number.isSafeInteger(row.studentCount)) || ids.some(id => !classes.some(row => row.id === id && row.studentCount > 0))) throw new ApiError('班级超出当前年级和类型范围，或存在空班');
+    if (!Number.isSafeInteger(spec.perRoom) || spec.perRoom < 1 || spec.perRoom > 999 || !Number.isSafeInteger(spec.startRoom) || spec.startRoom < 1 || spec.startRoom > 999 || typeof spec.prefix !== 'string' || !/^\d*$/.test(spec.prefix) || spec.prefix.length > 16) throw new ApiError('考场人数、起始考场号或考号前缀不符合规则');
+    const context = Object.freeze({ stageId, gradeId, classType, classes: Object.freeze([...classes]), name: spec.name.trim(), classIds: Object.freeze(ids),
+      perRoom: spec.perRoom, prefix: spec.prefix, startRoom: spec.startRoom, studentCount: classes.reduce((sum, row) => sum + row.studentCount, 0) });
+    this.examVenueClassSources.set(context, context.classes);
+    return context;
+  }
+
+  async createCurrentExamVenuePlan(context, isCurrent) {
+    if (!this.examVenueClassSources.has(context) || !isCurrent() || this.examVenuePlanCreationLocks.has(context.gradeId)) throw new ApiError('当前方案或年级范围无效，或已有未知结果操作');
+    const selected = new Map(context.classes.map(row => [row.id, row]));
+    const fresh = await this.loadCurrentExamVenueClasses(context.stageId, context.gradeId, context.classType);
+    if (!isCurrent() || [...selected].some(([id, previous]) => {
+      const current = fresh.find(row => row.id === id);
+      return !current || current.studentCount !== previous.studentCount || current.name !== previous.name;
+    })) throw new ApiError('班级名单或人数已变化，未生成；请重新选择');
+    this.examVenueClassSources.delete(context);
+    this.examVenuePlanCreationLocks.add(context.gradeId);
+    try {
+      await this.client.request('/exam/venue_plan/add/', { body: { name: context.name, grade_id: context.gradeId, class_type: context.classType,
+        class_ids: context.classIds, stu_num_per: context.perRoom, pref: context.prefix, begin_no: context.startRoom, rule: 'random' } });
+      this.examVenuePlanCreationLocks.delete(context.gradeId);
+    } catch (error) {
+      if (error instanceof ApiError && !error.uncertain) { this.examVenuePlanCreationLocks.delete(context.gradeId); throw error; }
+      throw new ApiError('生成结果未知，本次会话已锁定该年级方案生成，请到网页核对', undefined, true);
+    }
+  }
+
+  async loadCurrentExamVenueBinding(exam, subject, page = 1) {
+    if (!subject || !this.examListSources.has(exam) || this.examSubjectSources.get(subject) !== exam || subject.venueBindingLocked) throw new ApiError('请选择当前尚未发布阅卷且未开始收录的科目');
+    if (this.examVenueBindingLocks.has(subject.id)) throw new ApiError('上次考场方案关联尚待核对，请到网页查看');
+    const result = await this.loadCurrentExamVenuePlans(page, exam.stageId);
+    const rows = Object.freeze(result.rows.map(row => Object.freeze({ ...row, configured: row.id === subject.venuePlanId })));
+    this.examVenueBindingSources.set(rows, { exam, subject, page: result.page });
+    return { ...result, rows };
+  }
+
+  async saveCurrentExamVenueBinding(options, plan, isCurrent) {
+    const scope = this.examVenueBindingSources.get(options);
+    if (!scope || !options.includes(plan) || plan.configured) throw new ApiError('请选择当前列表中的其他考场方案');
+    const { exam, subject, page } = scope;
+    if (this.examVenueBindingLocks.has(subject.id)) throw new ApiError('上次考场方案关联尚待核对，请到网页查看');
+    this.examVenueBindingSources.delete(options);
+    this.examVenueBindingLocks.add(subject.id);
+    let uncertain = false;
+    try {
+      const freshSubject = (await this.loadCurrentExamSubjects(exam)).find(row => row.id === subject.id);
+      if (!freshSubject || freshSubject.venueBindingLocked || freshSubject.venuePlanId !== subject.venuePlanId) throw new ApiError('原绑定或收录状态已变化，未提交；请返回刷新');
+      const fresh = await this.loadCurrentExamVenuePlans(page, exam.stageId);
+      if (!isCurrent() || fresh.page !== page || !fresh.rows.some(row => row.id === plan.id && row.name === plan.name && row.gradeId === plan.gradeId && JSON.stringify(row.classes) === JSON.stringify(plan.classes))) throw new ApiError('考场方案已变化，未提交；请返回刷新');
+      try {
+        await this.client.request('/exam/exam_paper/venue_plan/set/', { body: { exam_subject_id: subject.id, venue_plan_id: plan.id } });
+      } catch (error) {
+        if (error instanceof ApiError && !error.uncertain) throw error;
+        uncertain = true;
+        throw new ApiError('关联结果未知，本次会话已锁定该科目，请到网页核对', undefined, true);
+      }
+    } finally {
+      if (!uncertain) this.examVenueBindingLocks.delete(subject.id);
+    }
+  }
+
+  async loadCurrentExamMarkingTasks() {
+    const stageId = currentExamId(await this.loadStage(), '学段');
+    const data = await this.client.request('/exam/my_task/list/', { params: { stage_id: stageId } });
+    return uniqueCurrentExamRows(examMarkingArray(data, '本人阅卷任务'), row => {
+      if (!['tea', 'ai'].includes(row?.model) || !['pending', 'processing', 'done'].includes(row.correct_status)) throw new ApiError('本人阅卷任务字段无效');
+      return {
+        id: currentExamId(row.paper_id, '试卷'), model: row.model, status: row.correct_status,
+        name: examMarkingText(row.exam_name), subject: examMarkingText(row.subject_name),
+        publishedAt: examMarkingText(row.add_time), publisher: examMarkingText(row.add_user_name),
+        questions: examMarkingQuestions(checkedArray(row, 'q_list', '任务题目摘要'), false),
+      };
+    }, task => `${task.id}:${task.model}`);
+  }
+
+  async loadCurrentExamMyPapers(page = 1) {
+    const current = currentExamId(page, '页码');
+    const stageId = currentExamId(await this.loadStage(), '学段');
+    const data = await this.client.request('/exam/my_paper/list/', { params: { stage_id: stageId, page: current, per_page: 10 } });
+    const result = data?.data ?? data;
+    const rows = uniqueCurrentExamRows(Array.isArray(result) ? result : checkedArray(result, 'paper_list', '本人组卷任务'), row => {
+      const examId = currentExamId(row?.exam_id, '考试'), subjectId = currentExamId(row.exam_subject_id, '考试科目');
+      const paperId = Number(row.paper_id);
+      return {
+        id: `${examId}:${subjectId}`, subjectId, paperId: Number.isSafeInteger(paperId) && paperId > 0 ? paperId : null,
+        locked: Boolean(row.locked),
+        name: examMarkingText(row.exam_name), subject: examMarkingText(row.subject_name), grade: examMarkingText(row.grade_name),
+        status: row.status, assignedBy: examMarkingText(row.pc_add_user), assignedAt: examMarkingText(row.pc_add_time), savedAt: examMarkingText(row.paper_last_update),
+      };
+    });
+    for (const row of rows) {
+      this.currentExamPaperSources.add(row);
+      const generatedId = this.currentExamPaperGeneratedTasks.get(row.id);
+      if (generatedId) { row.pendingGeneratedPaperId = generatedId; row.paperId = generatedId; }
+    }
+    return { rows, page: Array.isArray(result) ? 1 : examScoreNumber(result.cur_page) || current, totalPage: Array.isArray(result) ? 1 : examScoreNumber(result.total_page) || 1 };
+  }
+
+  async loadCurrentExamPaperView(paper, kind) {
+    if (!this.currentExamPaperSources.has(paper) || !paper.paperId || !['paper-preview', 'paper-sheet'].includes(kind)) throw new ApiError('请从本人组卷任务选择已有试卷');
+    const sheet = kind === 'paper-sheet';
+    const data = await this.client.request(sheet ? '/exam/my_paper/answersheet/' : '/exam/my_paper/preview/', { params: { paper_id: paper.paperId } });
+    const result = data?.data ?? data;
+    if ((result?.paper_id != null && Number(result.paper_id) !== paper.paperId) || (result?.exam_subject_id != null && Number(result.exam_subject_id) !== paper.subjectId)) throw new ApiError('返回内容不属于当前试卷或科目');
+    const text = examMarkingText;
+    const present = (name, value) => value == null || value === '' ? '' : `${name}：${text(value)}`;
+    if (sheet) {
+      const layout = result?.base_config ?? result?.layoutSettings ?? {};
+      const area = result?.html_config ?? result?.answerAreaSettings ?? result;
+      if (result?.saved === false || !Array.isArray(area?.source) || !area.source.length || !area.signature) throw new ApiError('当前试卷没有可用的已保存答题卡');
+      return [text(layout.title) || '答题卡', present('纸型', layout.paper), present('分栏', layout.columns), present('考号方式', layout.identity), present('考号位数', layout.digits), present('注意事项', layout.notice),
+        ...area.source.map(part => {
+          const setting = area.settings && Object.hasOwn(area.settings, part.key) ? area.settings[part.key] : null;
+          return [text(part.no) ? `题号 ${text(part.no)}` : '答题区域', text(part.type), present('分值', part.score),
+            present('选项', Array.isArray(part.options) ? part.options.map(option => option?.label ?? option) : ''),
+            part.blanks > 0 ? present('空格', part.blanks) : '', part.lines > 0 ? present('行数', setting?.lines ?? part.lines) : ''].filter(Boolean).join(' · ');
+        }),
+      ].filter(Boolean);
+    }
+    if (!result?.base_config || !Array.isArray(result.questions)) throw new ApiError('试卷预览数据不完整');
+    let number = 0;
+    const lines = result.questions.flatMap(group => [
+      `${text(group?.group_name) || `题组 ${text(group?.group_no)}`} ${present('分值', group?.group_score)}`.trim(),
+      ...checkedArray(group, 'q_list', '试卷题组').flatMap(question => {
+        const parts = checkedArray(question, 'ask_list', '试卷题目');
+        if (!parts.length) throw new ApiError('试卷题目缺少小问');
+        return [`第 ${++number} 题 ${text(question.content)}`, ...parts.flatMap((part, index) => {
+          const options = Array.isArray(part.options) ? part.options : Array.isArray(part.option_list) ? part.option_list : [];
+          const answer = text(part.answer ?? part.right_ans_content) || options.filter(option => Number(option?.is_right) === 1).map(option => text(option.option || option.content)).join('、');
+          return [`  小问 ${index + 1} ${text(part.content)} ${present('分值', part.score)}`.trimEnd(),
+            ...options.map((option, optionIndex) => `  ${text(option?.option) || String.fromCharCode(65 + optionIndex)}. ${text(option)}`), present('参考答案', answer), present('解析', part.parse)];
+        })];
+      }),
+    ]);
+    if (!number) throw new ApiError('当前试卷没有可预览的题目');
+    return [text(result.name), text(result.subtitle), present('时长（分钟）', result.minutes), present('注意事项', result.notices), ...lines].filter(Boolean);
+  }
+
+  async loadCurrentExamPaperEditor(paper, isCurrent = () => true) {
+    if (!this.currentExamPaperSources.has(paper) || !paper.paperId) throw new ApiError('请从本人组卷任务选择已有试卷');
+    if (!['draft', 'papering', 'done'].includes(paper.status) || paper.status === 'examed' || paper.locked) throw new ApiError('当前组卷任务不允许修改');
+    if (this.currentExamPaperEditLocks.has(paper.paperId)) throw new ApiError('该试卷保存结果待核对，请到网页查看');
+    const data = await this.client.request('/exam/my_paper/preview/', { params: { paper_id: paper.paperId } });
+    const result = data?.data ?? data;
+    if (Number(result?.paper_id) !== paper.paperId || (result.exam_subject_id != null && Number(result.exam_subject_id) !== paper.subjectId) || !isCurrent()) {
+      throw new ApiError('试卷预览不属于当前任务或页面已变化');
+    }
+    const draft = buildCurrentExamEditorDraft(result, { ...paper, exam_subject_id: paper.subjectId });
+    return { draft, version: examMarkingVersion(result), sourceVersion: JSON.stringify(result) };
+  }
+
+  async currentExamPaperTask(paper, isCurrent = () => true) {
+    const stageId = currentExamId(await this.loadStage(), '学段');
+    const pages = new Set();
+    let totalPages = 1;
+    for (let page = 1; page <= totalPages && page <= 100; page += 1) {
+      if (pages.has(page)) throw new ApiError('本人组卷任务分页异常');
+      pages.add(page);
+      const lists = await this.client.request('/exam/my_paper/list/', { params: { stage_id: stageId, page, per_page: 10 } });
+      const records = lists?.data ?? lists;
+      const rows = Array.isArray(records) ? records : checkedArray(records, 'paper_list', '本人组卷任务');
+      const match = rows.find(row => Number(row.exam_subject_id) === paper.subjectId && Number(row.paper_id) === paper.paperId);
+      if (match) {
+        if (!isCurrent()) throw new ApiError('页面已变化，未提交');
+        return match;
+      }
+      totalPages = Array.isArray(records) ? 1 : currentExamId(records.total_page ?? 1, '本人组卷任务总页数');
+    }
+    throw new ApiError('本人组卷任务已变化，未找到当前试卷');
+  }
+
+  async saveCurrentExamPaperEditor(paper, draft, isCurrent = () => true) {
+    if (!this.currentExamPaperSources.has(paper) || !paper.paperId) throw new ApiError('请从本人组卷任务选择已有试卷');
+    if (!['draft', 'papering', 'done'].includes(paper.status) || paper.status === 'examed' || paper.locked) throw new ApiError('当前组卷任务不允许修改');
+    if (this.currentExamPaperEditLocks.has(paper.paperId)) throw new ApiError('该试卷保存结果待核对，请到网页查看');
+    draft.task = { ...draft.task, exam_subject_id: paper.subjectId, paper_id: paper.paperId };
+    const payload = buildCurrentExamMakePaperPayload(draft);
+    const paperId = paper.paperId;
+    this.currentExamPaperEditLocks.add(paperId);
+    let posted = false, confirmed = false, uncertain = false;
+    try {
+      const freshPaper = await this.currentExamPaperTask(paper, isCurrent);
+      if (freshPaper.locked || !['draft', 'papering', 'done'].includes(freshPaper.status) || freshPaper.status === 'examed') throw new ApiError('本人组卷任务状态已变化，未保存');
+      const data = await this.client.request('/exam/my_paper/preview/', { params: { paper_id: paperId } });
+      const preview = data?.data ?? data;
+      if (Number(preview?.paper_id) !== paperId || (preview.exam_subject_id != null && Number(preview.exam_subject_id) !== paper.subjectId) || !isCurrent()) throw new ApiError('试卷已变化，未保存；请重新打开编辑');
+      if (examMarkingVersion(preview) !== draft.version) throw new ApiError('试卷已被修改，未保存；请重新打开编辑');
+      if (JSON.stringify(preview) !== draft.sourceVersion) throw new ApiError('试卷已被修改，未保存；请重新打开编辑');
+      posted = true;
+      const response = await this.client.request('/exam/my_paper/make_paper/', { body: payload });
+      const responseData = response?.data ?? response;
+      const savedId = currentExamId(responseData?.paper_id ?? responseData, '保存试卷');
+      if (savedId !== paperId) throw new ApiError('保存返回的试卷 ID 与当前试卷不一致');
+      confirmed = true;
+      const refreshed = await this.client.request('/exam/my_paper/preview/', { params: { paper_id: paperId } });
+      const result = refreshed?.data ?? refreshed;
+      if (Number(result?.paper_id) !== paperId || (result.exam_subject_id != null && Number(result.exam_subject_id) !== paper.subjectId)) throw new ApiError('试卷已保存，但回读内容不一致');
+      buildCurrentExamEditorDraft(result, { ...paper, exam_subject_id: paper.subjectId });
+      return result;
+    } catch (error) {
+      uncertain = posted && !confirmed;
+      if (uncertain) throw new ApiError('保存结果未知，本次会话已锁定该试卷，请到网页核对；不会自动重试', undefined, true);
+      throw error;
+    } finally {
+      if (!uncertain) this.currentExamPaperEditLocks.delete(paperId);
+    }
+  }
+
+  async loadCurrentExamAnswerSheetDraft(paper, isCurrent = () => true) {
+    if (!this.currentExamPaperSources.has(paper) || !paper.paperId || paper.status !== 'papering' || paper.locked) throw new ApiError('仅可为已保存且正在组卷的本人试卷设计答题卡');
+    if (this.currentExamAnswerSheetLocks.has(paper.paperId)) throw new ApiError('该答题卡上次保存结果未知，请到网页核对后再继续');
+    const previewData = await this.client.request('/exam/my_paper/preview/', { params: { paper_id: paper.paperId } });
+    const preview = previewData?.data ?? previewData;
+    if (Number(preview?.paper_id) !== paper.paperId || (preview.exam_subject_id != null && Number(preview.exam_subject_id) !== paper.subjectId) || !isCurrent()) throw new ApiError('试卷预览不属于当前任务或页面已变化');
+    let existing = null;
+    try {
+      const savedData = await this.client.request('/exam/my_paper/answersheet/', { params: { paper_id: paper.paperId } });
+      const result = savedData?.data ?? savedData;
+      if (result?.saved !== false && result?.base_config && result?.html_config && (result.point || result.coordinates)) existing = result;
+    } catch {
+      existing = null;
+    }
+    const draft = buildAnswerSheetDraft(preview, existing ? {
+      ...(existing.base_config || existing.layoutSettings || {}),
+      settings: existing.html_config?.settings || existing.answerAreaSettings?.settings || {},
+    } : {});
+    const content = JSON.stringify(draft.payload);
+    return { draft, preview, version: examMarkingVersion(preview), sourceVersion: JSON.stringify(preview), contentVersion: examMarkingVersion(content) };
+  }
+
+  async saveCurrentExamAnswerSheet(paper, draft, expected, isCurrent = () => true) {
+    if (!this.currentExamPaperSources.has(paper) || !paper.paperId || paper.status !== 'papering' || paper.locked) throw new ApiError('仅可保存已保存且正在组卷的本人试卷答题卡');
+    const paperId = paper.paperId;
+    if (this.currentExamAnswerSheetLocks.has(paperId)) throw new ApiError('该答题卡上次保存结果未知，请到网页核对后再继续');
+    if (!expected || typeof expected.sourceVersion !== 'string' || typeof expected.contentVersion !== 'string') throw new ApiError('答题卡预览版本不完整，请重新打开');
+    if (examMarkingVersion(JSON.stringify(buildAnswerSheetPayload(paperId, draft))) !== expected.contentVersion) throw new ApiError('答题卡草稿已变化，请重新设计');
+    const payload = draft?.payload;
+    if (!payload || Number(payload.paper_id) !== paperId || !payload.base_config || !payload.html_config || !payload.point) throw new ApiError('答题卡请求数据不完整');
+    this.currentExamAnswerSheetLocks.add(paperId);
+    let posted = false, confirmed = false, uncertain = false;
+    try {
+      const freshPaper = await this.currentExamPaperTask(paper, isCurrent);
+      if (freshPaper.locked || freshPaper.status !== 'papering' || Number(freshPaper.paper_id) !== paperId) throw new ApiError('本人组卷任务状态已变化，未保存答题卡');
+      const data = await this.client.request('/exam/my_paper/preview/', { params: { paper_id: paperId } });
+      const preview = data?.data ?? data;
+      if (Number(preview?.paper_id) !== paperId || (preview.exam_subject_id != null && Number(preview.exam_subject_id) !== paper.subjectId) || !isCurrent()) throw new ApiError('试卷预览不属于当前任务或页面已变化');
+      if (examMarkingVersion(preview) !== expected.version || JSON.stringify(preview) !== expected.sourceVersion) throw new ApiError('试卷已被修改，未保存答题卡；请重新打开');
+      const regenerated = buildAnswerSheetDraft(preview, optionsFromDraft(draft));
+      const currentDraftVersion = examMarkingVersion(JSON.stringify(buildAnswerSheetPayload(paperId, draft)));
+      if (currentDraftVersion !== expected.contentVersion || JSON.stringify(regenerated.answerAreaSettings.signature) !== JSON.stringify(draft.answerAreaSettings.signature)) throw new ApiError('试卷题目签名已变化，未保存答题卡');
+      posted = true;
+      await this.client.request('/exam/my_paper/submit_sheet/', { body: payload });
+      confirmed = true;
+      try {
+        const response = await this.client.request('/exam/my_paper/answersheet/', { params: { paper_id: paperId } });
+        const saved = response?.data ?? response;
+        if (Number(saved?.paper_id) !== paperId || (saved.exam_subject_id != null && Number(saved.exam_subject_id) !== paper.subjectId)) throw new Error('returned identity changed');
+        const layout = saved.base_config ?? saved.layoutSettings;
+        const area = saved.html_config ?? saved.answerAreaSettings;
+        const point = saved.point ?? saved.coordinates;
+        if (!layout || !area || !point || area.signature !== draft.answerAreaSettings.signature || JSON.stringify(area.source) !== JSON.stringify(draft.answerAreaSettings.source)) throw new Error('returned structure changed');
+        return saved;
+      } catch {
+        throw new ApiError('答题卡已保存，但回读失败；请按 v 核对待保存结构或刷新页面，不会重复提交', undefined, false);
+      }
+    } catch (error) {
+      uncertain = posted && !confirmed;
+      if (uncertain) throw new ApiError('答题卡保存结果未知，本次会话已锁定该试卷，请到网页核对；不会自动重试', undefined, true);
+      throw error;
+    } finally {
+      if (!uncertain) this.currentExamAnswerSheetLocks.delete(paperId);
+    }
+  }
+
+  async loadCurrentExamPaperFinishOptions(paper) {
+    if (!this.currentExamPaperSources.has(paper) || !paper.paperId || paper.status !== 'papering') throw new ApiError('仅可完成本人已保存且正在组卷的试卷');
+    if (this.currentExamPaperFinishLocks.has(paper.paperId)) throw new ApiError('该试卷完成结果待核对，请到网页查看');
+    const stageId = currentExamId(await this.loadStage(), '学段');
+    const books = await this.client.request('/tea/test/teaching/book/', { params: { stage_id: stageId } });
+    if (!Array.isArray(books)) throw new ApiError('当前学段教材列表响应格式不符合预期');
+    const options = books.filter(book => Number(book.stage_id) === stageId && Number(book.subject_id) > 0 && Number(book.id || book.book_id) > 0)
+      .map(book => ({ id: currentExamId(book.id || book.book_id, '教材'), subjectId: currentExamId(book.subject_id, '教材学科'), subject: examMarkingText(book.subject_name),
+        gradeId: Number(book.grade_id) || 0, grade: examMarkingText(book.grade_name), pressId: Number(book.press_id) || 0, press: examMarkingText(book.press_name),
+        volumeId: Number(book.volume_id) || 0, volume: examMarkingText(book.volume_name), name: examMarkingText(book.book_name || book.name) }));
+    const matches = options.filter(book => book.subject === paper.subject);
+    if (!matches.length) throw new ApiError('当前学段未找到与组卷任务学科匹配的教材');
+    return matches;
+  }
+
+  async loadCurrentExamPaperGenerationOptions(paper) {
+    if (!this.currentExamPaperSources.has(paper) || paper.status !== 'papering' || !paper.paperId) throw new ApiError('仅可为当前正在组卷的本人试卷配置 AI 组卷');
+    const stageId = currentExamId(await this.loadStage(), '学段');
+    const books = await this.client.request('/tea/test/teaching/book/', { params: { stage_id: stageId } });
+    if (!Array.isArray(books)) throw new ApiError('当前学段教材列表响应格式不符合预期');
+    const matchedBooks = books.filter(book => Number(book.stage_id) === stageId && Number(book.subject_id) > 0 && Number(book.id || book.book_id) > 0 && examMarkingText(book.subject_name) === paper.subject)
+      .map(book => ({ id: currentExamId(book.id || book.book_id, '教材'), subjectId: currentExamId(book.subject_id, '教材学科'), subject: examMarkingText(book.subject_name), gradeId: Number(book.grade_id) || 0, grade: examMarkingText(book.grade_name), pressId: Number(book.press_id) || 0, press: examMarkingText(book.press_name), volumeId: Number(book.volume_id) || 0, volume: examMarkingText(book.volume_name), name: examMarkingText(book.book_name || book.name) }));
+    const typeData = await this.client.request('/config/q_type/subject/list/', { publicApi: true, params: { stage_id: stageId, subject_id: matchedBooks[0]?.subjectId || paper.subjectId } });
+    const subject = typeData?.subject_list?.find(row => Number(row.subject_id ?? row.id) === Number(matchedBooks[0]?.subjectId || paper.subjectId)) || (typeData?.subject_list?.length === 1 ? typeData.subject_list[0] : null);
+    if (!matchedBooks.length || !Array.isArray(subject?.type_list)) throw new ApiError('缺少当前学科教材或网页题型配置');
+    const types = subject.type_list.filter(row => Number.isSafeInteger(Number(row.type_id)) && Number(row.type_id) > 0 && typeof row.type_name === 'string' && row.type_name.trim())
+      .map(row => ({ id: Number(row.type_id), name: row.type_name.trim() }));
+    if (!types.length || new Set(types.map(row => row.id)).size !== types.length) throw new ApiError('网页题型配置为空或包含重复题型');
+    return { stageId, books: matchedBooks, types };
+  }
+
+  async loadCurrentExamPaperGenerationScope(paper, book, kind = 'chapters') {
+    if (!this.currentExamPaperSources.has(paper) || paper.status !== 'papering' || !Number.isSafeInteger(book?.id) || book.subject !== paper.subject || !['chapters', 'knowledge'].includes(kind)) throw new ApiError('教材或组卷任务来源无效');
+    if (kind === 'chapters') {
+      const data = await this.client.request('/tea/test/teaching/book/catalog/', { params: { book_id: book.id } });
+      return checkedArray(data, 'catalog_list', '教材章节').filter(row => Number(row.is_node) === 0).map(row => ({ id: currentExamId(row.id, '章节'), name: examMarkingText(row.name), level: Number(row.level) || 0 }));
+    }
+    const body = { grade_id: Number(book.gradeId) || 0, subject_id: book.subjectId, book_id: book.id, catalog_id: 0, degree: 0, class_ids: [], begin_date: '', end_date: '', object_types: [] };
+    const graph = await this.client.request('/tea/study/new/k/graph/', { body });
+    const rows = checkedArray(graph, 'tree_list', '教材知识点');
+    const flatten = (items, parent = '') => items.flatMap(row => {
+      const id = currentExamId(row.k_id ?? row.id, '知识点');
+      const name = examMarkingText(row.k_name || row.name);
+      const children = Array.isArray(row.children) ? flatten(row.children, `${parent}${name} / `) : [];
+      return [...(Number(row.is_node) === 1 ? [{ id, name: `${parent}${name}` }] : []), ...children];
+    });
+    const points = flatten(rows);
+    if (!points.length || new Set(points.map(row => row.id)).size !== points.length) throw new ApiError('知识点图谱为空或包含重复标识');
+    return points;
+  }
+
+  async generateCurrentExamPaper(paper, book, configuration, isCurrent = () => true) {
+    if (!this.currentExamPaperSources.has(paper) || paper.status !== 'papering' || !paper.paperId || paper.pendingGeneratedPaperId || this.currentExamPaperGeneratedTasks.has(paper.id) || this.currentExamPaperGenerationLocks.has(paper.paperId)) throw new ApiError('仅可为尚未生成 AI 试卷的本人组卷任务生成；已生成任务请刷新或编辑网页试卷');
+    const selected = configuration?.entries;
+    const ratios = configuration?.ratios;
+    const quantities = configuration?.quantities;
+    const sources = configuration?.sources;
+    if (!Array.isArray(selected) || !selected.length || selected.some(row => !['chapter', 'knowledge'].includes(row.kind) || !Number.isSafeInteger(Number(row.id)) || Number(row.id) <= 0 || !row.name)) throw new ApiError('出题范围无效');
+    if (!Array.isArray(ratios) || ratios.length !== 5 || ratios.some(value => !Number.isFinite(value) || value < 0 || value > 100) || Math.abs(ratios.reduce((sum, value) => sum + value, 0) - 100) > 1e-6) throw new ApiError('五档难度比例合计必须为 100%');
+    if (!Array.isArray(quantities) || !quantities.length || quantities.some(row => !Number.isSafeInteger(Number(row.typeId)) || Number(row.typeId) <= 0 || !Number.isInteger(row.count) || row.count < 0 || row.count > 50) || !quantities.some(row => row.count > 0) || new Set(quantities.map(row => Number(row.typeId))).size !== quantities.length) throw new ApiError('题型数量须为 0～50 整数且至少一种大于 0');
+    if (!Array.isArray(sources) || !sources.length || sources.some(value => !['本校资源', '平台资源', '我的资源'].includes(value)) || new Set(sources).size !== sources.length) throw new ApiError('至少选择一个有效资源来源');
+    const paperId = paper.paperId;
+    this.currentExamPaperGenerationLocks.add(paperId);
+    let posted = false, generatedId = null, generationConfirmed = false, uncertain = false;
+    try {
+      const options = await this.loadCurrentExamPaperGenerationOptions(paper);
+      const freshBook = options.books.find(row => row.id === book.id && row.subjectId === book.subjectId && row.name === book.name);
+      if (!freshBook || quantities.some(item => !options.types.some(type => type.id === Number(item.typeId))) || !isCurrent()) throw new ApiError('教材、题型或任务上下文已变化，未生成');
+      const [chapters, knowledge] = await Promise.all([
+        this.loadCurrentExamPaperGenerationScope(paper, freshBook, 'chapters'),
+        this.loadCurrentExamPaperGenerationScope(paper, freshBook, 'knowledge'),
+      ]);
+      const chapterIds = new Set(chapters.map(row => row.id));
+      const knowledgeIds = new Set(knowledge.map(row => row.id));
+      const chapterSelection = [...new Set(selected.filter(row => row.kind === 'chapter').map(row => Number(row.id)))];
+      const knowledgeSelection = [...new Set(selected.filter(row => row.kind === 'knowledge').map(row => Number(row.id)))];
+      if (selected.some(row => row.kind === 'chapter' ? !chapterIds.has(Number(row.id)) : !knowledgeIds.has(Number(row.id))) || !chapterSelection.length && !knowledgeSelection.length) throw new ApiError('所选章节或知识点已变化，未生成');
+      const body = { exam_subject_id: paper.subjectId, c_ids: chapterSelection, k_ids: knowledgeSelection,
+        difficulty: Object.fromEntries(ratios.map((ratio, index) => [`degree_${index + 1}`, Number((ratio / 100).toFixed(8))])),
+        display_q_num: quantities.filter(row => row.count > 0).map(row => ({ q_type_id: Number(row.typeId), num: row.count })),
+        q_range: ['本校资源', '平台资源', '我的资源'].map(value => sources.includes(value) ? 1 : 0) };
+      const stageId = currentExamId(await this.loadStage(), '学段');
+      let row = null;
+      let page = 1;
+      let totalPages = 1;
+      while (page <= totalPages && page <= 100) {
+        const lists = await this.client.request('/exam/my_paper/list/', { params: { stage_id: stageId, page, per_page: 10 } });
+        const records = lists?.data ?? lists;
+        const rows = Array.isArray(records) ? records : checkedArray(records, 'paper_list', '本人组卷任务');
+        row = rows.find(item => Number(item.paper_id) === paperId && Number(item.exam_subject_id) === paper.subjectId) || null;
+        if (row) break;
+        totalPages = Array.isArray(records) ? 1 : currentExamId(records.total_page ?? 1, '本人组卷任务总页数');
+        page += 1;
+      }
+      if (!row && page > 100 && totalPages > 100) throw new ApiError('本人组卷任务页数超过安全核验上限，未生成');
+      if (!row || row.status !== 'papering' || !isCurrent()) throw new ApiError('本人组卷任务已变化，未生成');
+      posted = true;
+      const response = await this.client.request('/exam/my_paper/make_ai/', { body });
+      const responseData = response?.data ?? response;
+      generatedId = currentExamId(responseData?.paper_id ?? responseData, '生成试卷');
+      generationConfirmed = true;
+      paper.pendingGeneratedPaperId = generatedId;
+      paper.paperId = generatedId;
+      this.currentExamPaperGeneratedTasks.set(paper.id, generatedId);
+      const rows = await this.loadCurrentExamGeneratedPaperPreview(paper);
+      return { paperId: generatedId, preview: rows };
+    } catch (error) {
+      uncertain = posted && !generationConfirmed;
+      if (uncertain) throw new ApiError('AI 组卷结果未知，本次会话已锁定该试卷，请到网页核对；不会自动重试', undefined, true);
+      if (generatedId) throw new ApiError(`AI 试卷已生成并锁定重复生成；预览读取失败（${error.message || '未知错误'}），可在预览页按 r 只读重试`, undefined, false);
+      throw error;
+    } finally {
+      if (!uncertain && !generationConfirmed) this.currentExamPaperGenerationLocks.delete(paperId);
+    }
+  }
+
+  async loadCurrentExamGeneratedPaperPreview(paper) {
+    const generatedId = paper?.pendingGeneratedPaperId || this.currentExamPaperGeneratedTasks.get(paper?.id);
+    if (!this.currentExamPaperSources.has(paper) || paper.status !== 'papering' || !Number.isSafeInteger(generatedId) || generatedId <= 0 || paper.paperId !== generatedId) throw new ApiError('没有可恢复读取的 AI 生成试卷');
+    const data = await this.client.request('/exam/my_paper/preview/', { params: { paper_id: generatedId } });
+    const result = data?.data ?? data;
+    if (Number(result?.paper_id) !== generatedId || !result.base_config || !Array.isArray(result.questions) || !result.questions.length) throw new ApiError('AI 试卷预览响应缺少对应试卷或题目');
+    const base = result.base_config;
+    if (!['easy_hard', 'hard_easy', 'custom'].includes(base.group_type)) throw new ApiError('AI 试卷模板分组排序配置无效');
+    const templateFields = ['title', 'subtitle', 'line', 'secrecy', 'paper_info', 'stu_input', 'score', 'notice', 'ques_desc', 'ques_score'];
+    if (templateFields.some(key => ![0, 1].includes(Number(base[key])))) throw new ApiError('AI 试卷模板配置不完整');
+    return this.normalizeCurrentExamPaperPreview(result);
+  }
+
+  normalizeCurrentExamPaperPreview(data) {
+    const text = examMarkingText;
+    const rows = [];
+    const groups = new Set();
+    for (const group of checkedArray(data, 'questions', 'AI 试卷题组')) {
+      if (!Number.isSafeInteger(Number(group.group_no)) || Number(group.group_no) <= 0 || groups.has(String(group.group_no))) throw new ApiError('AI 试卷题组编号无效或重复');
+      groups.add(String(group.group_no));
+      const questions = checkedArray(group, 'q_list', 'AI 试卷题目');
+      if (!questions.length) throw new ApiError('AI 试卷题组没有题目');
+      rows.push(`${text(group.group_name) || `题组 ${text(group.group_no)}`} · ${text(group.group_score)} 分`);
+      for (const question of questions) {
+        if (!Number.isSafeInteger(Number(question.q_id)) || Number(question.q_id) <= 0 || !Number.isSafeInteger(Number(question.q_type_id)) || Number(question.q_type_id) <= 0 || !Array.isArray(question.ask_list) || !question.ask_list.length) throw new ApiError('AI 试卷题目缺少有效题目 ID、题型或小问');
+        const askIds = new Set();
+        rows.push(`第 ${text(question.q_no)} 题 ${text(question.content)}`);
+        for (const [index, ask] of question.ask_list.entries()) {
+          const askId = Number(ask.ask_id ?? ask.id), display = Number(ask.display), score = Number(Array.isArray(ask.score) ? ask.score.reduce((sum, part) => sum + Number(part), 0) : ask.score);
+          if (!Number.isSafeInteger(askId) || askId <= 0 || askIds.has(askId) || !Number.isSafeInteger(display) || display < 1 || display > 7 || !Number.isFinite(score) || score < 0) throw new ApiError('AI 试卷小问标识、展示形式或分值无效');
+          askIds.add(askId);
+          rows.push(`  小问 ${index + 1} · ${text(ask.content)} · ${text(ask.score)} 分 · 答案 ${text(ask.answer ?? ask.right_ans_content)}`);
+        }
+      }
+    }
+    if (!groups.size) throw new ApiError('AI 试卷没有可编辑题组');
+    return rows;
+  }
+
+  async loadCurrentExamPaperFinishChapters(paper, book) {
+    if (!this.currentExamPaperSources.has(paper) || paper.status !== 'papering' || !Number.isSafeInteger(book?.id) || book.id <= 0 || !Number.isSafeInteger(book?.subjectId) || book.subject !== paper.subject) throw new ApiError('教材或组卷任务来源无效');
+    const data = await this.client.request('/tea/test/teaching/book/catalog/', { params: { book_id: book.id } });
+    const rows = checkedArray(data, 'catalog_list', '教材章节').filter(row => Number(row.is_node) === 0).map(row => ({
+      id: currentExamId(row.id, '章节'), name: examMarkingText(row.name), level: Number(row.level) || 0,
+    }));
+    if (!rows.length || new Set(rows.map(row => row.id)).size !== rows.length) throw new ApiError('教材没有有效且唯一的可关联叶子章节');
+    return rows;
+  }
+
+  async finishCurrentExamPaper(paper, book, chapters, isCurrent = () => true) {
+    if (!this.currentExamPaperSources.has(paper) || !paper.paperId || paper.status !== 'papering' || this.currentExamPaperFinishLocks.has(paper.paperId)) throw new ApiError('仅可完成本人已保存且正在组卷的试卷，或该试卷结果待核对');
+    if (!Number.isSafeInteger(book?.id) || !Number.isSafeInteger(book?.subjectId) || book.subject !== paper.subject || !Array.isArray(chapters) || !chapters.length) throw new ApiError('请先选择相符教材和至少一个章节');
+    const selected = [...new Map(chapters.map(row => [Number(row.id), { id: Number(row.id), name: String(row.name || '') }])).values()];
+    if (selected.length !== chapters.length || selected.some(row => !Number.isSafeInteger(row.id) || row.id <= 0 || !row.name)) throw new ApiError('章节选择无效或重复');
+    const paperId = paper.paperId;
+    this.currentExamPaperFinishLocks.add(paperId);
+    let posted = false, uncertain = false;
+    try {
+      const currentStage = currentExamId(await this.loadStage(), '学段');
+      const freshBooks = await this.client.request('/tea/test/teaching/book/', { params: { stage_id: currentStage } });
+      const freshBook = Array.isArray(freshBooks) && freshBooks.find(row => Number(row.id || row.book_id) === book.id && Number(row.subject_id) === book.subjectId && examMarkingText(row.subject_name) === paper.subject);
+      if (!isCurrent() || !freshBook) throw new ApiError('教材或任务上下文已变化，未提交');
+      const catalog = await this.client.request('/tea/test/teaching/book/catalog/', { params: { book_id: book.id } });
+      const available = new Map(checkedArray(catalog, 'catalog_list', '教材章节').filter(row => Number(row.is_node) === 0).map(row => [Number(row.id), examMarkingText(row.name)]));
+      if (selected.some(row => available.get(row.id) !== row.name)) throw new ApiError('章节列表已变化，未提交；请重新选择');
+      let fresh = null;
+      let page = 1;
+      let totalPages = 1;
+      while (page <= totalPages && page <= 100) {
+        const lists = await this.client.request('/exam/my_paper/list/', { params: { stage_id: currentStage, page, per_page: 10 } });
+        const records = lists?.data ?? lists;
+        const rows = Array.isArray(records) ? records : checkedArray(records, 'paper_list', '本人组卷任务');
+        const match = rows.find(row => Number(row.paper_id) === paperId && Number(row.exam_subject_id) === paper.subjectId);
+        if (match) { fresh = match; break; }
+        totalPages = Array.isArray(records) ? 1 : currentExamId(records.total_page ?? 1, '本人组卷任务总页数');
+        page += 1;
+      }
+      if (!fresh && page > 100 && totalPages > 100) throw new ApiError('本人组卷任务页数超过安全核验上限，未提交');
+      if (!fresh || fresh.status !== 'papering' || Number(fresh.paper_id) !== paperId || !isCurrent()) throw new ApiError('本人组卷任务状态已变化，未提交');
+      posted = true;
+      await this.client.request('/exam/my_paper/finished/', { body: { paper_id: paperId, c_ids: selected.map(row => row.id) } });
+      paper.status = 'done';
+      return true;
+    } catch (error) {
+      uncertain = posted && (!(error instanceof ApiError) || error.uncertain);
+      if (uncertain) throw new ApiError('完成组卷结果未知，本次会话已锁定该试卷，请到网页核对；不会自动重试', undefined, true);
+      throw error;
+    } finally {
+      if (!uncertain) this.currentExamPaperFinishLocks.delete(paperId);
+    }
+  }
+
+  async loadCurrentExamMarkingQuestions(task) {
+    if (!['tea', 'ai'].includes(task?.model)) throw new ApiError('请从本人阅卷任务选择试卷');
+    const data = await this.client.request('/exam/my_task/q_list/', { params: { paper_id: currentExamId(task.id, '试卷'), model: task.model } });
+    return examMarkingQuestions(examMarkingArray(data, '阅卷题目'), true);
+  }
+
+  async loadCurrentExamMarkingResponses(task, questions, question) {
+    if (!['tea', 'ai'].includes(task?.model) || !question || !questions.includes(question) || question.done >= question.total) throw new ApiError('请从当前任务选择仍有待批作答的题目');
+    const data = await this.client.request('/exam/my_task/detail/', { params: { paper_id: task.id, q_id: question.id } });
+    const rows = examMarkingArray(data, '阅卷作答');
+    if (rows.length > 20) throw new ApiError('单批阅卷作答不能超过 20 份');
+    const responses = uniqueCurrentExamRows(rows, row => {
+      if (Number(row?.paper_id) !== task.id || Number(row?.q_id) !== question.id || (row.q_info?.q_id != null && Number(row.q_info.q_id) !== question.id)) throw new ApiError('阅卷作答不属于当前试卷题目');
+      const scores = row.ask_scores;
+      if (scores != null && scores !== '' && (!Array.isArray(scores) || (scores.length && scores.length !== question.parts.length))) throw new ApiError('阅卷作答小问得分数量不符');
+      const rowParts = Array.isArray(row.q_info?.ask_list) ? row.q_info.ask_list : [];
+      const partScores = question.parts.map((part, index) => examScoreNumber(Object.hasOwn(row, 'ask_scores') ? scores?.[index] :
+        (part.id != null && rowParts.some(item => item?.ask_id != null) ? rowParts.find(item => Number(item?.ask_id) === Number(part.id)) : rowParts[index])?.stu_score));
+      return {
+        id: currentExamId(row.response_id, '作答'), studentId: currentExamId(row.stu_id, '学生'), image: examMarkingImage(row.answer_img),
+        score: examScoreNumber(row.stu_score ?? row.q_info?.stu_score) ?? (task.model === 'ai' ? examScoreNumber(row.ai_score) : null),
+        partScores, rule: question.rule || examMarkingText(row.rule),
+        aiBy: examMarkingText(row.ai_correct_res?.score_by), aiReason: examMarkingText(row.ai_correct_res?.reason),
+      };
+    });
+    for (const response of responses) this.examMarkingSources.set(response, { task, question });
+    return responses;
+  }
+
+  validateCurrentExamMarkingScores(question, values) {
+    const limits = question.parts.length ? question.parts.map(part => part.full) : [question.full];
+    if (!Number.isFinite(question.full) || question.full < 0 || limits.some(limit => !Number.isFinite(limit) || limit < 0)) throw new ApiError('题目满分不完整，不能评分');
+    if (!Array.isArray(values) || values.length !== limits.length) throw new ApiError(`请输入 ${limits.length} 个得分`);
+    const scores = values.map((value, index) => {
+      const score = examScoreNumber(value);
+      if (score === null || score < 0 || score > limits[index] || Math.abs(score * 10 - Math.round(score * 10)) > 1e-6) throw new ApiError(`第 ${index + 1} 项须为 0～${limits[index]} 分，最多一位小数`);
+      return score;
+    });
+    if (Math.round(scores.reduce((sum, score) => sum + score, 0) * 10) / 10 > question.full) throw new ApiError('得分合计超过题目满分');
+    return scores;
+  }
+
+  currentExamMarkingWriteState(task, question, response) {
+    const key = `${task.id}:${question.id}`;
+    if (this.examMarkingWriteLocks.has(key)) return 'locked';
+    if (response && this.examMarkingSubmitted.has(`${key}:${response.id}`)) return 'submitted';
+    return '';
+  }
+
+  async submitCurrentExamMarkingScores(task, question, drafts) {
+    if (!['tea', 'ai'].includes(task?.model) || !question || question.done >= question.total) throw new ApiError('当前题目不可提交评分');
+    const key = `${task.id}:${question.id}`;
+    if (this.examMarkingWriteLocks.has(key)) throw new ApiError('本题评分提交受锁定，请到网页核对');
+    if (!Array.isArray(drafts) || !drafts.length || drafts.length > 20) throw new ApiError('每批须提交 1～20 份评分');
+    const seen = new Set();
+    const items = drafts.map(({ response, scores }) => {
+      const source = this.examMarkingSources.get(response);
+      if (!source || source.task !== task || source.question !== question || seen.has(response.id) || this.currentExamMarkingWriteState(task, question, response)) throw new ApiError('评分不属于当前待批记录，或已提交');
+      seen.add(response.id);
+      return { response_id: response.id, stu_score: this.validateCurrentExamMarkingScores(question, scores) };
+    });
+    this.examMarkingWriteLocks.add(key);
+    const malformed = () => new ApiError('评分提交结果不完整，本次会话已锁定该题，请到网页核对', undefined, true);
+    try {
+      const data = await this.client.request('/exam/my_task/submit_batch/', { body: { paper_id: task.id, q_id: question.id, items } });
+      const result = data?.data ?? data;
+      const success = result?.success_num, changed = result?.changed_num;
+      if (!Number.isSafeInteger(success) || success < 0 || success > items.length || !Number.isSafeInteger(changed) || changed < 0 || changed > success) throw malformed();
+      const failures = new Map();
+      const failList = result.fail_list ?? [];
+      if (!Array.isArray(failList)) throw malformed();
+      for (const failure of failList) {
+        const index = failure?.response_id == null ? failure?.index : items.findIndex(item => item.response_id === Number(failure.response_id));
+        if (!Number.isSafeInteger(index) || index < 0 || index >= items.length || (failure.index != null && failure.index !== index) || failures.has(items[index].response_id)) throw malformed();
+        failures.set(items[index].response_id, examMarkingText(failure.reason || failure.message) || '服务端未保存本份评分');
+      }
+      if (success !== items.length - failures.size) throw malformed();
+      for (const item of items) if (!failures.has(item.response_id)) this.examMarkingSubmitted.add(`${key}:${item.response_id}`);
+      this.examMarkingWriteLocks.delete(key);
+      return { success, changed, failures };
+    } catch (error) {
+      if (error instanceof ApiError && !error.uncertain) this.examMarkingWriteLocks.delete(key);
+      else throw new ApiError('评分提交结果未知，本次会话已锁定该题，请到网页核对；不会自动重试', undefined, true);
+      throw error;
+    }
+  }
+
+  async loadCurrentExamVenueExportOptions(plan, mode) {
+    if (!['class', 'room'].includes(mode)) throw new ApiError('未知考场导出范围');
+    const data = await this.client.request('/exam/venue_plan/brief_info/', { params: { plan_id: currentExamId(plan?.id, '考场方案'), type: mode === 'class' ? 1 : 2 } });
+    return uniqueCurrentExamRows(checkedArray(data, 'data_list', '考场导出范围'), row => {
+      const id = String(row?.id ?? '');
+      if (!id.trim() || /[|\x00-\x1f\x7f]/.test(id)) throw new ApiError('考场导出范围 ID 无效');
+      return { id, name: String(row.name || ''), count: examScoreNumber(row.stu_num) };
+    });
+  }
+
+  async loadCurrentExamVenueDetail(plan, scope = null) {
+    const params = { plan_id: currentExamId(plan?.id, '考场方案') };
+    if (scope) {
+      const { mode, options, selected } = scope;
+      if (!['class', 'room'].includes(mode) || !selected?.size || [...selected].some(id => !options.some(row => row.id === id))) throw new ApiError('请从当前考场方案选择导出范围');
+      params[mode === 'class' ? 'class_ids' : 'rooms'] = [...selected].join('|');
+    }
+    const data = await this.client.request('/exam/venue_plan/detail/', { params });
+    const text = value => typeof value === 'string' || Number.isFinite(value) ? String(value) : '';
+    return checkedArray(data, 'venue_rooms_list', '考场方案详情').map((group, index) => ({
+      id: index, name: text(group?.name), count: examScoreNumber(group?.stu_num),
+      students: checkedArray(group, 'stu_list', '考场分组').map(row => ({
+        no: text(row?.no), name: text(row?.stu_name), className: text(row?.class_name), examNo: text(row?.exam_no), roomNo: text(row?.room_no), seatNo: text(row?.seat_no),
+      })),
+    }));
   }
 
   async loadExamScoreList({ stageId, page = 1, perPage = 10, gradeId = '', subjectId = '', startDate = '', endDate = '' } = {}) {
@@ -1828,7 +3467,7 @@ class FeatureStore {
     if (!validDate(startDate) || !validDate(endDate) || (startDate && endDate && startDate > endDate)) throw new ApiError('考试成绩日期范围无效');
     if (startDate) params.start_date = startDate;
     if (endDate) params.end_date = endDate;
-    const data = await this.client.request('/exam/score/list/', { apiHost: 'paper-api', params });
+    const data = await this.client.request('/exam/score/list/', { params });
     const result = data?.data && !Array.isArray(data.data) ? data.data : data;
     if (!result || !Array.isArray(result.exam_list)) throw new ApiError('考试成绩列表响应格式不符合预期');
     const examIds = new Set();
@@ -1852,7 +3491,7 @@ class FeatureStore {
     const id = Number(venuePlanId);
     if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('读取考试统计缺少有效考场方案');
     const loadClassType = async classType => {
-      const data = await this.client.request('/exam/score/venue_plan_cls/', { apiHost: 'paper-api', params: { venue_plan_id: id, class_type: classType } });
+      const data = await this.client.request('/exam/score/venue_plan_cls/', { params: { venue_plan_id: id, class_type: classType } });
       const rows = data && Object.hasOwn(data, 'data') ? data.data : data;
       if (!Array.isArray(rows)) throw new ApiError('考试统计班级列表响应格式不符合预期');
       const seen = new Set();
@@ -1868,13 +3507,68 @@ class FeatureStore {
     return this.examScoreClasses;
   }
 
+  async loadExamScoreAdminClassesForExport({ examId, examSubjectId, venuePlanId } = {}) {
+    const exam = currentExamId(examId, '考试');
+    const subject = currentExamId(examSubjectId, '考试科目');
+    const venue = currentExamId(venuePlanId, '考场方案');
+    const data = await this.client.request('/exam/score/make_admin_cls_list/', { params: { exam_id: exam } });
+    const rows = checkedArray(data, 'cls_list', '全科成绩行政班');
+    const seen = new Set();
+    const classes = rows.map(row => {
+      const id = currentExamId(row?.cls_id, '行政班');
+      if (seen.has(id)) throw new ApiError('全科成绩行政班重复');
+      seen.add(id);
+      return { id, name: String(row.cls_name || `班级 ${id}`), studentCount: Math.max(0, Number(row.stu_num) || 0) };
+    });
+    const source = Object.freeze({ examId: exam, examSubjectId: subject, venuePlanId: venue, classes: Object.freeze(classes) });
+    this.examScoreAdminClassSources.add(source);
+    return source;
+  }
+
+  async loadExamScoreAllSubjects(source, classIds = []) {
+    if (!source || !this.examScoreAdminClassSources.has(source)) throw new ApiError('请从当前考试成绩导出流程选择范围');
+    const selected = [...new Set(classIds.map(Number))];
+    if (!selected.length || selected.some(id => !source.classes.some(row => row.id === id))) throw new ApiError('请选择当前考试的行政班');
+    const data = await this.client.request('/exam/score/stu_subject_score/', { params: {
+      exam_subject_id: source.examSubjectId, venue_plan_id: source.venuePlanId, class_ids: selected.join('|'),
+    } });
+    if (!Array.isArray(data)) throw new ApiError('全科成绩响应格式不符合预期');
+    const classMap = new Map(source.classes.map(row => [row.id, row]));
+    const returned = new Map();
+    const subjectNames = new Map();
+    for (const item of data) {
+      const classId = currentExamId(item?.cls_id, '全科成绩行政班');
+      if (!selected.includes(classId) || returned.has(classId) || !Array.isArray(item.stu_list)) throw new ApiError('全科成绩包含所选范围外、重复或无效的班级');
+      const students = new Set();
+      const rows = item.stu_list.map(student => {
+        const studentId = currentExamId(student?.stu_id, '学生');
+        if (students.has(studentId) || !Array.isArray(student.subject_list)) throw new ApiError('全科成绩学生行无效');
+        students.add(studentId);
+        const scores = new Map();
+        for (const subject of student.subject_list) {
+          const subjectId = currentExamId(subject?.subject_id, '学科');
+          if (scores.has(subjectId)) throw new ApiError('学生全科成绩包含重复学科');
+          scores.set(subjectId, subject.score == null || subject.score === '' ? null : examScoreNumber(subject.score));
+          if (scores.get(subjectId) === null && subject.score != null && subject.score !== '') throw new ApiError('学生全科成绩分数无效');
+          if (!subjectNames.has(subjectId)) subjectNames.set(subjectId, String(subject.subject_name || `学科 ${subjectId}`));
+        }
+        return { studentId, name: String(student.stu_name || ''), examNo: String(student.exam_no ?? ''), total: student.score == null || student.score === '' ? null : examScoreNumber(student.score), scores };
+      });
+      returned.set(classId, { class: classMap.get(classId), rows });
+    }
+    return { source, classes: selected.map(id => returned.get(id) || { class: classMap.get(id), rows: [] }), subjects: [...subjectNames].map(([id, name]) => ({ id, name })) };
+  }
+
   async loadExamScoreReport({ examSubjectId, venuePlanId, classIds = [], tab = 'distribution' } = {}) {
     const subject = Number(examSubjectId), venue = Number(venuePlanId);
     const classes = [...new Set(classIds.map(Number))];
     if (![subject, venue].every(value => Number.isSafeInteger(value) && value > 0) || !classes.length || classes.some(value => !Number.isSafeInteger(value) || value <= 0)) throw new ApiError('读取考试统计缺少有效科目、考场方案或班级');
-    const route = { distribution: '/exam/score/class_score/', questions: '/exam/score/question_score_rate/', knowledge: '/exam/score/knowledge_score_rate/' }[tab];
+    const route = new Map([
+      ['distribution', '/exam/score/class_score/'], ['questions', '/exam/score/question_score_rate/'],
+      ['knowledge', '/exam/score/knowledge_score_rate/'], ['students', '/exam/score/student_score/'],
+    ]).get(tab);
     if (!route) throw new ApiError('未知考试统计类型');
-    const data = await this.client.request(route, { apiHost: 'paper-api', params: { exam_subject_id: subject, venue_plan_id: venue, class_ids: classes.join('|') } });
+    const data = await this.client.request(route, { params: { exam_subject_id: subject, venue_plan_id: venue, class_ids: classes.join('|') } });
     const result = data?.data && !Array.isArray(data.data) ? data.data : data;
     if (!result || typeof result !== 'object' || Array.isArray(result)) throw new ApiError('考试统计响应格式不符合预期');
     let report;
@@ -1898,7 +3592,7 @@ class FeatureStore {
         return { id, no: row.q_no ?? null, type: String(row.q_type_name || ''), score: row.score ?? null, average: row.avg_score ?? null, rate: row.score_rate ?? null };
       });
       report = { tab, averageRate: result.avg_score ?? null, lowestRate: result.low_score ?? null, lowestQuestionNo: result.low_score_q_no ?? null, rows };
-    } else {
+    } else if (tab === 'knowledge') {
       if (!Array.isArray(result.k_list)) throw new ApiError('知识点掌握率缺少 k_list');
       const seen = new Set();
       const rows = result.k_list.map(row => {
@@ -1908,9 +3602,51 @@ class FeatureStore {
         return { id, name: String(row.k_name || ''), rate: row.score_rate ?? null };
       });
       report = { tab, averageRate: result.cls_avg_score ?? null, below70: result.lt_70 ?? null, above85: result.gt_85 ?? null, rows };
+    } else {
+      const roster = Array.isArray(result.stu_list) ? result.stu_list : checkedArray(result, 'cls_list', '考试学生成绩');
+      const seen = new Set();
+      const rows = roster.map(row => {
+        const id = Number(row?.stu_id), classId = Number(row?.class_id);
+        if (![id, classId].every(value => Number.isSafeInteger(value) && value > 0) || seen.has(id)) throw new ApiError('考试学生成绩行字段无效');
+        seen.add(id);
+        const absent = row.is_absent === true;
+        return {
+          id, classId, className: String(row.class_name || ''), name: String(row.stu_name || ''), examNo: String(row.exam_no ?? ''),
+          total: absent ? null : examScoreNumber(row.stu_score), absent,
+          classRank: examScoreNumber(row.cls_rank), gradeRank: examScoreNumber(row.grade_rank),
+        };
+      });
+      report = { tab, examSubjectId: subject, venuePlanId: venue, rows, average: examScoreNumber(result.cls_avg_score), highest: examScoreNumber(result.high_score), notPassCount: examScoreNumber(result.not_pass_num) };
     }
     this.examScoreReport = report;
     return report;
+  }
+
+  async loadExamScoreStudentDetail(report, student) {
+    if (!report || report !== this.examScoreReport || report.tab !== 'students' || !student || !report.rows.includes(student)) throw new ApiError('请从当前考试成绩名单选择学生');
+    const data = await this.client.request('/exam/score/student_score_detail/', { params: {
+      exam_subject_id: report.examSubjectId, venue_plan_id: report.venuePlanId, stu_id: student.id,
+    } });
+    const result = data?.data && !Array.isArray(data.data) ? data.data : data;
+    const seen = new Set();
+    return checkedArray(result, 'q_list', '考试学生逐题成绩').map(question => {
+      const id = Number(question?.q_id);
+      if (!Number.isSafeInteger(id) || id <= 0 || seen.has(id)) throw new ApiError('考试学生逐题成绩行字段无效');
+      seen.add(id);
+      const scores = Array.isArray(question.stu_score) ? question.stu_score : [question.stu_score];
+      const parts = Array.isArray(question.ask_list) ? question.ask_list : Array.isArray(question.part_list) ? question.part_list : [];
+      const partScores = (parts.length ? parts.map((_, index) => scores[index]) : scores.length ? scores : [null]).map(examScoreNumber);
+      const initial = Array.isArray(question.init_score) ? question.init_score.map(examScoreNumber) : [];
+      const correction = question.correct && typeof question.correct === 'object' ? question.correct : {};
+      return {
+        id, no: examScoreNumber(question.q_no), type: String(question.q_type_name || ''), fullScore: examScoreNumber(question.score),
+        partScores, partFullScores: parts.map(part => examScoreNumber(part?.score ?? part?.full_score)),
+        total: partScores.every(Number.isFinite) ? Number(partScores.reduce((sum, score) => sum + score, 0).toFixed(6)) : null,
+        initialScore: initial.length && initial.every(Number.isFinite) ? Number(initial.reduce((sum, score) => sum + score, 0).toFixed(6)) : examScoreNumber(question.init_score),
+        model: String(correction.model || ''), firstTeacher: String(correction.first_correct_tea_name || ''), firstTime: String(correction.first_correct_time || ''),
+        lastTeacher: String(correction.update_tea_name || ''), lastTime: String(correction.update_time || ''), comment: String(correction.comment || ''),
+      };
+    });
   }
 
   async changeExamCorrector({ examId, classId } = {}) {
@@ -2310,6 +4046,43 @@ class FeatureStore {
     try {
       const result = await this.client.request('/tea/test/teaching/correction/ai/submit/', { body, writeIntent: true });
       this.aiCorrectionSubmittedStudents.add(key);
+      return result;
+    } catch (error) {
+      if (error?.uncertain) this.aiCorrectionWriteUncertain = true;
+      throw error;
+    } finally {
+      this.aiCorrectionWriteInFlight.delete(key);
+    }
+  }
+
+  async submitAiCorrectionBatch({ objectType, objectId, subjectId, classId = 0, stageId, questions } = {}) {
+    if (this.aiCorrectionWriteUncertain) throw new ApiError('上次 AI 批改结果未知，请到网页核对后再继续');
+    const type = Number(objectType), id = Number(objectId), subject = Number(subjectId), stage = Number(stageId);
+    if (![1, 2].includes(type) || ![id, subject, stage].every(value => Number.isSafeInteger(value) && value > 0) || !Array.isArray(questions) || !questions.length) throw new ApiError('AI 批量批改缺少有效对象或题目');
+    const seenQuestions = new Set();
+    const qList = questions.map(item => {
+      const qId = Number(item?.question?.q_id), askId = Number(item?.ask?.ask_id), standard = Number(item?.standardId), qType = Number(item?.questionTypeId);
+      const key = `${qId}:${askId}`;
+      if (![qId, askId, standard, qType].every(value => Number.isSafeInteger(value) && value > 0) || seenQuestions.has(key) || !Array.isArray(item.students) || !item.students.length) throw new ApiError('AI 批量批改题目、小问、标准或学生选择无效');
+      seenQuestions.add(key);
+      const students = new Set();
+      const stuList = item.students.map(student => {
+        const stuId = Number(student?.stu_id), detailId = Number(student?.detail_id);
+        if (![stuId, detailId].every(value => Number.isSafeInteger(value) && value > 0) || students.has(`${stuId}:${detailId}`) || Number(student.correct_status) !== 2 && Number(student.current_status) !== 2 || Number(student.current_status) === 3 || Number(student.current_status) === 4 || Number(student.back_status) === 1) throw new ApiError('AI 批量批改包含无效、重复、已完成或已退回学生');
+        students.add(`${stuId}:${detailId}`);
+        return { stu_id: stuId, detail_id: detailId };
+      });
+      return { q_id: qId, ask_id: askId, stu_list: stuList, std_id: standard, q_type_id: qType };
+    });
+    const key = `${type}:${id}:${Number(classId) || 0}:${qList.map(item => `${item.q_id}:${item.ask_id}:${item.stu_list.map(student => `${student.stu_id}:${student.detail_id}`).join(',')}`).join('|')}`;
+    if (this.aiCorrectionSubmittedBatches.has(key)) throw new ApiError('该 AI 批量任务已提交，请重新读取并核对');
+    if (this.aiCorrectionWriteInFlight.has(key)) throw new ApiError('该 AI 批量任务正在提交，请勿重复确认');
+    this.aiCorrectionWriteInFlight.add(key);
+    try {
+      const result = await this.client.request('/tea/test/teaching/correction/ai/submit/', { body: {
+        subject_id: subject, object_id: id, object_type: type, q_list: qList, class_id: Number(classId) || 0, stage_id: stage,
+      }, writeIntent: true });
+      this.aiCorrectionSubmittedBatches.add(key);
       return result;
     } catch (error) {
       if (error?.uncertain) this.aiCorrectionWriteUncertain = true;
@@ -4041,6 +5814,8 @@ class FeatureStore {
       });
       this.paperSavedQuestions.add(key);
       this.paperParseResultWriteUncertain = false;
+      this.paperSavedQuestionIndexes.add(key);
+      question.ai_status = 'saved';
       return data;
     } catch (error) {
       if (error?.uncertain) this.paperParseResultWriteUncertain = true;
@@ -4062,6 +5837,80 @@ class FeatureStore {
       return data;
     } catch (error) {
       if (error?.uncertain) this.paperVerifyAllUncertain = true;
+      throw error;
+    }
+  }
+
+  async submitPaperParseVerification(taskId, parseResult) {
+    const id = Number(taskId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('解析校验提交缺少有效 task_id');
+    if (!parseResult || parseResult.status !== 'pending_upload' || !Array.isArray(parseResult.parse_result)) throw new ApiError('仅 pending_upload 且含题目列表的解析结果可提交校验');
+    const questions = parseResult.parse_result;
+    if (!questions.length) throw new ApiError('解析结果没有可校验题目');
+    if (questions.some(question => !['verified', '校验通过'].includes(String(question?.status ?? '待校验')))) {
+      throw new ApiError('请先校验所有题目，存在未校验题目');
+    }
+    const payload = { task_id: id, questions: questions.map(question => ({ question_index: Number(question.id) })) };
+    if (payload.questions.some(question => !Number.isSafeInteger(question.question_index) || question.question_index < 0)) throw new ApiError('解析题目缺少有效索引');
+    if (this.paperParseVerifySubmitLocks.has(id)) throw new ApiError('该解析任务的校验结果已提交，请刷新核对');
+    this.paperParseVerifySubmitLocks.add(id);
+    try {
+      return await this.client.request('/api/question-parse', { apiHost: 'paper', context: await this.loadPaperContext(), body: payload });
+    } catch (error) {
+      if (error?.uncertain) this.paperParseVerifySubmitUncertain = true;
+      throw error;
+    }
+  }
+
+  async uploadPaperParsedQuestions(taskId, parseResult, { stageId, subjectId, isCurrent = () => true } = {}) {
+    const id = Number(taskId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('解析题库入库缺少有效 task_id');
+    if (!parseResult || parseResult.status !== 'pending_upload' || !Array.isArray(parseResult.parse_result)) throw new ApiError('仅 pending_upload 的解析结果可上传题库');
+    const stage = Number(stageId), subject = Number(subjectId);
+    if (![1, 2, 3].includes(stage) || !Number.isSafeInteger(subject) || subject <= 0) throw new ApiError('解析题库入库缺少有效学段或学科');
+    const saved = parseResult.parse_result.filter(question => question?.ai_status === 'saved');
+    const unsaved = parseResult.parse_result.filter(question => question?.ai_status !== 'saved');
+    if (!saved.length) throw new ApiError('没有已保存的解析题目可上传题库');
+    if (unsaved.length) throw new ApiError(`尚有 ${unsaved.length} 道解析题目未保存；网页会丢弃未保存题目，TUI 要求先逐题保存`);
+    let qList;
+    try { qList = buildBulkAddQuestions(saved); }
+    catch (error) { throw new ApiError(error.message); }
+    if (this.paperBulkUploadLocks.has(id)) throw new ApiError('该解析任务已提交题库入库，请到网页核对');
+    this.paperBulkUploadLocks.add(id);
+    this.paperBulkUploadUncertain = true;
+    try {
+      const result = await this.client.request('/question/bulk_add/', {
+        apiHost: 'material', context: { stage_id: stage, subject_id: subject }, body: { q_list: qList },
+      });
+      if (!isCurrent()) throw new ApiError('页面已切换；题库入库结果未知，请到网页核对');
+      if (!isObjectValue(result) || !Array.isArray(result.q_list)) throw new ApiError('题库入库响应缺少 q_list，结果未知');
+      this.paperBulkUploadUncertain = false;
+      this.paperBulkUploadedTasks.add(id);
+      return result.q_list;
+    } catch (error) {
+      if (error instanceof ApiError && !error.uncertain && /结果未知/.test(error.message)) throw error;
+      this.paperBulkUploadUncertain = true;
+      throw error;
+    }
+  }
+
+  async completePaperParseUpload(taskId, { isCurrent = () => true } = {}) {
+    const id = Number(taskId);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('解析完成缺少有效 task_id');
+    if (this.paperUploadCompleteUncertain) throw new ApiError('上次解析完成结果未知，请到网页核对后再继续');
+    if (!this.paperBulkUploadedTasks.has(id)) throw new ApiError('题目尚未完成题库入库，不能提交解析完成');
+    if (this.paperUploadCompleteTasks.has(id)) throw new ApiError('该解析任务已完成，请勿重复提交');
+    this.paperUploadCompleteTasks.add(id);
+    this.paperUploadCompleteUncertain = true;
+    try {
+      const result = await this.client.request('/api/extract/upload-complete', {
+        apiHost: 'paper', context: await this.loadPaperContext(), body: { task_id: id },
+      });
+      if (!isCurrent()) throw new ApiError('页面已切换；解析完成结果未知，请到网页核对');
+      this.paperUploadCompleteUncertain = false;
+      return result;
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.uncertain) this.paperUploadCompleteUncertain = true;
       throw error;
     }
   }
@@ -4310,8 +6159,9 @@ class FeatureStore {
   async loadOnlineStudents(lessonId) {
     if (!lessonId) throw new ApiError('课堂信息中缺少课堂 ID');
     const data = await this.client.request('/tea/test/inlesson/online/stu/list/', { params: { lesson_id: lessonId } });
-    this.onlineStudents = checkedArray(data, 'stu_list', '在线学生列表');
-    return this.onlineStudents;
+    const students = checkedArray(data, 'stu_list', '在线学生列表');
+    if (!this.classroomWorkspace || Number(this.classroomInfo?.lesson_id) === Number(lessonId)) this.onlineStudents = students;
+    return students;
   }
 
   // 查看结果：网页 handouts_result 先 GET_HANDOUT_CLS 取已发送班级，
@@ -4476,7 +6326,7 @@ class FeatureStore {
 
   async loadSchoolPermissions() {
     const data = await this.client.request('/base/get_school_permisions/', { publicApi: true });
-    const permissionData = Array.isArray(data) ? data[1] : data;
+    const permissionData = data?.[1] ?? data;
     if (!Array.isArray(permissionData?.modules) || permissionData.modules.some(item => !item || item.module_id == null || item.is_open == null)) throw new ApiError('学校模块权限响应缺少 modules/module_id/is_open');
     this.schoolPermissions = permissionData.modules;
     return this.schoolPermissions;
@@ -4545,4 +6395,4 @@ class FeatureStore {
   }
 }
 
-module.exports = { FeatureStore };
+module.exports = { FeatureStore, buildCurrentExamMakePaperPayload, buildCurrentExamEditorDraft, currentExamId };

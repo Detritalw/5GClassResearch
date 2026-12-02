@@ -19,10 +19,16 @@ test('mouse parser handles split reports, release, wheel and keyboard isolation'
   let keyboard = '';
   input.keyboard.on('data', data => { keyboard += data; });
   source.write('\x1b[<0;');
-  source.write('10;12M\x1b[<0;10;12m\x1b[<64;8;9M');
+  source.write('10;12M\x1b[<32;11;13M\x1b[<0;12;14m\x1b[<64;8;9M');
   source.write('\x1b[<65;8;9M\x1b[<32;8;9M\x1b[<2;8;9M');
   source.write('s12\r\x1b[A');
-  assert.deepEqual(events, [{ x: 9, y: 11, action: 'click' }, { x: 7, y: 8, action: 'up' }, { x: 7, y: 8, action: 'down' }]);
+  assert.deepEqual(events, [
+    { x: 9, y: 11, action: 'click' },
+    { x: 10, y: 12, action: 'move', button: 0 },
+    { x: 11, y: 13, action: 'up' },
+    { x: 7, y: 8, action: 'up' },
+    { x: 7, y: 8, action: 'down' },
+  ]);
   assert.equal(keyboard, 's12\r\x1b[A');
   source.write('\x1b');
   await new Promise(resolve => setTimeout(resolve, 300));

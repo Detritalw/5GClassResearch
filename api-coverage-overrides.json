@@ -20,8 +20,8 @@
     "reason": "项目源代码直接请求路由 /public/catalog/search/；仅说明存在代码入口，不代表已做线上验收。"
   },
   "KNOWLEDGE_DJG_INDEX": {
-    "status": "blocked",
-    "reason": "仅有题库编辑器知识点弹窗调用证据；当前 TUI 未实现对应题库编辑器且没有该请求入口，学情分析图谱是不同接口与用途，不算覆盖。"
+    "status": "implemented",
+    "reason": "完整题目编辑器知识点弹窗 POST ktzyapi /knowledge/dlg/index/：按网页发送 all/cur_page/per_page/press_id/grade_id/volume_id/c_id/content，高中分支 grade_id=12、volume_id 为空并携带 book_id；附带 stage_id/subject_id 上下文，校验 object_list/count 与知识点 ID/名称，支持分页、搜索及当前草稿勾选回显。"
   },
   "BOOK_GRAPH": {
     "status": "implemented",
@@ -36,8 +36,8 @@
     "reason": "项目源代码直接请求路由 /config/ability/subject/list/；仅说明存在代码入口，不代表已做线上验收。"
   },
   "QUESTION_EDIT": {
-    "status": "blocked",
-    "reason": "公开 bundle 显示此写入依赖完整题目表单（题干、小问/选项、知识点、题型及图片区域）；当前 TUI 无完整编辑器且没有请求入口，不以部分字段编辑替代。"
+    "status": "implemented",
+    "reason": "报错资源详情 E 打开完整题目编辑器：从 /question/preview/ 按当前 stage_id/subject_id 读入无损题目对象，逐字段编辑保留数字/布尔类型、未知顶层及嵌套字段；保存前校验完整表单和知识点，按网页发送 /question/edit/，先检查版本、完成后回读比对，未知结果锁定。"
   },
   "QUESTION_PREVIEW": {
     "status": "implemented",
@@ -68,12 +68,12 @@
     "reason": "项目源代码直接请求路由 /material/transcode/delete/；仅说明存在代码入口，不代表已做线上验收。"
   },
   "QUESTION_K_CHECK": {
-    "status": "blocked",
-    "reason": "公开 bundle 显示此调用属于题库编辑器的章节知识点校验；当前 TUI 无对应编辑器或调用入口，不能脱离该表单单独构造写请求。"
+    "status": "implemented",
+    "reason": "完整题目编辑器按网页把整题 qk_list 与各小问 ak_list 绑定项附加 qk/ask-N key，使用当前上下文 POST /question/k/check/；目标 c_id 来自题目，响应 k_ids 按目标回填。保存前再次调用知识点校验，防止使用过期选项。"
   },
   "QUESTION_BULK_ADD": {
-    "status": "blocked",
-    "reason": "公开 bundle 仅在完整编辑器生成并确认 saved 题目后批量入库；当前 TUI 缺少题目字段编辑、图片 spans/q_points 编辑和完整校验工作流，不开放孤立入库请求。"
+    "status": "implemented",
+    "reason": "解析向导在全部题目逐题保存后，仅投影网页 q_list 字段 POST ktzyapi /question/bulk_add/，附带当前 stage_id/subject_id；要求状态 pending_upload、每题 ai_status=saved，拒绝未保存题和重复题，校验响应 q_list，未知结果锁定不重试。"
   },
   "HOME": {
     "status": "blocked",
@@ -784,8 +784,8 @@
     "reason": "项目源代码直接请求路由 /tea/study/history/questions/；仅说明存在代码入口，不代表已做线上验收。"
   },
   "STUDY_HISTORY_EXPORT": {
-    "status": "blocked",
-    "reason": "网页历年报告导出由浏览器端生成；TUI 的 JSON 预览不是文件导出等价功能，当前没有导出文件实现，不标记 covered。"
+    "status": "covered",
+    "reason": "网页在客户端生成 XLSX；TUI 已支持学生总览、学习目标与知识图谱本地 XLSX 导出，不请求独立旧常量路由。"
   },
   "STUDY_HISTORY_BOOK_OPTIONS": {
     "status": "implemented",
@@ -1005,7 +1005,7 @@
   },
   "PUBLIC_GET_MQTT_TOKEN": {
     "status": "blocked",
-    "reason": "HAR H1/H2/H3 已实测 GET HTTP 200，响应含 mqtt_host/mqtt_host_ip/mqtt_timeout/mqtt_keepalive/mqtt_topic/mqtt_user/mqtt_password/mqtt_group_id；公开 MQTT 组件 startMqtt() 后接 Paho 连接和订阅。HAR 虽有 WebSocket 101 升级但无帧数据，TUI 缺少消息 schema/课堂 MQTT 父流程，故不能把取令牌单独当作完整功能或开放控制。"
+    "reason": "HAR H1/H2/H3 已实测 GET HTTP 200，响应含 mqtt_host/mqtt_host_ip/mqtt_timeout/mqtt_keepalive/mqtt_topic/mqtt_user/mqtt_password/mqtt_group_id；当前公开 bundle 的专用大屏 Mqtt 组件以 mqtt_group_id@@@d=<login_time>&&u=<user_id>&&d_type=6 建立 MQTT v4 非 TLS WebSocket 客户端，订阅 KT_TEST/<user_id>（QoS 0），消息按 JSON 的 message_uuid 去重并以 validity_time 与本地请求时间比较。HAR 无帧数据；静态代码未给出课堂消息分发、状态更新及可信大屏客户端标识来源，不能把大屏主题/身份移植成教师 TUI 功能或开放控制。"
   },
   "PUBLIC_SEND_SMS": {
     "status": "blocked",
@@ -1296,7 +1296,7 @@
     "reason": "项目源代码直接请求路由 /api/extract/parse-result；仅说明存在代码入口，不代表已做线上验收。"
   },
   "PARSE_EXTRACT_UPLOAD_COMPLETE": {
-    "status": "blocked",
-    "reason": "网页仅在题目全部完成校验、题库登记及附件上传的解析向导末端调用；TUI 未实现前置完整工作流，不提供独立调用入口。"
+    "status": "implemented",
+    "reason": "解析向导按 K 全题校验 → S 逐题保存 → U 题库入库 → C 完成的顺序执行；仅题库入库成功后 POST papercut /api/extract/upload-complete {task_id}，未知结果和已完成任务均锁定，不提供可跳过前置步骤的孤立入口。"
   }
 }

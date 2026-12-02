@@ -1287,6 +1287,7 @@ test('AI correction history is read-only, uses verified object context, and stay
   const app = new App(f.store);
   await setupBrowse(app);
   app.live = true;
+  app.features.loadStage = async () => 2;
   await app.openCorrection(TASK, 'task');
   await app.handleCorrectionView('g');
   const request = f.requests.find(item => item.url.pathname === '/tea/test/teaching/correction/ai/record/');
@@ -1411,6 +1412,40 @@ test('single-student AI correction submit uses the web payload and blocks duplic
   await assert.rejects(guarded.submitAiCorrectionStudent({ ...params, questionTypeId: 0 }), /缺少有效/);
 });
 
+test('batch AI correction uses the captured multi-student payload and validates every selected row', async () => {
+  const calls = [];
+  const features = new FeatureStore({ request: async (path, options) => { calls.push({ path, options }); return {}; } });
+  const params = { objectType: 2, objectId: 428759, subjectId: 3, classId: 39834, stageId: 2, questions: [{
+    question: { q_id: 1 }, ask: { ask_id: 11 }, standardId: 31, questionTypeId: 4,
+    students: [{ stu_id: 101, detail_id: 87, correct_status: 2 }, { stu_id: 102, detail_id: 88, current_status: 2 }],
+  }] };
+  await features.submitAiCorrectionBatch(params);
+  assert.equal(calls[0].path, '/tea/test/teaching/correction/ai/submit/');
+  assert.deepEqual(calls[0].options.body, {
+    subject_id: 3, object_id: 428759, object_type: 2,
+    q_list: [{ q_id: 1, ask_id: 11, stu_list: [{ stu_id: 101, detail_id: 87 }, { stu_id: 102, detail_id: 88 }], std_id: 31, q_type_id: 4 }],
+    class_id: 39834, stage_id: 2,
+  });
+  await assert.rejects(features.submitAiCorrectionBatch(params), /已提交/);
+  await assert.rejects(features.submitAiCorrectionBatch({ ...params, questions: [{ ...params.questions[0], students: [{ stu_id: 103, detail_id: 89, correct_status: 1 }] }] }), /无效、重复、已完成或已退回/);
+  await assert.rejects(features.submitAiCorrectionBatch({ ...params, questions: [{ ...params.questions[0], students: [{ stu_id: 101, detail_id: 87, correct_status: 2 }, { stu_id: 101, detail_id: 87, correct_status: 2 }] }] }), /无效、重复/);
+  assert.equal(calls.length, 1);
+});
+
+test('batch AI correction locks unknown outcomes and concurrent duplicates', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let calls = 0;
+  const features = new FeatureStore({ request: async () => { calls++; await gate; const error = new Error('timeout'); error.uncertain = true; throw error; } });
+  const params = { objectType: 1, objectId: 7, subjectId: 3, classId: 4, stageId: 2, questions: [{ question: { q_id: 1 }, ask: { ask_id: 2 }, standardId: 8, questionTypeId: 9, students: [{ stu_id: 5, detail_id: 6, current_status: 2 }] }] };
+  const first = features.submitAiCorrectionBatch(params);
+  await assert.rejects(features.submitAiCorrectionBatch(params), /正在提交/);
+  release();
+  await assert.rejects(first, /timeout/);
+  await assert.rejects(features.submitAiCorrectionBatch(params), /结果未知/);
+  assert.equal(calls, 1);
+});
+
 test('AI correction writes reject concurrent duplicate submissions before a second request starts', async () => {
   let release;
   let calls = 0;
@@ -1525,6 +1560,65 @@ test('AI correction candidates support explicit confirmed single-student submiss
   assert.equal(f.requests.filter(item => item.url.pathname === '/tea/test/teaching/correction/ai/q_list/').length, 2);
   await app.handleCorrectionView('', { name: 'escape' });
   assert.equal(app.correctionView.aiCandidates, null);
+});
+
+test('AI correction batch selection is scoped to one question and revalidates before confirmed write', async () => {
+  const f = fixture();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await setupBrowse(app);
+  app.live = true;
+  app.features.loadStage = async () => 2;
+  await app.openCorrection(TASK, 'task');
+  await app.handleCorrectionView('A');
+  const view = app.correctionView;
+  const flat = view.aiCandidates.flatMap(question => question.correct_list.flatMap(group => group.stu_list.map(student => ({ question, group, student }))));
+  const first = flat.find(item => item.question.q_id === 1 && Number(item.group.correct_status) === 0);
+  const second = flat.find(item => item.question.q_id === 1 && Number(item.group.correct_status) === 0 && item.student.stu_id !== first.student.stu_id);
+  assert.ok(first && second);
+  view.aiCandidateScroll = flat.indexOf(first);
+  await app.handleCorrectionView(' ');
+  view.aiCandidateScroll = flat.indexOf(second);
+  await app.handleCorrectionView(' ');
+  await app.handleCorrectionView('m');
+  assert.equal(app.confirmAction.type, 'ai-correction-batch');
+  assert.match(app.message, /2 名学生/);
+  await app.handle('n');
+  assert.equal(f.requests.some(item => item.url.pathname === '/tea/test/teaching/correction/ai/submit/'), false);
+  view.aiCandidateScroll = flat.indexOf(first);
+  await app.handleCorrectionView(' ');
+  view.aiCandidateScroll = flat.indexOf(second);
+  await app.handleCorrectionView(' ');
+  await app.handleCorrectionView('m');
+  await app.handle('y');
+  const submit = f.requests.find(item => item.url.pathname === '/tea/test/teaching/correction/ai/submit/');
+  assert.ok(submit, app.message);
+  assert.deepEqual(JSON.parse(submit.options.body).q_list, [{ q_id: 1, ask_id: 11, stu_list: [{ stu_id: 101, detail_id: 87 }, { stu_id: 102, detail_id: 88 }], std_id: 31, q_type_id: 8 }]);
+});
+
+test('AI batch correction refreshes candidates before write and refuses changed statuses', async () => {
+  const f = fixture();
+  await f.store.initialize();
+  const app = new App(f.store);
+  await setupBrowse(app);
+  app.live = true;
+  app.features.loadStage = async () => 2;
+  await app.openCorrection(TASK, 'task');
+  await app.handleCorrectionView('A');
+  const view = app.correctionView;
+  const flat = view.aiCandidates.flatMap(question => question.correct_list.flatMap(group => group.stu_list.map(student => ({ question, group, student }))));
+  const row = flat.find(item => item.question.q_id === 1 && item.group.correct_status === 0);
+  view.aiCandidateScroll = flat.indexOf(row);
+  await app.handleCorrectionView(' ');
+  await app.handleCorrectionView('m');
+  const endpoint = '/tea/test/teaching/correction/ai/q_list/';
+  const originalRequest = f.client.request.bind(f.client);
+  f.client.request = async (path, options) => path === endpoint
+    ? { subject_id: 3, q_list: [{ q_id: 1, q_no: 1, q_type_id: 8, q_type_name: '选择题', ask_list: [{ ask_id: 11 }], correct_list: [{ correct_status: 1, stu_list: [] }] }], standard_list: [{ name: '选择题', model_list: [{ id: 31, name: '基础标准' }] }] }
+    : originalRequest(path, options);
+  await app.handle('y');
+  assert.equal(f.requests.some(item => item.url.pathname === '/tea/test/teaching/correction/ai/submit/'), false);
+  assert.match(app.message, /状态已变化/);
 });
 
 test('task correction view reads answers and supports confirmed per-student grading', async () => {

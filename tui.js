@@ -5,6 +5,11 @@
 const readline = require('node:readline');
 const http = require('node:http');
 const WebSocket = require('ws');
+const { ExamScannerClient, decodeScanImage } = require('./exam-scanner');
+const { mkdtemp, writeFile, rm } = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { loadIntakeBatches, saveIntakeBatch, removePendingIntakeBatch } = require('./exam-intake-store');
 const { parseSafeExternalUrl } = require('./safe-url');
 const { execFile } = require('node:child_process');
 const { render, clip } = require('./ui');
@@ -13,7 +18,15 @@ const { authenticate } = require('./login');
 const sessionStore = require('./session-store');
 const { loadSession, saveSession, clearSession, loadAccounts, saveAccount, activateAccount, removeAccount } = sessionStore;
 const apiCatalog = require('./api-catalog.json').entries;
-const { FeatureStore } = require('./features');
+const { FeatureStore, buildCurrentExamMakePaperPayload } = require('./features');
+const {
+  EDITOR_FIELDS, fieldInputValue, parseEditorField, questionEditorEntries, toggleKnowledge,
+  updateKnowledgeSelection, validateQuestionDraft,
+} = require('./question-editor');
+const { buildAnswerSheetDraft, buildAnswerSheetPayload, optionsFromDraft } = require('./answer-sheet');
+const { createHash } = require('node:crypto');
+const { saveStudyHistoryExport } = require('./study-history-export');
+const { saveExamVenueWorkbook, saveExamAllSubjectsWorkbook, validateWorkbookPath } = require('./local-workbook');
 const { BOOK_ASSISTANT_IDS, UNSUPPORTED_ASSISTANT_IDS } = require('./ai-stream');
 const { RecordedUploadTask, uploadStatePath } = require('./recorded-task');
 const { mouseInput, ENABLE_MOUSE, DISABLE_MOUSE } = require('./mouse');
@@ -98,7 +111,10 @@ class App {
     this.classroomPollBusy = false;
     this.classroomDrawPage = 1;
     this.classroomDraw = null;
+    this.classroomDrawDrafts = new Map();
+    this.classroomDrawPointer = null;
     this.classroomPhotoPathInput = null;
+    this.classroomStudentMessages = null;
     this.classroomScoreSelection = new Set();
     this.classroomQuickDetail = false;
     this.classroomRankDescending = true;
@@ -208,6 +224,7 @@ class App {
     this.resourceKeyword = '';
     this.resourceKeywordInput = null;
     this.resourceDetail = null;
+    this.questionEditor = null;
     this.resourceCopyPicker = null;
     this.materialAddFlow = null;
     this.bookAssistantContextPicker = null;
@@ -249,6 +266,9 @@ class App {
     this.paperScannerSession = null;
     this.paperScannerUncertain = false;
     this.paperScannerWebSocketFactory = (url, options) => new WebSocket(url, options);
+    this.examScannerFactory = options => new ExamScannerClient({ WebSocketImpl: WebSocket, ...options });
+    this.examScanner = null;
+    this.examScan = null;
     this.paperScannerProbe = (url = 'http://localhost:9000') => new Promise(resolve => {
       let settled = false;
       const finish = value => { if (settled) return; settled = true; resolve(value); };
@@ -296,6 +316,7 @@ class App {
     this.examScoreEndDate = '';
     this.examScoreDateInput = null;
     this.examScoreReportView = null;
+    this.currentExamFrames = [];
     this.examDetail = null;
     this.examCorrectorPicker = null;
     // 作业/考试结果：按班级查看学生成绩，q 切题目正确率。
@@ -422,6 +443,8 @@ class App {
     this.studyHistoryGraph = null;
     this.studyHistoryClassKnowledge = [];
     this.studyHistoryQuestions = null;
+    this.studyHistoryExportSnapshot = null;
+    this.studyHistoryExportInput = null;
     // 课堂录播：网页 ClassroomRecording，scope public/mine 两档，mine 另带评课与转码筛选。
     this.recordedPage = 1;
     this.recordedPerPage = 20;
@@ -503,6 +526,8 @@ class App {
   // 切换账号后整体重装会话：新的 ApiClient 已通过 tea/info 校验，这里替换数据源并清空页面状态。
   installSession(store, info, uid) {
     this.stopClassroomPolling();
+    this.studyHistoryExportSnapshot = null;
+    this.studyHistoryExportInput = null;
     this.store = store;
     this.live = true;
     this.features = new FeatureStore(store.client);
@@ -576,7 +601,7 @@ class App {
     }
     if (str === 'p') return this.operation(async () => {
       const permissions = await this.features.loadSchoolPermissions();
-      this.schoolPermissionView = { rows: permissions.map(item => ({ moduleId: item.module_id, isOpen: item.is_open })), offset: 0 };
+      this.schoolPermissionView = { rows: permissions.map(item => ({ moduleId: item.module_id, name: typeof item.module_name === 'string' ? item.module_name.trim() : '', isOpen: item.is_open })), offset: 0 };
       this.message = `读取到 ${permissions.length} 项学校模块授权 · 按 b 返回`;
     });
     if (key.name === 'return' || key.name === 'enter') {
@@ -692,6 +717,30 @@ class App {
   }
 
   mouse(event) {
+    if (this.page === 'features' && this.featurePage === 'classroom' && this.classroomView === 'handout-detail') {
+      const drawHit = (this.hits || []).slice().reverse().find(row => row.action === 'classroom-draw-canvas' && event.x >= row.x && event.x < row.x + row.w && event.y >= row.y && event.y < row.y + row.h);
+      if (event.action === 'click' && (event.button === undefined || event.button === 0) && drawHit) {
+        const point = this.classroomDrawPoint(event.x, event.y, drawHit);
+        const draft = this.classroomDrawDraft(drawHit.data.page);
+        const stroke = [{ ...point, w: 2195, h: 1235, c: '#ff0000', s: 5, t_1: 0, t_2: 0, t_3: 0, t_4: 0 }];
+        draft.push(stroke);
+        this.classroomDrawPointer = { page: drawHit.data.page, stroke };
+        this.message = `本地批注草稿 · ${drawHit.data.page} · u 撤销 · 不会自动保存`;
+        return true;
+      }
+      if (event.action === 'move' && this.classroomDrawPointer) {
+        const pointer = this.classroomDrawPointer;
+        const targetHit = drawHit || (this.hits || []).find(row => row.action === 'classroom-draw-canvas' && row.data.page === pointer.page);
+        if (targetHit?.data.page === pointer.page) {
+          const point = this.classroomDrawPoint(event.x, event.y, targetHit);
+          const previous = pointer.stroke.at(-1);
+          if (previous.x !== point.x || previous.y !== point.y) pointer.stroke.push({ ...point, w: 2195, h: 1235, c: '', s: 0, t_1: 0, t_2: 0, t_3: 0, t_4: 0 });
+          this.onChange();
+        }
+        return true;
+      }
+      if (event.action === 'up') { this.classroomDrawPointer = null; return true; }
+    }
     // 账号面板在任何页面之上：先匹配其命中区，再走页面路由。
     if (this.accountPicker) {
       if (event.action !== 'click') return true;
@@ -712,6 +761,8 @@ class App {
     }
     if (this.page === 'browse') {
       if (this.busy) return true;
+      if (this.currentExamModal()) return true;
+      if (this.studyHistoryExportInput) return true;
       if (this.confirmAction) {
         if (event.action !== 'click') return true;
         const actionHit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
@@ -722,6 +773,8 @@ class App {
       if (event.action !== 'click') return true;
       const hit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
       if (hit?.action === 'browse-tab') {
+        this.examScoreReportView = null;
+        this.currentExamFrames = [];
         this.browsePage = hit.data;
         this.assistantHistoryView = null;
         if (hit.data === 'resources' && !this.live) { this.message = '资源广场仅能连接真实 API'; this.browsePage = 'handouts'; return true; }
@@ -1047,7 +1100,11 @@ class App {
       if (hit?.action === 'moral-eval-class-row' && this.moralEvaluateDetail) { this.moralEvaluateDetail.index = hit.data; return true; }
       if (hit?.action === 'moral-export-row' && this.moralEvaluateExport) { this.moralEvaluateExport.index = hit.data; return true; }
       if (hit?.action === 'browse-row') { if (this.rosterTool) { if (this.rosterTool.importPicker) this.rosterTool.importPicker[this.rosterTool.importPicker.field === 'grade' ? 'gradeIndex' : 'classIndex'] = hit.data; else this.rosterTool.index = hit.data; } else this.browseIndex = hit.data; if (!this.rosterTool && this.browsePage === 'lesson-analysis' && !this.browseOverlayOpen) return this.openLessonAnalysisReport(this.browseRows[hit.data]); if (!this.rosterTool && ['resources', 'paper-tasks'].includes(this.browsePage)) return this.handleBrowse('', { name: 'return' }); }
-      if (hit?.action === 'browse-back') { this.page = 'score'; this.message = '返回学生评分'; }
+      if (hit?.action === 'browse-back') {
+        if (this.browsePage === 'exam-scores' && this.examScoreReportView) return this.handleBrowse('b');
+        if (this.browsePage === 'current-exams') return this.handleCurrentExam('b');
+        this.page = 'score'; this.message = '返回学生评分';
+      }
       if (hit?.action === 'browse-key') return this.handle(hit.data, {});
       return true;
     }
@@ -1077,6 +1134,12 @@ class App {
     }
     if (this.page === 'features') {
       if (this.busy) return true;
+      if (this.featurePage === 'classroom' && this.classroomStudentMessages) {
+        if (event.action === 'up' || event.action === 'down') return this.handleClassroomStudentMessages(event.action === 'up' ? 'k' : 'j');
+        if (event.action !== 'click') return true;
+        const hit = (this.hits || []).find(item => item.action === 'classroom-message-key' && event.x >= item.x && event.x < item.x + item.w && event.y === item.y);
+        return hit ? this.handleClassroomStudentMessages(hit.data) : true;
+      }
       if (this.confirmAction) {
         if (event.action !== 'click') return true;
         const actionHit = (this.hits || []).slice().reverse().find(r => event.x >= r.x && event.x < r.x + r.w && event.y >= r.y && event.y < r.y + r.h);
@@ -1168,8 +1231,33 @@ class App {
     return true;
   }
 
+  classroomDrawPoint(x, y, hit) {
+    const width = Math.max(1, hit.w - 2), height = Math.max(1, hit.h - 2);
+    return {
+      x: Math.max(0, Math.min(2195, Math.round((x - hit.x - 1) / width * 2195 * 100) / 100)),
+      y: Math.max(0, Math.min(1235, Math.round((y - hit.y - 1) / height * 1235 * 100) / 100)),
+    };
+  }
+
+  classroomDrawDraft(page) {
+    const info = this.features?.classroomInfo || {};
+    const detail = this.features?.classroomHandoutDetail || {};
+    const material = (detail.q_list || []).find(item => Number(item.resource_type) === 2);
+    const key = JSON.stringify([
+      String(info.lesson_id || ''),
+      String(detail.object_id || this.features?.classroomCurrentHandoutId || ''),
+      String(material?.q_id || ''),
+      String(page),
+    ]);
+    if (!this.classroomDrawDrafts.has(key)) this.classroomDrawDrafts.set(key, []);
+    return this.classroomDrawDrafts.get(key);
+  }
+
   async openMainTab(tab) {
     if (tab !== 'browse') this.stopAssistantStream();
+    if (tab !== 'browse') this.closeExamScanner();
+    this.examScoreReportView = null;
+    this.currentExamFrames = [];
     if (tab === 'score') { this.page = 'score'; this.history = false; this.clearHandoutFlow(); return true; }
     if (tab === 'history') { this.page = 'score'; this.clearHandoutFlow(); return this.handle('h'); }
     if (tab === 'browse') {
@@ -1211,6 +1299,13 @@ class App {
   handle(str, key = {}) {
     if (key.ctrl && key.name === 'c') return false;
     if (this.busy) return !['q', 'Q'].includes(str);
+    if (this.page === 'browse' && this.questionEditor) {
+      if (str === 'q' || str === 'Q') { this.stopClassroomPolling(); return false; }
+      return this.handleBrowse(str, key);
+    }
+    if (this.currentExamModal()) return this.handleCurrentExam(str, key);
+    if (this.studyHistoryExportInput) return this.handleStudyHistoryExport(str, key);
+    if (this.page === 'features' && this.featurePage === 'classroom' && this.classroomStudentMessages) return this.handleClassroomStudentMessages(str, key);
     if (this.correctionImagePathInput !== null && this.page === 'browse' && this.correctionView) return this.handleBrowse(str, key);
     if (this.page === 'features' && this.featurePage === 'evaluation' && (this.evaluationExportMode || this.evaluationExportPathInput !== undefined)) return this.handleFeatures(str, key);
     if (this.page === 'browse' && this.printablePaperView && !this.confirmAction) {
@@ -1244,6 +1339,17 @@ class App {
       return true;
     }
     if (this.confirmAction) {
+      if (this.confirmAction.type === 'classroom-correction-toggle') {
+        const action = this.confirmAction;
+        if (str === '1' || str === '2') {
+          action.correctType = Number(str);
+          this.message = `将${action.active ? '开始' : '结束'}批改 · correct_type=${action.correctType} · 按 y 确认 / n 取消`;
+        } else if (str === 'y' || str === 'Y') {
+          if (action.active && !action.correctType) this.message = '请先按 1 或 2 选择抓包记录中的 correct_type';
+          else { this.confirmAction = null; return this.executeConfirmedAction(action); }
+        } else if (str === 'n' || str === 'N' || key.name === 'escape') { this.confirmAction = null; this.message = '已取消批改操作'; }
+        return true;
+      }
       if (this.confirmAction.type === 'paper-scan-assign' && (key.name === 'up' || str === 'k' || key.name === 'down' || str === 'j')) {
         const students = this.confirmAction.params.students || [];
         const next = this.paperScanAssignConfirmScroll + (key.name === 'up' || str === 'k' ? -1 : 1);
@@ -1276,6 +1382,32 @@ class App {
           if (this.paperScannerSession) this.paperScannerSession.pendingImage = null;
           this.message = '已跳过此扫描图片；不会登记到作业';
         }
+        return true;
+      }
+      if (this.confirmAction.type === 'exam-scan-connect') {
+        if (str === 'y' || str === 'Y') { const action = this.confirmAction; this.confirmAction = null; return this.operation(() => this.connectExamScanner(action.frame)); }
+        if (str === 'n' || str === 'N' || key.name === 'escape') { this.confirmAction = null; this.message = '已取消连接考试扫描仪'; }
+        return true;
+      }
+      if (this.confirmAction.type === 'exam-scan-start') {
+        if (str === 'y' || str === 'Y') {
+          const action = this.confirmAction; this.confirmAction = null;
+          return this.operation(async () => {
+            if (this.examScan?.frame !== action.frame || this.examScan.phase !== 'device') throw new Error('扫描设备选择状态已失效');
+            await this.examScanner.checkDevice(action.deviceName);
+            if (this.examScanner.deviceName !== action.deviceName) throw new Error('所选扫描仪未能连接');
+            this.examScan.phase = 'scanning';
+            this.examScan.images = [];
+            await this.examScanner.startScan();
+            this.message = `已启动扫描仪「${action.deviceName}」；双面扫描完成后自动校验、打包和上传`;
+          });
+        }
+        if (str === 'n' || str === 'N' || key.name === 'escape') { this.confirmAction = null; this.message = '已取消启动考试扫描'; }
+        return true;
+      }
+      if (this.confirmAction.type === 'exam-scan-collect') {
+        if (str === 'y' || str === 'Y') { const action = this.confirmAction; this.confirmAction = null; return this.operation(() => this.submitExamIntakeScan(action)); }
+        if (str === 'n' || str === 'N' || key.name === 'escape') { this.confirmAction = null; this.closeExamScanner(); this.message = '已取消创建识别批次；已上传 ZIP 保留于 OSS，未提交接口'; }
         return true;
       }
       if (this.confirmAction.type === 'resource-copy') {
@@ -1380,9 +1512,14 @@ class App {
         if (str === 'n' || str === 'N' || key.name === 'escape') { this.confirmAction = null; this.message = '已取消 AI 教学工具生成'; }
         return true;
       }
-      if (this.confirmAction.type === 'ai-correction-submit') {
+      if (['ai-correction-submit', 'ai-correction-batch'].includes(this.confirmAction.type)) {
         if (str === 'y' || str === 'Y') { const action = this.confirmAction; this.confirmAction = null; return this.executeConfirmedAction(action); }
-        if (str === 'n' || str === 'N' || key.name === 'escape') { this.confirmAction = null; this.message = '已取消 AI 批改提交'; }
+        if (str === 'n' || str === 'N' || key.name === 'escape') {
+          const action = this.confirmAction;
+          this.confirmAction = null;
+          if (action.type === 'ai-correction-batch' && this.correctionView) this.correctionView.aiBatchSelected = new Map();
+          this.message = '已取消 AI 批改提交';
+        }
         return true;
       }
       if (this.confirmAction.type === 'correction-submit') {
@@ -1512,6 +1649,21 @@ class App {
       if (this.confirmAction.type === 'paper-parse-question-save') {
         if (str === 'y' || str === 'Y') { const action = this.confirmAction; this.confirmAction = null; return this.executeConfirmedAction(action); }
         if (str === 'n' || str === 'N' || key.name === 'escape') { this.confirmAction = null; this.message = '已取消解析题目保存'; }
+        return true;
+      }
+      if (this.confirmAction.type === 'paper-parse-verify-submit') {
+        if (str === 'y' || str === 'Y') { const action = this.confirmAction; this.confirmAction = null; return this.executeConfirmedAction(action); }
+        if (str === 'n' || str === 'N' || key.name === 'escape') { this.confirmAction = null; this.message = '已取消提交 AI 解析'; }
+        return true;
+      }
+      if (this.confirmAction.type === 'paper-bulk-upload') {
+        if (str === 'y' || str === 'Y') { const action = this.confirmAction; this.confirmAction = null; return this.executeConfirmedAction(action); }
+        if (str === 'n' || str === 'N' || key.name === 'escape') { this.confirmAction = null; this.message = '已取消题库入库'; }
+        return true;
+      }
+      if (this.confirmAction.type === 'paper-upload-complete') {
+        if (str === 'y' || str === 'Y') { const action = this.confirmAction; this.confirmAction = null; return this.executeConfirmedAction(action); }
+        if (str === 'n' || str === 'N' || key.name === 'escape') { this.confirmAction = null; this.message = '已取消解析完成提交'; }
         return true;
       }
       if (this.confirmAction.type === 'paper-verify-all') {
@@ -1762,6 +1914,10 @@ class App {
       if (str === 'q' || str === 'Q') { this.stopClassroomPolling(); return false; }
       return this.handleBrowse(str, key);
     }
+    if (this.page === 'browse' && this.questionEditor) {
+      if (str === 'q' || str === 'Q') { this.stopClassroomPolling(); return false; }
+      return this.handleBrowse(str, key);
+    }
     // 智能推送页面的 c/r/g/f/t 属于页面自身（切换班级焦点、刷新得分率、切年级），先于全局刷新与切班截获。
     if (this.page === 'browse' && this.browsePage === 'smart-push') {
       if (str === 'q' || str === 'Q') { this.stopClassroomPolling(); return false; }
@@ -1912,6 +2068,8 @@ class App {
     if (str === 'P' && this.live && this.page !== 'browse') { this.profileNameInput = ''; this.message = '输入新姓名（2～5 个汉字），Enter 预览，Esc 取消'; return true; }
     if (str === 'C' && key.shift && this.live) { this.confirmAction = { type: 'account-cancel', stage: 1 }; this.message = '账号注销不可恢复，将永久删除当前账号；按 y 继续 / n 取消'; return true; }
     if (str === 'P' && key.shift && this.live && this.page === 'browse') { this.profilePasswordInput = ''; this.message = '输入新密码（6～16 位，仅数字、小写字母、_、$），输入不回显；Enter 继续'; return true; }
+    if (this.page === 'browse' && this.browsePage === 'exam-scores' && this.examScoreReportView) return this.handleBrowse(str, key);
+    if (this.page === 'browse' && this.browsePage === 'current-exams') return this.handleCurrentExam(str, key);
     if (this.page === 'browse' && this.taskDetail) {
       if (str === 'q' || str === 'Q') { this.stopClassroomPolling(); return false; }
       return this.handleTaskDetail(str, key);
@@ -2144,6 +2302,17 @@ class App {
         student.isCorrectComplete = true;
         student.result = 0;
         this.message = `AI 批改请求已确认成功：${student.stu_name || student.stu_id} · 请刷新候选核对`;
+      } else if (action.type === 'ai-correction-batch') {
+        const fresh = await this.features.loadAiCorrectionQuestions({ objectType: action.objectType, objectId: action.objectId, receiveType: action.receiveType, classId: action.classId });
+        const question = fresh.questions.find(item => Number(item.q_id) === action.questionId);
+        const group = question?.correct_list?.find(item => Number(item.correct_status) === 0);
+        const selected = new Set(action.students.map(student => `${Number(student.stu_id)}:${Number(student.detail_id)}`));
+        const students = (group?.stu_list || []).filter(student => selected.has(`${Number(student.stu_id)}:${Number(student.detail_id)}`));
+        if (students.length !== selected.size) throw new Error('所选学生候选状态已变化；未提交，请刷新后重新选择');
+        const standard = fresh.standards.find(item => item.name === question.q_type_name)?.modelList?.[0];
+        if (!standard?.id || String(standard.id) !== String(action.standardId) || Number(question.q_type_id) !== action.questionTypeId) throw new Error('AI 标准或题型已变化；未提交，请刷新后重新选择');
+        await this.features.submitAiCorrectionBatch({ objectType: action.objectType, objectId: action.objectId, subjectId: fresh.subjectId, classId: action.classId, stageId: action.stageId, questions: [{ question, ask: question.ask_list?.[0], students, standardId: standard.id, questionTypeId: question.q_type_id }] });
+        this.message = `AI 批量批改请求已确认成功：第 ${question.q_no} 题 · ${students.length} 名学生 · 请刷新候选核对`;
       } else if (action.type === 'correction-submit' || action.type === 'correction-image-upload') {
         if (action.type === 'correction-image-upload') {
           const imageUrl = await this.features.uploadCorrectionImage(action.params.imageFilePath, {
@@ -2301,6 +2470,7 @@ class App {
       } else if (action.type === 'paper-question-delete') {
         await this.features.deletePaperTaskQuestion(action.params);
         this.paperTaskParseResult = null;
+    this.paperParseFlow = null;
         this.message = `题目索引 ${action.params.questionIndex} 删除请求已响应；正在刷新任务详情`;
         try {
           this.paperTaskDetail = await this.features.loadPaperTaskDetail(action.params.taskId);
@@ -2320,7 +2490,28 @@ class App {
         this.message = `题目 ID ${action.params.question.id} 已提交校验；按 r 手动刷新任务详情核对，不自动轮询`;
       } else if (action.type === 'paper-parse-question-save') {
         await this.features.savePaperParsedQuestion(action.params);
-        this.message = `题目 ${action.params.question.id} 的解析结构已保存；此操作不代表题目校验或加入题库`;
+        this.message = `题目 ${action.params.question.id} 的解析结构已保存；保存后可继续下一题`;
+        const taskId = Number(action.params.taskId);
+        const questions = this.paperTaskParseResult?.parse_result || [];
+        const next = questions.findIndex(question => question?.ai_status !== 'saved');
+        if (next >= 0) {
+          this.paperQuestionPicker = { taskId, questions, mode: 'save-parse', index: next };
+          this.message += ` · 还剩 ${questions.filter(question => question?.ai_status !== 'saved').length} 道未保存；Enter 继续`;
+        }
+      } else if (action.type === 'paper-parse-verify-submit') {
+        await this.features.submitPaperParseVerification(action.taskId, this.paperTaskParseResult);
+        this.message = `任务 ${action.taskId} 已提交 AI 解析；按 q 重新读取解析结果`;
+      } else if (action.type === 'paper-bulk-upload') {
+        await this.features.uploadPaperParsedQuestions(action.taskId, action.parseResult, {
+          stageId: action.stageId, subjectId: action.subjectId,
+          isCurrent: () => this.paperTaskDetail?.task_id === action.taskId,
+        });
+        this.message = `任务 ${action.taskId} 的题目已成功入库；按 C 提交解析完成`;
+      } else if (action.type === 'paper-upload-complete') {
+        await this.features.completePaperParseUpload(action.taskId, { isCurrent: () => this.paperTaskDetail?.task_id === action.taskId });
+        this.message = `任务 ${action.taskId} 已提交解析完成；按 r 刷新核对`;
+        try { this.paperTaskDetail = await this.features.loadPaperTaskDetail(action.taskId); this.paperTaskDetail.task_id = action.taskId; }
+        catch { this.message = '解析完成请求已响应，但详情刷新失败；请按 r 核对，勿重复提交'; }
       } else if (action.type === 'paper-verify-all') {
         await this.features.verifyAllPaperTaskQuestions(action.params.taskId);
         this.paperTaskParseResult = null;
@@ -2352,6 +2543,14 @@ class App {
         const taskId = await this.features.createResourceQuestionAudio(action.text);
         this.resourceDetail.questionAudio = { taskId, text: action.text, url: '' };
         this.message = `语音任务 ${taskId} 已创建；按 r 手动查询结果`;
+      } else if (action.type === 'question-edit-save') {
+        const editor = action.editor;
+        const checked = await this.features.checkQuestionKnowledge(editor.draft, editor.source);
+        if (this.questionEditor !== editor) throw new Error('页面已切换，未保存题目');
+        const saved = await this.features.saveEditedQuestion(editor.source, checked, { isCurrent: () => this.questionEditor === editor });
+        editor.source = saved; editor.draft = saved; editor.checked = true; editor.raw = false;
+        this.features.setQuestionEditorDraft(saved); this.refreshQuestionEditorFields(editor);
+        editor.message = '保存成功并已回读核对一致；可继续编辑或 Esc 返回';
       } else if (action.type === 'paper-parse-create') {
         this.paperUploadFlow = null;
         const taskId = await this.features.uploadAndCreatePaperParseTask({ filePaths: action.filePaths, book: action.book });
@@ -2444,6 +2643,7 @@ class App {
       } else if (action.type === 'classroom-tool-end') {
         const active = this.features.classroomLive.active;
         if (active) {
+          if (active.kind === 'photo' && active.correcting) throw new Error('请先按 c 确认结束批改，再结束拍照互动');
           if (active.kind === 'roll' && !active.gradeSubmitted) {
             const record = this.features.classroomLive.rollCalls?.find(item => item.objectId === active.objectId);
             if (record && record.status === '待评分') { record.status = '已结束未评分'; record.finishedAt = Date.now(); }
@@ -2456,6 +2656,11 @@ class App {
           await this.features.loadOnlineStudents(this.features.classroomInfo.lesson_id);
           this.message = '课堂互动工具已结束';
         }
+      } else if (action.type === 'classroom-correction-toggle') {
+        const active = this.features.classroomLive.active;
+        if (!active || active.kind !== 'photo') throw new Error('当前没有可批改的拍照作答');
+        await this.features.setClassroomCorrection({ active: !active.correcting, objectType: 3, objectId: active.objectId, correctType: action.correctType || 2 });
+        this.message = active.correcting ? '批改已结束；按 s 刷新批改状态' : '已开始批改';
       } else if (action.type === 'classroom-roll-create') {
         if (this.classroomActionBusy || this.features.classroomLive.active) throw new Error('当前已有课堂互动操作');
         this.classroomActionBusy = true;
@@ -2510,6 +2715,8 @@ class App {
       } else if (action.type === 'classroom-end') {
         this.stopClassroomPolling();
         await this.features.endClassroom(this.features.classroomInfo?.lesson_id, 0);
+        this.classroomDrawDrafts.clear();
+        this.classroomDrawPointer = null;
         this.features.classroomClosed = true;
         this.features.classroomLive.active = null;
         this.features.classroomLive.aiActive = false;
@@ -5067,11 +5274,13 @@ class App {
   }
 
   async loadStudyHistoryPage() {
+    this.studyHistoryExportSnapshot = null;
     if (!this.live) { this.message = '测试模式不能查询历年学情'; return true; }
     return this.operation(async () => {
       const f = this.features;
       await this.ensureStudyHistoryBase();
       const form = this.studyHistoryForm();
+      const tab = this.studyHistoryTab;
       this.studyHistoryQuestion = null;
       this.studyHistoryIndex = 0;
       if (!form.schoolYear || !form.gradeId) { this.message = '历年学情缺少学年或年级，按 F 调整筛选'; return true; }
@@ -5100,8 +5309,54 @@ class App {
         this.studyHistoryGraph = await f.loadStudyHistoryGraph(form);
         this.studyHistoryClassKnowledge = this.studyHistoryLevel === 'grade' ? await f.loadStudyHistoryClassKnowledge(form) : [];
       }
+      const rows = tab === 'overview' && form.viewType === 'student' ? this.studyHistoryInfo?.subjects
+        : ['target', 'knowledge'].includes(tab) && form.bookId ? this.studyHistoryGraph?.tree : null;
+      if (rows?.length && f === this.features && tab === this.studyHistoryTab && JSON.stringify(form) === JSON.stringify(this.studyHistoryForm())) {
+        const options = f.studyHistoryOptions;
+        const year = options.years.find(item => Number(item.id) === Number(form.schoolYear))?.name;
+        const semester = options.semesters.find(item => Number(item.id) === Number(form.semester))?.name;
+        const grade = this.studyHistoryGrade()?.name;
+        const cls = this.studyHistoryClassList().find(item => item.id === Number(this.studyHistoryClassId))?.name;
+        const student = this.studyHistoryStudentName || `学生 ${form.studentId}`;
+        const subtitle = tab === 'overview' ? '学情总览' : tab === 'target' ? '学习目标图谱' : '知识图谱';
+        const book = tab === 'overview' ? '' : this.studyHistoryGraph.book?.name;
+        const gradeScope = this.studyHistoryClassTypes().find(item => item.id === Number(this.studyHistoryClassType))?.name;
+        const title = [year, semester, grade, form.viewType === 'grade' ? gradeScope : cls,
+          form.viewType === 'student' ? student : '', book, subtitle].filter(Boolean).join(' · ');
+        this.studyHistoryExportSnapshot = { features: f, scope: JSON.stringify(form), tab, title, rows };
+      }
       this.message = `${this.studyHistoryLabel()} · ${this.studyHistoryTabs().find(([id]) => id === this.studyHistoryTab)?.[1]}已加载 · 1-${this.studyHistoryTabs().length} 切换页签`;
     });
+  }
+
+  currentStudyHistoryExport() {
+    const snapshot = this.studyHistoryExportSnapshot;
+    if (!this.live || this.page !== 'browse' || this.browsePage !== 'study' || !this.studyHistoryMode ||
+        !snapshot || snapshot.features !== this.features || snapshot.tab !== this.studyHistoryTab ||
+        snapshot.scope !== JSON.stringify(this.studyHistoryForm())) return null;
+    return snapshot;
+  }
+
+  handleStudyHistoryExport(str, key) {
+    const input = this.studyHistoryExportInput;
+    if (key.name === 'escape') {
+      this.studyHistoryExportInput = null;
+      this.message = '已取消学情导出';
+    } else if (key.name === 'return' || key.name === 'enter') {
+      this.studyHistoryExportInput = null;
+      if (input.snapshot !== this.currentStudyHistoryExport()) { this.message = '学情范围已变化，请重新加载后导出'; return true; }
+      const filePath = input.path.trim();
+      if (!filePath) { this.message = 'XLSX 保存路径不能为空'; return true; }
+      return this.operation(async () => {
+        const size = await saveStudyHistoryExport(input.snapshot, filePath);
+        this.message = `学情 XLSX 已保存：${filePath}（${size} 字节）`;
+      });
+    } else {
+      if (key.name === 'backspace') input.path = Array.from(input.path).slice(0, -1).join('');
+      else if (!key.ctrl && !key.meta && str && !/[\x00-\x1f\x7f]/.test(str) && input.path.length + str.length <= 1024) input.path += str;
+      this.message = `保存至：${input.path}`;
+    }
+    return true;
   }
 
   handleStudyHistory(str, key = {}) {
@@ -5111,6 +5366,14 @@ class App {
     if (this.studyHistoryChapterPicker) return this.handleStudyHistoryChapterPicker(str, key);
     if (this.studyHistoryQuestion) {
       if (key.name === 'escape' || str === 'b' || key.name === 'return' || key.name === 'enter') { this.studyHistoryQuestion = null; this.message = '返回错题列表'; }
+      return true;
+    }
+    if (str === 'X') {
+      const snapshot = this.currentStudyHistoryExport();
+      if (snapshot) {
+        this.studyHistoryExportInput = { snapshot, path: '' };
+        this.message = '输入 XLSX 保存路径；不会覆盖已有文件';
+      } else this.message = '仅已加载且有数据的学生总览、学习目标和知识图谱支持 XLSX 导出';
       return true;
     }
     if (str === 'H') { this.studyHistoryMode = false; this.message = '返回本期学情'; return this.loadStudyPage(); }
@@ -5446,13 +5709,1359 @@ class App {
   async loadExamScoreReportTab(tab) {
     const view = this.examScoreReportView;
     if (!view) return true;
+    view.report = null;
+    view.studentDetail = null;
+    this.features.examScoreReport = null;
     return this.operation(async () => {
       view.stage = 'report';
       view.tab = tab;
       view.index = 0;
       view.report = await this.features.loadExamScoreReport({ examSubjectId: view.row.exam_subject_id, venuePlanId: view.row.venue_plan_id, classIds: view.selectedClasses, tab });
-      this.message = `考试统计 · ${tab === 'distribution' ? '分数段分布' : tab === 'questions' ? '题目得分率' : '知识点掌握率'} · 只读`;
+      this.message = `考试统计 · ${tab === 'students' ? '学生成绩' : tab === 'distribution' ? '分数段分布' : tab === 'questions' ? '题目得分率' : '知识点掌握率'} · 只读`;
     });
+  }
+
+  async openExamScoreStudentDetail(student) {
+    const view = this.examScoreReportView;
+    if (view?.tab !== 'students' || !student) return true;
+    const detail = { student, index: 0, questions: [] };
+    view.studentDetail = detail;
+    return this.operation(async () => {
+      detail.questions = await this.features.loadExamScoreStudentDetail(view.report, student);
+      this.message = `逐题成绩 ${detail.questions.length} 题 · 只读`;
+    });
+  }
+
+  get examScoreStudentDetailLines() {
+    const detail = this.examScoreReportView?.studentDetail;
+    if (!detail) return [];
+    return detail.questions.flatMap((row, index) => [
+      `第 ${row.no ?? index + 1} 题 ${row.type} · 得分 ${row.total ?? '—'} / ${row.fullScore ?? '—'}${row.initialScore === null ? '' : ` · 初始 ${row.initialScore}`}`,
+      ...((row.partScores.length > 1 || row.partFullScores.length) ? row.partScores.map((score, part) => `  小题 ${part + 1}：${score ?? '—'} / ${row.partFullScores[part] ?? '—'}`) : []),
+      ...(row.model ? [`  批改方式：${row.model}`] : []),
+      ...(row.firstTeacher || row.firstTime ? [`  首次批改：${row.firstTeacher} ${row.firstTime}`] : []),
+      ...(row.lastTeacher || row.lastTime ? [`  最后更新：${row.lastTeacher} ${row.lastTime}`] : []),
+      ...(row.comment ? [`  评语：${row.comment}`] : []),
+    ]);
+  }
+
+  async loadCurrentExamFrame(frame) {
+    const features = this.features;
+    frame.rows = [];
+    return this.operation(async () => {
+      if (!this.live || !features) throw new Error('新版考务仅能连接教师账号');
+      let rows;
+      if (['exams', 'venue-plans', 'my-papers', 'exam-venue-binding'].includes(frame.kind)) {
+        const result = frame.kind === 'exams' ? await features.loadCurrentExamList({ page: frame.page })
+          : frame.kind === 'my-papers' ? await features.loadCurrentExamMyPapers(frame.page)
+            : frame.kind === 'exam-venue-binding' ? await features.loadCurrentExamVenueBinding(frame.exam, frame.subject, frame.page) : await features.loadCurrentExamVenuePlans(frame.page);
+        frame.page = result.page;
+        frame.totalPage = result.totalPage;
+        rows = result.rows;
+      } else if (frame.kind === 'subjects') rows = await features.loadCurrentExamSubjects(frame.exam);
+      else if (frame.kind === 'venue-create-grades') rows = await features.loadExamScoreOptions(frame.stage).then(data => data.grade_list.map(row => ({ id: row.id, name: String(row.name || '') })));
+      else if (frame.kind === 'venue-create-classes') rows = await features.loadCurrentExamVenueClasses(frame.stage, frame.grade.id, frame.classType);
+      else if (frame.kind === 'venue-create-review') rows = frame.summaryRows;
+      else if (frame.kind === 'rooms') rows = await features.loadCurrentExamIntakeRooms(frame.subject);
+      else if (frame.kind === 'students') rows = await features.loadCurrentExamIntakeStudents(frame.subject, frame.room);
+      else if (frame.kind === 'marking-tasks') rows = await features.loadCurrentExamMarkingTasks();
+      else if (frame.kind === 'marking-questions') rows = await features.loadCurrentExamMarkingQuestions(frame.task);
+      else if (frame.kind === 'exam-marking-config') {
+        frame.config = null;
+        frame.config = await features.loadCurrentExamMarkingConfig(frame.exam, frame.subject);
+        rows = frame.config.questions;
+      } else if (frame.kind === 'exam-marking-check') {
+        frame.publicationCheck = null;
+        const config = await features.loadCurrentExamMarkingConfig(frame.exam, frame.subject);
+        frame.publicationCheck = await features.loadCurrentExamMarkingCheck(config);
+        rows = frame.publicationCheck.rows;
+      } else if (frame.kind === 'exam-marking-venues') rows = await features.loadCurrentExamMarkingVenues(frame.config, frame.question);
+      else if (frame.kind === 'exam-marking-results') rows = await features.loadCurrentExamMarkingVenueResults(frame.config, frame.question, frame.room);
+      else if (['paper-preview', 'paper-sheet'].includes(frame.kind)) rows = await features.loadCurrentExamPaperView(frame.paper, frame.kind);
+      else if (frame.kind === 'paper-sheet-editor') {
+        if (!frame.draft) {
+          const loaded = await features.loadCurrentExamAnswerSheetDraft(frame.paper, () => this.features === features && this.currentExamFrames.at(-1) === frame);
+          if (this.features !== features || this.currentExamFrames.at(-1) !== frame) return;
+          frame.draft = loaded.draft;
+          frame.expected = loaded;
+          frame.preview = loaded.preview;
+          frame.selected = 0;
+        }
+        rows = this.currentExamAnswerSheetRows(frame);
+      }
+      else if (frame.kind === 'paper-editor') {
+        if (!frame.draft) {
+          const loaded = await features.loadCurrentExamPaperEditor(frame.paper, () => this.features === features && this.currentExamFrames.at(-1) === frame);
+          if (this.features !== features || this.currentExamFrames.at(-1) !== frame) return;
+          frame.draft = loaded.draft;
+          frame.version = loaded.version;
+          frame.sourceVersion = loaded.sourceVersion;
+          frame.dirty = false;
+        }
+        this.syncCurrentExamPaperEditor(frame);
+        rows = frame.rows;
+      }
+      else if (frame.kind === 'venue-detail') rows = await features.loadCurrentExamVenueDetail(frame.plan);
+      else if (frame.kind === 'venue-export') {
+        frame.selected = new Set();
+        rows = await features.loadCurrentExamVenueExportOptions(frame.plan, frame.mode);
+        frame.selected = new Set(rows.map(row => row.id));
+      }
+      if (this.features !== features || this.currentExamFrames.at(-1) !== frame) return;
+      frame.rows = rows;
+      frame.index = Math.min(frame.index, Math.max(0, rows.length - 1));
+      this.message = frame.kind === 'students' ? `${rows.length} 条学生收录记录` : frame.kind === 'paper-editor' ? '编辑草稿 · ↑↓选择 · e编辑 · Space开关 · J/K排序 · s审核' : frame.kind === 'paper-sheet-editor' ? '答题卡设计 · →/← 调整 · Space 切换 · s 审核' : `${rows.length} 条 · 只读`;
+    });
+  }
+
+  async loadCurrentExamMarkingBatch(frame) {
+    const features = this.features;
+    return this.operation(async () => {
+      const rows = await features.loadCurrentExamMarkingResponses(frame.task, frame.questions, frame.question);
+      if (this.features !== features || this.currentExamFrames.at(-1) !== frame) return;
+      const previous = frame.rows.length;
+      const records = new Map(frame.rows.map(row => [row.id, row]));
+      for (const row of rows) {
+        if (records.has(row.id) && records.get(row.id).studentId !== row.studentId) throw new Error('作答记录归属发生变化，请重新打开题目');
+        records.set(row.id, row);
+      }
+      frame.rows = [...records.values()];
+      if (frame.rows.length > previous) { frame.index = previous; frame.scroll = 0; }
+      this.message = frame.rows.length > previous ? `当前已读取 ${frame.rows.length} 份作答 · 只读` : '暂无新作答 · 只读';
+    });
+  }
+
+  currentExamMarkingLines(frame) {
+    const question = frame.question, row = frame.rows[frame.index];
+    if (!row) return [];
+    return [
+      `第 ${question.no} 题 ${question.type} · 得分 ${row.score ?? '—'}/${question.full ?? '—'}`,
+      row.image ? 'o 打开本份原始作答图' : '无受信任的作答图片',
+      frame.drafts.has(row.id) && `待提交：${frame.drafts.get(row.id).join(' / ')}`,
+      frame.failures.has(row.id) && `提交失败：${frame.failures.get(row.id)}`,
+      question.content, row.rule && `评分规则：${row.rule}`,
+      row.aiBy && `评分来源：${row.aiBy}`, row.aiReason && `AI 理由：${row.aiReason}`,
+      ...question.parts.flatMap((part, index) => [
+        `小问 ${index + 1} · ${row.partScores[index] ?? '—'}/${part.full ?? '—'} ${part.content}`,
+        ...part.options, part.answer && `参考答案：${part.answer}`, part.analysis && `解析：${part.analysis}`,
+      ]),
+    ].filter(Boolean);
+  }
+
+  currentExamPaperEditorTargets(frame) {
+    const draft = frame.draft;
+    let row = 0;
+    const target = value => ({ ...value, row: row++ });
+    const targets = [
+      target({ kind: 'text', key: 'title', path: 'text.title' }),
+      target({ kind: 'text', key: 'subtitle', path: 'text.subtitle' }),
+      target({ kind: 'text', key: 'studentInfo', path: 'text.studentInfo' }),
+      target({ kind: 'text', key: 'notice', path: 'text.notice' }),
+      ...['主标题', '副标题', '装订线', '保密标记', '试卷信息栏', '考生输入栏', '誊分栏', '注意事项', '大题及注释', '大题评分区'].map(value => target({ kind: 'template', value })),
+      target({ kind: 'sort' }),
+    ];
+    let number = 0;
+    draft.groups.forEach((group, groupIndex) => {
+      targets.push(target({ kind: 'group', groupIndex }));
+      group.items.forEach((item, itemIndex) => {
+        targets.push(target({ kind: 'item', groupIndex, itemIndex, number: ++number }));
+        const asks = Array.isArray(item.ask_list) ? item.ask_list : [];
+        asks.forEach((ask, askIndex) => {
+          targets.push(target({ kind: 'ask', groupIndex, itemIndex, askIndex }));
+          if (Array.isArray(ask.fill_score)) ask.fill_score.forEach((score, fillIndex) => targets.push(target({ kind: 'fill', groupIndex, itemIndex, askIndex, fillIndex })));
+        });
+      });
+    });
+    return targets;
+  }
+
+  currentExamAnswerSheetRows(frame) {
+    const layout = frame.draft?.layoutSettings || {};
+    const structure = frame.draft?.layout;
+    if (!layout || !structure) return ['答题卡草稿尚未生成'];
+    return [
+      `标题：${layout.title || '（未填写）'}`,
+      `纸张：${layout.paper} · ${layout.paper === 'A3' ? layout.columns : 1} 栏`,
+      `考号方式：${layout.identity} · ${layout.digits} 位`,
+      `墨水：${layout.ink === 'black' ? '黑色' : '红色'}`,
+      `选择题每栏：${layout.choiceColumns} 组 · 每组 ${layout.choiceGroupSize} 题 · ${layout.choiceAutoLayout ? '自动铺满' : '固定栏数'}`,
+      `页数：${structure.pages.length}/2 · 分栏 ${structure.columnCount}`,
+      `题目签名：${frame.draft.answerAreaSettings.signature.length ? '已生成' : '缺失'} · ${frame.draft.answerAreaSettings.source.length} 个计分区域`,
+      ...structure.pages.flatMap(page => page.columns.filter(column => column.blocks.length).map(column =>
+        `第 ${page.number} 页 · 第 ${column.number} 栏 · ${column.blocks.length} 个作答块`)),
+    ];
+  }
+
+  currentExamAnswerSheetOptions(frame) {
+    return [
+      { key: 'paper', label: '纸张' },
+      { key: 'columns', label: '分栏' },
+      { key: 'identity', label: '考号方式' },
+      { key: 'digits', label: '考号位数' },
+      { key: 'ink', label: '墨水' },
+      { key: 'choiceColumns', label: '选择题组数' },
+      { key: 'choiceGroupSize', label: '每组题数' },
+      { key: 'choiceAutoLayout', label: '自动铺满' },
+    ];
+  }
+
+  rebuildCurrentExamAnswerSheet(frame) {
+    const loaded = frame.draft;
+    const options = optionsFromDraft(loaded);
+    if (!options) throw new Error('答题卡版面尚未加载');
+    const rebuilt = buildAnswerSheetDraft(frame.preview, options);
+    frame.draft = rebuilt;
+    frame.expected.contentVersion = createHash('sha256').update(JSON.stringify(buildAnswerSheetPayload(frame.paper.paperId, rebuilt))).digest('hex');
+    frame.selected = Math.min(frame.selected || 0, this.currentExamAnswerSheetOptions(frame).length - 1);
+    frame.rows = this.currentExamAnswerSheetRows(frame);
+    frame.index = Math.min(frame.index || 0, frame.rows.length - 1);
+  }
+
+  currentExamPaperEditorRows(frame) {
+    const draft = frame.draft;
+    const text = draft.text;
+    const rows = [
+      `试卷标题：${text.title || '（未填写）'}`,
+      `副标题：${text.subtitle || '（空）'}`,
+      `考生输入栏：${text.studentInfo || '（空）'}`,
+      `注意事项：${text.notice || '（空）'}`,
+      ...['主标题', '副标题', '装订线', '保密标记', '试卷信息栏', '考生输入栏', '誊分栏', '注意事项', '大题及注释', '大题评分区'].map(value => `${draft.template.includes(value) ? '[x]' : '[ ]'} ${value}`),
+      `题组排序：${draft.sort}`,
+    ];
+    let number = 0;
+    for (const [groupIndex, group] of draft.groups.entries()) {
+      rows.push(`题组 ${groupIndex + 1}：${group.title}`);
+      for (const item of group.items) {
+        number += 1;
+        const content = String(item.paperSource?.content || '').replace(/<[^>]*>/g, ' ').replace(/&(?:nbsp|amp|lt|gt|quot);/g, entity => ({ '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"' })[entity]).replace(/\s+/g, ' ').trim();
+        rows.push(`  第 ${number} 题 · ID ${item.q_id}${content ? ` · ${content}` : ''}`);
+        for (const [askIndex, ask] of item.ask_list.entries()) {
+          rows.push(`    小问 ${askIndex + 1} · ID ${ask.ask_id ?? ask.id} · 展示 ${ask.display} · ${Array.isArray(ask.fill_score) ? ask.fill_score.reduce((sum, value) => sum + Number(value || 0), 0) : ask.score} 分`);
+          if (Array.isArray(ask.fill_score)) ask.fill_score.forEach((score, fillIndex) => rows.push(`      第 ${fillIndex + 1} 空 ${score} 分`));
+        }
+      }
+    }
+    return rows;
+  }
+
+  syncCurrentExamPaperEditor(frame) {
+    frame.targets = this.currentExamPaperEditorTargets(frame);
+    frame.rows = this.currentExamPaperEditorRows(frame);
+    frame.targetRows = this.currentExamPaperEditorTargetRows(frame);
+    frame.targetIndex = Math.max(0, Math.min(frame.targetIndex || 0, frame.targets.length - 1));
+    frame.index = this.currentExamPaperEditorDisplayIndex(frame, frame.targetIndex);
+    frame.index = Math.max(0, Math.min(frame.index || 0, frame.rows.length - 1));
+    frame.scroll = Math.max(0, Math.min(frame.scroll || 0, Math.max(0, frame.rows.length - 1)));
+  }
+
+  currentExamPaperEditorTargetRows(frame) {
+    return (frame.targets || []).map(target => [target.row, target.row]);
+  }
+
+  currentExamPaperEditorDisplayIndex(frame, targetIndex) {
+    const range = frame.targetRows?.[targetIndex];
+    return range ? range[0] : Math.max(0, frame.rows.length - 1);
+  }
+
+  runCurrentExamPaperEditorInput(frame, key, str) {
+    const input = frame.paperEditorInput;
+    if (key.name === 'escape') { frame.paperEditorInput = null; this.message = '已取消修改'; return true; }
+    if (key.name === 'enter' || key.name === 'return') {
+      const target = frame.targets[frame.targetIndex ?? 0];
+      let value = input.value;
+      try {
+        if (!target) throw new Error('编辑项已失效，请重新打开试卷');
+        if (target.kind === 'text') {
+          if (target.key === 'title' && !value.trim()) throw new Error('试卷标题不能为空');
+          frame.draft.text[target.key] = value;
+        } else if (target.kind === 'group') frame.draft.groups[target.groupIndex].title = value.trim() || `题组 ${target.groupIndex + 1}`;
+        else if (target.kind === 'ask') {
+          const ask = frame.draft.groups[target.groupIndex].items[target.itemIndex].ask_list[target.askIndex];
+          const score = Number(value);
+          if (!Number.isFinite(score) || score < 0) throw new Error('分数须为非负数');
+          if (Array.isArray(ask.fill_score) && Math.abs(ask.fill_score.reduce((sum, item) => sum + Number(item || 0), 0) - score) > 1e-6) throw new Error('请编辑各空分值，使其合计等于小问总分');
+          ask.score = score;
+        } else if (target.kind === 'fill') {
+          const ask = frame.draft.groups[target.groupIndex].items[target.itemIndex].ask_list[target.askIndex];
+          const score = Number(value);
+          if (!Number.isFinite(score) || score < 0) throw new Error('分数须为非负数');
+          ask.fill_score[target.fillIndex] = score;
+          ask.score = ask.fill_score.reduce((sum, item) => sum + Number(item || 0), 0);
+        }
+        frame.paperEditorInput = null;
+        frame.dirty = true;
+        this.syncCurrentExamPaperEditor(frame);
+        this.message = '已修改草稿；s 审核保存';
+      } catch (error) { this.message = error.message; }
+      return true;
+    }
+    if (key.name === 'backspace') input.value = Array.from(input.value).slice(0, -1).join('');
+    else if (!key.ctrl && !key.meta && str && !/[\x00-\x1f\x7f]/.test(str) && input.value.length + str.length <= 1000) input.value += str;
+    return true;
+  }
+
+  currentExamModal() {
+    if (this.page !== 'browse' || this.browsePage !== 'current-exams') return false;
+    const frame = this.currentExamFrames.at(-1);
+    return frame?.pathInput !== undefined || frame?.scoreInput !== undefined || frame?.rescoreInput !== undefined || Boolean(frame?.scoreConfirm || frame?.rescoreConfirm || frame?.intakeConfirm || frame?.publicationConfirm || frame?.subjectChoiceConfirm || frame?.kind === 'exam-marking-edit' || frame?.kind === 'paper-editor' || frame?.kind === 'paper-sheet-editor' || ['venue-create-name', 'venue-create-input', 'venue-create-confirm', 'exam-schedule-input', 'exam-schedule-confirm', 'paper-finish-books', 'paper-finish-chapters', 'paper-finish-confirm', 'paper-ai-scope', 'paper-ai-config', 'paper-ai-confirm'].includes(frame?.kind));
+  }
+
+  handleCurrentExamSubjectChoice(frame, str, key) {
+    const features = this.features;
+    const venue = frame.kind === 'exam-venue-binding';
+    if (frame.subjectChoiceConfirm) {
+      if (str === 'n' || key.name === 'escape') delete frame.subjectChoiceConfirm;
+      else if (str === 'y') {
+        const choice = frame.subjectChoiceConfirm;
+        const parent = this.currentExamFrames.at(-2);
+        delete frame.subjectChoiceConfirm;
+        const isCurrent = () => this.features === features && this.page === 'browse' && this.browsePage === 'current-exams' && this.currentExamFrames.at(-1) === frame;
+        return this.operation(async () => {
+          try {
+            if (venue) await features.saveCurrentExamVenueBinding(frame.rows, choice, isCurrent);
+            else await features.saveCurrentExamPaperTeacher(frame.rows, choice, isCurrent);
+          }
+          finally {
+            if (isCurrent()) { this.currentExamFrames.pop(); parent.rows = []; }
+          }
+          if (this.features !== features || this.currentExamFrames.at(-1) !== parent) return;
+          try {
+            parent.rows = await features.loadCurrentExamSubjects(frame.exam);
+            parent.index = Math.max(0, parent.rows.findIndex(row => row.id === frame.subject.id));
+            this.message = venue ? '考场方案已关联' : '组卷人已保存';
+          } catch { this.message = `${venue ? '考场方案已关联' : '组卷人已保存'}；科目刷新失败，可按 r 重读`; }
+        });
+      }
+    } else if (key.name === 'escape' || str === 'b') this.currentExamFrames.pop();
+    else if (venue && str === 'r') return this.loadCurrentExamFrame(frame);
+    else if (venue && ['[', ']'].includes(str)) {
+      const page = Math.min(frame.totalPage, Math.max(1, frame.page + (str === '[' ? -1 : 1)));
+      if (page !== frame.page) { frame.page = page; frame.index = 0; return this.loadCurrentExamFrame(frame); }
+    }
+    else if (key.name === 'up' || str === 'k') frame.index = Math.max(0, frame.index - 1);
+    else if (key.name === 'down' || str === 'j') frame.index = Math.min(Math.max(0, frame.rows.length - 1), frame.index + 1);
+    else if (['enter', 'return'].includes(key.name)) {
+      const row = frame.rows[frame.index];
+      if (row?.configured) this.message = venue ? '当前科目已关联此方案' : '该教师已配置，请选择其他教师';
+      else if (row) frame.subjectChoiceConfirm = row;
+    }
+    return true;
+  }
+
+  handleCurrentExamAssignment(frame, str, key) {
+    const back = key.name === 'escape' || str === 'b';
+    const enter = ['enter', 'return'].includes(key.name);
+    const delta = key.name === 'up' || str === 'k' ? -1 : key.name === 'down' || str === 'j' ? 1 : 0;
+    const features = this.features;
+    const entries = () => [...frame.counts].map(([teacher, count]) => ({ teacher, count }));
+    if (frame.confirm) {
+      if (str === 'n' || key.name === 'escape') { frame.confirm = false; frame.index = 0; }
+      else if (delta) frame.index = Math.max(0, frame.index + delta);
+      else if (str === 'y') {
+        const parent = this.currentExamFrames.at(-2);
+        const isCurrent = () => this.features === features && this.page === 'browse' && this.browsePage === 'current-exams' && this.currentExamFrames.at(-1) === frame;
+        return this.operation(async () => {
+          let saved = false;
+          try {
+            await features.saveCurrentExamMarkingAssignment(frame.draft, frame.mode, frame.rule, frame.source, entries(), isCurrent);
+            saved = true;
+          } finally {
+            if (isCurrent()) {
+              this.currentExamFrames.pop();
+              parent.rows = [];
+              parent.config = null;
+            }
+          }
+          if (!saved || this.features !== features || this.currentExamFrames.at(-1) !== parent) return;
+          try {
+            parent.config = await features.loadCurrentExamMarkingConfig(parent.exam, parent.subject);
+            parent.rows = parent.config.questions;
+            parent.index = Math.min(parent.index, Math.max(0, parent.rows.length - 1));
+            this.message = frame.draft.transfer ? '转交成功' : '阅卷配置已保存';
+          } catch { this.message = '已提交；配置刷新失败，请按 r 重读，不要重复提交'; }
+        });
+      }
+      return true;
+    }
+    if (frame.input !== undefined) {
+      if (key.name === 'escape') delete frame.input;
+      else if (enter) {
+        if (frame.editRule) frame.rule = frame.input;
+        else {
+          const teacher = frame.draft.teachers[frame.index];
+          const count = Number(frame.input);
+          if (!/^\d+$/.test(frame.input) || !Number.isSafeInteger(count)) { this.message = '请输入非负整数，0 表示移除'; return true; }
+          if (count) frame.counts.set(teacher, count);
+          else frame.counts.delete(teacher);
+        }
+        delete frame.input;
+      } else if (key.name === 'backspace') frame.input = Array.from(frame.input).slice(0, -1).join('');
+      else if (str && (frame.editRule ? !/[\x00-\x1f\x7f]/.test(str) && frame.input.length + str.length <= 4096 : /^\d+$/.test(str) && frame.input.length + str.length <= 16)) frame.input += str;
+      return true;
+    }
+    const list = frame.draft.transfer && !frame.source ? frame.question.teachers : frame.draft.teachers;
+    if (back) this.currentExamFrames.pop();
+    else if (delta) frame.index = Math.max(0, Math.min(list.length - 1, frame.index + delta));
+    else if (enter && list[frame.index]) {
+      if (frame.draft.transfer && !frame.source) {
+        const source = list[frame.index];
+        if (!(source.need > (source.done ?? 0))) this.message = '该教师没有剩余批改量';
+        else { frame.source = source; frame.index = 0; }
+      } else {
+        frame.editRule = false;
+        frame.input = String(frame.counts.get(list[frame.index]) ?? '');
+      }
+    } else if (!frame.draft.transfer && str === 'm') frame.mode = frame.mode === 'tea' ? 'ai' : 'tea';
+    else if (!frame.draft.transfer && str === 'r') { frame.editRule = true; frame.input = frame.rule; }
+    else if (str === 'S') {
+      try { features.currentExamAssignmentPayload(frame.draft, frame.mode, frame.rule, frame.source, entries()); }
+      catch (error) { this.message = error.message; return true; }
+      frame.index = 0;
+      frame.confirm = true;
+    }
+    return true;
+  }
+
+  handleCurrentExamPublication(frame, str, key) {
+    const features = this.features;
+    if (!frame.publicationConfirm) {
+      if (features.currentExamPublicationState(frame.subject)) this.message = '本次会话已锁定该试卷的发布，请到网页核对';
+      else if (!frame.publicationCheck?.ok) this.message = '必须通过答题卡录入和教师分配两项检查才能发布';
+      else frame.publicationConfirm = true;
+      return true;
+    }
+    if (str === 'n' || key.name === 'escape') {
+      frame.publicationConfirm = false;
+      this.message = '已取消，未发布';
+    } else if (str === 'y') {
+      const check = frame.publicationCheck;
+      const parent = this.currentExamFrames.at(-2);
+      frame.publicationConfirm = false;
+      frame.publicationCheck = null;
+      frame.rows = [];
+      const isCurrent = () => this.features === features && this.page === 'browse' && this.browsePage === 'current-exams' && this.currentExamFrames.at(-1) === frame;
+      return this.operation(async () => {
+        await features.publishCurrentExamMarking(frame.exam, frame.subject, check, isCurrent);
+        if (!isCurrent()) return;
+        this.currentExamFrames.pop();
+        parent.config = null;
+        parent.rows = [];
+        try {
+          parent.config = await features.loadCurrentExamMarkingConfig(parent.exam, parent.subject);
+          parent.rows = parent.config.questions;
+          parent.index = Math.min(parent.index, Math.max(0, parent.rows.length - 1));
+          this.message = parent.config.status === 'published' ? '已发布并开始阅卷' : '发布已提交；显示状态尚未更新，请按 r 刷新';
+        } catch {
+          this.message = '发布已提交；配置读取失败，可按 r 重读，不要重复发布';
+        }
+      });
+    }
+    return true;
+  }
+
+  handleCurrentExamIntake(frame, str, key) {
+    const features = this.features;
+    if (!this.examScan?.frame || this.examScan.frame !== frame) {
+      if (str === 's') return this.prepareExamScan(frame);
+      if (str === 'f') return this.operation(() => this.refreshExamIntakeBatches(frame));
+    }
+    if (this.examScan?.frame === frame) {
+      const scan = this.examScan;
+      if (scan.phase === 'device') {
+        if (key.name === 'escape' || str === 'b') { this.closeExamScanner(); this.message = '已取消考试扫描'; return true; }
+        if (key.name === 'up' || str === 'k') { scan.deviceIndex = Math.max(0, (scan.deviceIndex || 0) - 1); return true; }
+        if (key.name === 'down' || str === 'j') { scan.deviceIndex = Math.min(Math.max(0, this.examScanner?.deviceNames.length - 1 || 0), (scan.deviceIndex || 0) + 1); return true; }
+        if (key.name === 'return' || key.name === 'enter') {
+          const deviceName = this.examScanner?.deviceNames[scan.deviceIndex || 0];
+          if (!deviceName) { this.message = '没有可连接的扫描仪'; return true; }
+          this.confirmAction = { type: 'exam-scan-start', frame, deviceName };
+          this.message = `确认启动「${deviceName}」扫描 ${frame.rows.filter(row => ['', 'failed'].includes(row.subStatus)).length} 名考生？请先放考生信息页并确认双面顺序；按 y 启动 / n 取消`;
+          return true;
+        }
+        return true;
+      }
+      if (['scanning', 'packing'].includes(scan.phase)) {
+        if (key.name === 'escape' || str === 'q') { this.closeExamScanner(); this.message = `已停止考试扫描 · 本批次 ${scan.images.length} 张未上传图片已清理`; }
+        return true;
+      }
+      if (scan.phase === 'error' && scan.recoverable) {
+        if (str === 'u') { scan.phase = 'packing'; return this.operation(() => this.packageExamScan(scan)); }
+        if (key.name === 'escape' || str === 'b') { this.closeExamScanner(); this.message = '已关闭考试扫描会话'; return true; }
+        return true;
+      }
+      if (scan.phase === 'uploaded' || scan.phase === 'error') {
+        if (key.name === 'escape' || str === 'b') { this.closeExamScanner(); this.message = '已关闭考试扫描会话'; return true; }
+        return true;
+      }
+    }
+    if (frame.intakeConfirm) {
+      if (str === 'n' || key.name === 'escape') {
+        delete frame.intakeConfirm;
+        this.message = '已取消，未提交';
+      } else if (str === 'y') {
+        const { student, action, title } = frame.intakeConfirm;
+        delete frame.intakeConfirm;
+        const roomFrame = this.currentExamFrames.at(-2);
+        const isCurrent = () => this.features === features && this.page === 'browse' && this.browsePage === 'current-exams' && this.currentExamFrames.at(-1) === frame;
+        return this.operation(async () => {
+          try {
+            await features.mutateCurrentExamIntakeStudent(frame.exam, frame.subject, frame.room, student, action, isCurrent);
+          } catch (error) {
+            if (error.uncertain) roomFrame.rows = [];
+            throw error;
+          } finally {
+            frame.rows = [];
+          }
+          if (!isCurrent()) return;
+          roomFrame.rows = [];
+          const [students, rooms] = await Promise.allSettled([
+            features.loadCurrentExamIntakeStudents(frame.subject, frame.room),
+            features.loadCurrentExamIntakeRooms(frame.subject),
+          ]);
+          if (!isCurrent()) return;
+          if (students.status === 'fulfilled') {
+            frame.rows = students.value;
+            frame.index = Math.min(frame.index, Math.max(0, frame.rows.length - 1));
+          }
+          if (rooms.status === 'fulfilled') {
+            roomFrame.rows = rooms.value;
+            const index = roomFrame.rows.findIndex(room => room.id === frame.room.id && room.planId === frame.room.planId);
+            roomFrame.index = Math.max(0, index);
+          }
+          this.message = `${title}成功${students.status === 'rejected' || rooms.status === 'rejected' ? '；部分列表刷新失败，可按 r 重新读取' : '；已刷新学生和考场'}`;
+        });
+      }
+      return true;
+    }
+    const student = frame.rows[frame.index];
+    if (!student) return true;
+    const action = features.currentExamIntakeAction(frame.subject, frame.room, student, str);
+    if (!action) { this.message = '当前学生状态不可操作，或上次操作尚待核对'; return true; }
+    const title = { absent: '标记缺考', restore: '取消缺考', delete: '删除答题卡' }[action];
+    const warning = { absent: '已有答卷将作废，相关批改记录将清除。', restore: '该考生将恢复为未录入状态。', delete: '删除后该考生将恢复为未录入状态。' }[action];
+    frame.intakeConfirm = { student, action, title, warning };
+    this.message = '按 y 确认 / n 取消';
+    return true;
+  }
+
+  handleCurrentExamMarkingScore(frame, str, key) {
+    const row = frame.rows[frame.index];
+    const features = this.features;
+    if (frame.scoreConfirm) {
+      if (key.name === 'escape' || str === 'n') { frame.scoreConfirm = false; this.message = '取消提交，已保留草稿'; }
+      else if (str === 'j' || key.name === 'down') frame.scroll += 1;
+      else if (str === 'k' || key.name === 'up') frame.scroll = Math.max(0, frame.scroll - 1);
+      else if (str === 'y') {
+        frame.scoreConfirm = false;
+        const drafts = frame.rows.filter(response => frame.drafts.has(response.id)).map(response => ({ response, scores: frame.drafts.get(response.id) }));
+        return this.operation(async () => {
+          const result = await features.submitCurrentExamMarkingScores(frame.task, frame.question, drafts);
+          frame.failures = result.failures;
+          for (const { response, scores } of drafts) if (!result.failures.has(response.id)) {
+            frame.drafts.delete(response.id);
+            response.partScores = scores;
+            response.score = Math.round(scores.reduce((sum, score) => sum + score, 0) * 10) / 10;
+          }
+          frame.question.done = Math.min(frame.question.total, frame.question.done + result.changed);
+          this.message = `保存 ${result.success} 份，失败 ${result.failures.size} 份${result.failures.size ? ' · 查看失败原因' : ''}`;
+        });
+      }
+      return true;
+    }
+    if (frame.scoreInput !== undefined) {
+      if (key.name === 'escape') { delete frame.scoreInput; this.message = '已取消本份分数输入'; }
+      else if (key.name === 'enter' || key.name === 'return') {
+        try {
+          frame.drafts.set(row.id, features.validateCurrentExamMarkingScores(frame.question, frame.scoreInput.split(',')));
+          delete frame.scoreInput;
+          frame.failures.delete(row.id);
+          frame.scroll = 0;
+          this.message = `草稿 ${frame.drafts.size} 份 · S 审核提交`;
+        } catch (error) { this.message = error.message; }
+      } else if (key.name === 'backspace') frame.scoreInput = frame.scoreInput.slice(0, -1);
+      else if (str && /^[0-9., ]+$/.test(str) && frame.scoreInput.length + str.length <= 1024) frame.scoreInput += str;
+      return true;
+    }
+    if (str !== 's' && str !== 'S') return false;
+    const writeState = features.currentExamMarkingWriteState(frame.task, frame.question, row);
+    if (writeState === 'locked') { this.message = '本题评分提交受锁定，请到网页核对'; return true; }
+    if (str === 's') {
+      if (!row) return true;
+      if (writeState === 'submitted' || frame.question.done >= frame.question.total) { this.message = '该作答已提交或题目已完成'; return true; }
+      if (!frame.drafts.has(row.id) && frame.drafts.size >= 20) { this.message = '本批已暂存 20 份，请先审核提交'; return true; }
+      frame.scoreInput = frame.drafts.get(row.id)?.join(',') ?? '';
+      this.message = '输入各小问得分，以逗号分隔';
+    } else if (frame.drafts.size) {
+      frame.scoreConfirm = true;
+      frame.scroll = 0;
+      this.message = `确认提交当前题 ${frame.drafts.size} 份评分？y 提交 / n 取消`;
+    } else this.message = '没有待提交草稿';
+    return true;
+  }
+
+  handleCurrentExam(str, key = {}) {
+    if (this.busy) return true;
+    const frame = this.currentExamFrames.at(-1);
+    if (frame?.kind === 'exam-create-input') {
+      if (key.name === 'escape' || str === 'b') { this.currentExamFrames.pop(); this.message = '已取消考试创建'; return true; }
+      if (frame.editing && key.name === 'backspace') frame.input = Array.from(frame.input).slice(0, -1).join('');
+      else if (frame.editing && ['enter', 'return'].includes(key.name)) {
+        const field = frame.fields[frame.index];
+        if (field === 'name' && !frame.input.trim()) this.message = '考试名称不能为空';
+        else if (field === 'startDate' || field === 'endDate') {
+          const [year, month, day] = frame.input.split('-').map(Number);
+          const date = new Date(Date.UTC(year, month - 1, day));
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(frame.input) || date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) this.message = '日期须为有效 YYYY-MM-DD';
+          else { frame.values[field] = frame.input; frame.editing = false; }
+        } else { frame.values.name = frame.input.trim(); frame.editing = false; }
+      } else if (frame.editing && str && !/[\x00-\x1f\x7f]/.test(str) && frame.input.length < 100) frame.input += str;
+      else if (!frame.editing && ['left', 'right', 'up', 'down'].includes(key.name)) {
+        const direction = ['left', 'up'].includes(key.name) ? -1 : 1;
+        const field = frame.fields[frame.index];
+        if (field === 'type') frame.values.typeIndex = Math.max(0, Math.min(frame.options.types.length - 1, frame.values.typeIndex + direction));
+        else if (field === 'gradeId') frame.values.gradeIndex = Math.max(0, Math.min(frame.options.grades.length - 1, frame.values.gradeIndex + direction));
+        else if (field === 'subjectIds') frame.subjectIndex = Math.max(0, Math.min(frame.options.subjects.length - 1, frame.subjectIndex + direction));
+      } else if (!frame.editing && frame.fields[frame.index] === 'subjectIds' && (str === ' ' || key.name === 'space')) {
+        const id = frame.options.subjects[frame.subjectIndex]?.id;
+        if (id) frame.values.subjectIds.has(id) ? frame.values.subjectIds.delete(id) : frame.values.subjectIds.add(id);
+      } else if (!frame.editing && str === '[') frame.index = Math.max(0, frame.index - 1);
+      else if (!frame.editing && str === ']') frame.index = Math.min(frame.fields.length - 1, frame.index + 1);
+      else if (!frame.editing && str === 'e' && ['name', 'startDate', 'endDate'].includes(frame.fields[frame.index])) {
+        const field = frame.fields[frame.index]; frame.input = field === 'name' ? frame.values.name : frame.values[field]; frame.editing = true;
+      } else if (!frame.editing && ['enter', 'return'].includes(key.name) && ['type', 'gradeId'].includes(frame.fields[frame.index])) frame.index = Math.min(frame.fields.length - 1, frame.index + 1);
+      else if (!frame.editing && str === 's') {
+        try {
+          const context = this.features.registerCurrentExamCreation(frame.options, { ...frame.values, gradeId: frame.options.grades[frame.values.gradeIndex]?.id, type: frame.options.types[frame.values.typeIndex]?.id, subjectIds: [...frame.values.subjectIds] });
+          this.currentExamFrames.push({ kind: 'exam-create-confirm', examContext: context, rows: [
+            `考试名称：${context.body.name}`, `考试类型：${frame.options.types[frame.values.typeIndex].name}`, `年级：${frame.options.grades[frame.values.gradeIndex].name}`,
+            `考试日期：${context.body.start_date} 至 ${context.body.end_date}`, `考试科目：${frame.options.subjects.filter(item => context.body.subject_ids.includes(item.id)).map(item => item.name).join('、')}`,
+          ], index: 0 });
+        } catch (error) { this.message = error.message; }
+      }
+      return true;
+    }
+    if (frame?.kind === 'exam-create-confirm') {
+      if (str === 'n' || key.name === 'escape') { this.currentExamFrames.splice(-2); this.message = '已取消考试创建，未发送请求'; }
+      else if (str === 'y') {
+        const features = this.features, context = frame.examContext, parent = this.currentExamFrames.at(-2);
+        const isCurrent = () => this.features === features && this.page === 'browse' && this.browsePage === 'current-exams' && this.currentExamFrames.at(-1) === frame;
+        return this.operation(async () => {
+          await features.createCurrentExam(context, isCurrent);
+          if (!isCurrent()) return;
+          this.currentExamFrames.splice(-2);
+          parent.page = 1;
+          try {
+            const result = await features.loadCurrentExamList({ page: 1 });
+            parent.rows = result.rows; parent.page = result.page; parent.totalPage = result.totalPage;
+            this.message = '考试已创建';
+          } catch { this.message = '考试已创建；列表刷新失败，请按 r 重读，不要重复创建'; }
+        });
+      }
+      return true;
+    }
+    if (frame?.kind === 'exam-schedule-input') {
+      if (key.name === 'escape') { this.currentExamFrames.pop(); this.message = '已取消考试排期编辑'; }
+      else if (str === '[' || key.name === 'left' || key.name === 'up' || str === 'k') frame.index = Math.max(0, frame.index - 1);
+      else if (str === ']' || key.name === 'right' || key.name === 'down' || str === 'j') frame.index = Math.min(frame.rows.length * 3 - 1, frame.index + 1);
+      else if (frame.edit && key.name === 'backspace') frame.input = frame.input.slice(0, -1);
+      else if (frame.edit && ['enter', 'return'].includes(key.name)) {
+        const field = ['date', 'start', 'end'][frame.index % 3];
+        const valid = field === 'date' ? /^\d{4}-\d{2}-\d{2}$/.test(frame.input) : /^\d{2}:\d{2}$/.test(frame.input);
+        if (!valid) this.message = field === 'date' ? '日期格式须为 YYYY-MM-DD' : '时间格式须为 HH:MM';
+        else { frame.rows[Math.floor(frame.index / 3)][field] = frame.input; frame.edit = false; }
+      } else if (frame.edit && str && /^[0-9:-]$/.test(str) && frame.input.length < 16) frame.input += str;
+      else if (!frame.edit && str === 'e') {
+        const field = ['date', 'start', 'end'][frame.index % 3];
+        frame.input = '';
+        frame.edit = true;
+      } else if (!frame.edit && str === 's') {
+        try {
+          const context = this.features.registerCurrentExamSchedule(frame.exam, frame.subjects, frame.rows);
+          this.currentExamFrames.push({ kind: 'exam-schedule-confirm', rows: [], exam: frame.exam, context });
+        } catch (error) { this.message = error.message; }
+      }
+      return true;
+    }
+    if (frame?.kind === 'exam-marking-student' && (frame.rescoreInput !== undefined || frame.rescoreConfirm || frame.rescoreScores && ['s', 'n'].includes(str))) return this.handleCurrentExamRescore(frame, str, key);
+    if (frame?.kind === 'exam-schedule-confirm') {
+      if (str === 'n' || key.name === 'escape') { this.currentExamFrames.pop(); this.message = '已取消考试时间保存'; }
+      else if (str === 'y') {
+        const features = this.features, parent = this.currentExamFrames.at(-2), context = frame.context;
+        const isCurrent = () => this.features === features && this.page === 'browse' && this.browsePage === 'current-exams' && this.currentExamFrames.at(-1) === frame;
+        return this.operation(async () => {
+          await features.saveCurrentExamSchedule(context, isCurrent);
+          if (!isCurrent()) return;
+          this.currentExamFrames.pop();
+          parent.rows = [];
+          try { parent.rows = await features.loadCurrentExamSubjects(parent.exam); this.message = '考试时间已保存'; }
+          catch { this.message = '考试时间已提交；科目刷新失败，请按 r 重读，不要重复提交'; }
+        });
+      }
+      return true;
+    }
+    if (frame?.kind === 'venue-create-input') {
+      if (key.name === 'escape' && frame.edit) frame.edit = false;
+      else if (key.name === 'escape') this.currentExamFrames.pop();
+      else if (frame.edit && key.name === 'backspace') frame.input = Array.from(frame.input).slice(0, -1).join('');
+      else if (frame.edit && ['enter', 'return'].includes(key.name)) {
+        const valid = frame.field === 'prefix' ? /^\d*$/.test(frame.input) && frame.input.length <= 16 : /^\d+$/.test(frame.input) && Number(frame.input) >= 1 && Number(frame.input) <= 999;
+        const value = valid ? frame.field === 'prefix' ? frame.input : Number(frame.input) : null;
+        if (value === null) this.message = '请输入有效值';
+        else { frame.spec[frame.field] = value; frame.edit = false; }
+      }
+      else if (frame.edit && str && (frame.field === 'prefix' ? /^\d+$/.test(str) && frame.input.length < 16 : /^\d+$/.test(str) && frame.input.length < 3)) frame.input += str;
+      else if (str === 'e') {
+        frame.field = frame.inputField === 'startRoom' ? 'prefix' : 'startRoom';
+        frame.inputField = frame.field;
+        frame.input = String(frame.spec[frame.field]);
+        frame.edit = true;
+      }
+      else if (str === 'n') {
+        try {
+          const context = this.features.registerCurrentExamVenueCreation(frame.stage, frame.grade.id, frame.classType, frame.classes, { ...frame.spec, classIds: frame.spec.classIds });
+          this.currentExamFrames.push({ kind: 'venue-create-confirm', rows: [], stage: frame.stage, context });
+        } catch (error) { this.message = error.message; }
+      }
+      return true;
+    }
+    if (frame?.kind === 'venue-create-name') {
+      if (key.name === 'escape') this.currentExamFrames.pop();
+      else if (key.name === 'backspace') frame.value = Array.from(frame.value).slice(0, -1).join('');
+      else if (['enter', 'return'].includes(key.name)) {
+        if (!frame.value.trim() || frame.value.trim().length > 100) this.message = '方案名称必填且不超过 100 字';
+        else {
+          frame.spec.name = frame.value.trim();
+          this.currentExamFrames.push({ kind: 'venue-create-input', rows: [], stage: frame.stage, grade: frame.grade, classType: frame.classType,
+            classes: frame.classes, spec: frame.spec, inputField: 'startRoom' });
+        }
+      } else if (str && !/[\x00-\x1f\x7f]/.test(str) && frame.value.length + str.length <= 256) frame.value += str;
+      return true;
+    }
+    if (frame?.kind === 'venue-create-review') {
+      if (key.name === 'escape' || str === 'b') this.currentExamFrames.pop();
+      else if (str === 'y') this.currentExamFrames.push({ kind: 'venue-create-name', rows: [], stage: frame.stage, grade: frame.grade, classType: frame.classType, classes: frame.classes, spec: frame.spec, value: '' });
+      return true;
+    }
+    if (frame?.kind === 'venue-create-classes' && str === ' ') {
+      const row = frame.rows[frame.index];
+      if (row) frame.selected.has(row.id) ? frame.selected.delete(row.id) : frame.selected.add(row.id);
+      return true;
+    }
+    if (frame?.kind === 'venue-create-classes' && (str === 'n' || key.name === 'escape')) { this.currentExamFrames.pop(); return true; }
+    if (frame?.kind === 'venue-create-classes' && str === 's') {
+      if (!frame.selected.size || ![...frame.selected].some(id => frame.rows.some(row => row.id === id && row.studentCount > 0))) { this.message = '请选择至少一个有学生的班级'; return true; }
+      const classes = frame.rows.filter(row => frame.selected.has(row.id));
+      const count = classes.reduce((sum, row) => sum + row.studentCount, 0);
+      const perRoom = frame.perRoom;
+      if (!Number.isSafeInteger(perRoom) || perRoom < 1 || perRoom > 999) { this.message = '每场人数须为 1–999 的整数'; return true; }
+      const roomCount = Math.ceil(count / perRoom), lastRoomCount = count % perRoom || Math.min(count, perRoom);
+      this.currentExamFrames.push({ kind: 'venue-create-review', rows: [], summaryRows: [
+        `年级：${frame.grade.name} · ${frame.classType === 3 ? '教学班' : '行政班'}`,
+        `选中 ${classes.length} 个班 · 学生人数合计 ${count}`,
+        `每场 ${perRoom} 人 · 预计 ${roomCount} 场 · 末场 ${lastRoomCount} 人`,
+        '按随机方式编排；考号随场次和座位生成。',
+      ], stage: frame.stage, grade: frame.grade, classType: frame.classType, classes, spec: { name: '', classIds: classes.map(row => row.id), perRoom, startRoom: 1, prefix: '' } });
+      return true;
+    }
+    if (frame?.kind === 'venue-create-review' && ['r', 'n', 'p', 'f'].includes(str) && frame.spec) {
+      if (str === 'r' || str === 'f') frame.spec.startRoom = Math.max(1, Math.min(999, frame.spec.startRoom + (str === 'f' ? 1 : -1)));
+      if (str === 'n' || str === 'p') frame.spec.perRoom = Math.max(1, Math.min(999, frame.spec.perRoom + (str === 'p' ? 1 : -1)));
+      const studentCount = frame.classes.reduce((sum, row) => sum + row.studentCount, 0);
+      const roomCount = Math.ceil(studentCount / frame.spec.perRoom), last = studentCount % frame.spec.perRoom || Math.min(studentCount, frame.spec.perRoom);
+      frame.summaryRows[2] = `每场 ${frame.spec.perRoom} 人 · 预计 ${roomCount} 场 · 末场 ${last} 人`;
+    }
+    if (frame?.kind === 'venue-create-confirm') {
+      if (str === 'n' || key.name === 'escape') { this.currentExamFrames.pop(); this.message = '已取消生成'; }
+      else if (str === 'y') {
+        const features = this.features, parent = this.currentExamFrames.at(-7), context = frame.context;
+        const isCurrent = () => this.features === features && this.page === 'browse' && this.browsePage === 'current-exams' && this.currentExamFrames.at(-1) === frame;
+        return this.operation(async () => {
+          try { await features.createCurrentExamVenuePlan(context, isCurrent); }
+          catch (error) { throw error; }
+          if (!isCurrent()) return;
+          this.currentExamFrames.splice(-6);
+          try {
+            const result = await features.loadCurrentExamVenuePlans(parent.page, frame.stage);
+            parent.rows = result.rows; parent.totalPage = result.totalPage; parent.page = result.page; this.message = '考场方案已生成';
+          } catch { this.message = '考场方案已生成；方案列表刷新失败，可按 r 重读'; }
+        });
+      }
+      return true;
+    }
+    if (frame?.kind === 'venue-create-input') return true;
+    if (['exam-paper-teacher', 'exam-venue-binding'].includes(frame?.kind)) return this.handleCurrentExamSubjectChoice(frame, str, key);
+    if (frame?.kind === 'exam-marking-edit') return this.handleCurrentExamAssignment(frame, str, key);
+    if (frame?.kind === 'exam-marking-check' && (frame.publicationConfirm || str === 'P')) return this.handleCurrentExamPublication(frame, str, key);
+    if (frame?.kind === 'students' && (frame.intakeConfirm || this.examScan?.frame === frame || ['a', 'd', 's', 'f'].includes(str))) return this.handleCurrentExamIntake(frame, str, key);
+    if (frame?.kind === 'marking-responses' && (frame.scoreInput !== undefined || frame.scoreConfirm)) return this.handleCurrentExamMarkingScore(frame, str, key);
+    if (frame?.pathInput !== undefined) {
+      if (key.name === 'escape') { delete frame.pathInput; this.message = '已取消导出'; }
+      else if (key.name === 'enter' || key.name === 'return') {
+        const filePath = frame.pathInput.trim();
+        delete frame.pathInput;
+        return this.operation(async () => {
+          validateWorkbookPath(filePath);
+          const groups = await this.features.loadCurrentExamVenueDetail(frame.plan, { mode: frame.mode, options: frame.rows, selected: frame.selected });
+          await saveExamVenueWorkbook(groups, filePath);
+          this.message = '考场分配 XLSX 已保存';
+        });
+      } else {
+        if (key.name === 'backspace') frame.pathInput = Array.from(frame.pathInput).slice(0, -1).join('');
+        else if (!key.ctrl && !key.meta && str && !/[\x00-\x1f\x7f]/.test(str) && frame.pathInput.length + str.length <= 1024) frame.pathInput += str;
+        this.message = `保存至：${frame.pathInput}`;
+      }
+      return true;
+    }
+    if (frame?.kind === 'paper-ai-config') {
+      if (key.name === 'up' || str === 'k') frame.index = Math.max(0, frame.index - 1);
+      else if (key.name === 'down' || str === 'j') frame.index = Math.min(frame.ratios.length + frame.quantities.length + frame.sources.length - 1, frame.index + 1);
+      else if (key.name === 'left' || key.name === 'right') {
+        const direction = key.name === 'left' ? -1 : 1;
+        if (frame.index < 5) { const current = frame.ratios[frame.index]; const next = Math.max(0, Math.min(100, current + direction * 5)); const other = frame.ratios.findIndex((_, index) => index !== frame.index && frame.ratios[index] >= 5); if (next !== current && other >= 0 && (direction < 0 ? current >= 5 : frame.ratios[other] >= 5)) { frame.ratios[frame.index] = next; frame.ratios[other] -= direction * 5; } }
+        else if (frame.index < 5 + frame.quantities.length) { const row = frame.quantities[frame.index - 5]; row.count = Math.max(0, Math.min(50, row.count + direction)); }
+        else { const source = ['本校资源', '平台资源', '我的资源'][frame.index - 5 - frame.quantities.length]; if (frame.sources.includes(source)) frame.sources = frame.sources.filter(item => item !== source); else frame.sources.push(source); }
+        return true;
+      } else if (key.name === 'space' || str === ' ') {
+        const source = ['本校资源', '平台资源', '我的资源'][frame.index - 5 - frame.quantities.length];
+        if (source) frame.sources = frame.sources.includes(source) ? frame.sources.filter(item => item !== source) : [...frame.sources, source];
+        return true;
+      } else if (str === 's') {
+        const total = frame.ratios.reduce((sum, value) => sum + value, 0);
+        if (total !== 100 || !frame.quantities.some(row => row.count > 0) || !frame.sources.length) { this.message = '难度需合计 100%，题型数量至少 1，且选择资源来源'; return true; }
+        frame.configuration = { entries: [...frame.selected.values()], ratios: frame.ratios.slice(), quantities: frame.quantities.map(row => ({ ...row })), sources: frame.sources.slice() };
+        frame.rows = [`试卷：${frame.paper.name} · ${frame.paper.subject}`, `教材：${frame.book.name}`, `范围：${frame.configuration.entries.map(row => row.name).join('、')}`, `难度：${frame.ratios.join('/')}`, `题型：${frame.quantities.filter(row => row.count).map(row => `${row.name} ${row.count}`).join('、')}`, `来源：${frame.sources.join('、')}`];
+        frame.kind = 'paper-ai-confirm'; return true;
+      }
+      return true;
+    }
+    if (frame?.kind === 'paper-editor') {
+      if (frame.paperEditorInput) return this.runCurrentExamPaperEditorInput(frame, key, str);
+      if (key.name === 'escape') { this.currentExamFrames.pop(); this.message = '已退出编辑，未保存的终端草稿已丢弃'; return true; }
+      if (frame.paperEditorConfirm) {
+        if (str === 'n') { frame.paperEditorConfirm = false; this.message = '已取消保存'; return true; }
+        if (str === 'y') {
+          const features = this.features, paper = frame.paper, parent = this.currentExamFrames.at(-2);
+          frame.paperEditorConfirm = false;
+          const isCurrent = () => this.features === features && this.page === 'browse' && this.browsePage === 'current-exams' && this.currentExamFrames.at(-1) === frame;
+          return this.operation(async () => {
+            const fresh = await features.saveCurrentExamPaperEditor(paper, frame.draft, isCurrent);
+            if (!isCurrent()) return;
+            frame.draft = features.buildCurrentExamEditorDraft?.(fresh, { ...paper, exam_subject_id: paper.subjectId }) || frame.draft;
+            frame.version = null;
+            frame.dirty = false;
+            if (parent) parent.rows = [];
+            try { frame.rows = await features.loadCurrentExamPaperView(paper, 'paper-preview'); }
+            catch { frame.rows = ['试卷已保存；刷新预览失败，可按 r 重试。']; }
+            this.message = '试卷已保存并回读；返回任务页将刷新状态';
+          });
+        }
+        return true;
+      }
+      if (str === 's') {
+        if (this.features.currentExamPaperEditLocks.has(frame.paper.paperId)) { this.message = '该试卷保存结果待核对，请到网页查看'; return true; }
+        try {
+          buildCurrentExamMakePaperPayload({ ...frame.draft, task: { ...frame.draft.task, exam_subject_id: frame.paper.subjectId, paper_id: frame.paper.paperId } });
+          frame.draft.version = frame.version;
+          frame.draft.sourceVersion = frame.sourceVersion;
+          frame.paperEditorConfirm = true;
+          frame.rows = this.currentExamPaperEditorRows(frame).concat(['', '确认保存以上试卷？y 保存 / n 取消']);
+          this.message = '提交前会重读任务和试卷版本；变化时不会写入';
+        } catch (error) { this.message = error.message; }
+        return true;
+      }
+      const target = frame.targets[frame.targetIndex ?? 0];
+      if (!target) return true;
+      if (key.name === 'up' || str === 'k') { frame.targetIndex = Math.max(0, (frame.targetIndex ?? 0) - 1); frame.index = this.currentExamPaperEditorDisplayIndex(frame, frame.targetIndex); return true; }
+      if (key.name === 'down' || str === 'j') { frame.targetIndex = Math.min(frame.targets.length - 1, (frame.targetIndex ?? 0) + 1); frame.index = this.currentExamPaperEditorDisplayIndex(frame, frame.targetIndex); return true; }
+      if (target.kind === 'template' && (key.name === 'space' || str === ' ')) {
+        frame.draft.template = frame.draft.template.includes(target.value) ? frame.draft.template.filter(value => value !== target.value) : [...frame.draft.template, target.value];
+        frame.dirty = true; this.syncCurrentExamPaperEditor(frame); return true;
+      }
+      if (target.kind === 'sort' && (key.name === 'left' || key.name === 'right' || ['[', ']'].includes(str))) {
+        const sorts = ['由易到难', '由难到易', '自定义'], delta = key.name === 'left' || str === '[' ? -1 : 1;
+        frame.draft.sort = sorts[(sorts.indexOf(frame.draft.sort) + delta + sorts.length) % sorts.length];
+        frame.dirty = true; this.syncCurrentExamPaperEditor(frame); return true;
+      }
+      if (target.kind === 'item' && ['J', 'K'].includes(str)) {
+        const group = frame.draft.groups[target.groupIndex], itemIndex = target.itemIndex;
+        const swapIndex = itemIndex + (str === 'J' ? -1 : 1);
+        if (group.items[swapIndex]) {
+          [group.items[itemIndex], group.items[swapIndex]] = [group.items[swapIndex], group.items[itemIndex]];
+          frame.dirty = true; this.syncCurrentExamPaperEditor(frame);
+          frame.targetIndex = frame.targets.findIndex(row => row.kind === 'item' && row.groupIndex === target.groupIndex && row.itemIndex === swapIndex);
+          frame.index = this.currentExamPaperEditorDisplayIndex(frame, frame.targetIndex);
+        } else {
+          this.message = '题目已到达当前题组边界';
+        }
+        return true;
+      }
+      if (['enter', 'return'].includes(key.name) && ['text', 'group', 'ask', 'fill'].includes(target.kind)) {
+        let value = '';
+        if (target.kind === 'text') value = frame.draft.text[target.key];
+        else if (target.kind === 'group') value = frame.draft.groups[target.groupIndex].title;
+        else if (target.kind === 'ask') value = frame.draft.groups[target.groupIndex].items[target.itemIndex].ask_list[target.askIndex].score;
+        else value = frame.draft.groups[target.groupIndex].items[target.itemIndex].ask_list[target.askIndex].fill_score[target.fillIndex];
+        frame.paperEditorInput = { value: String(value ?? '') };
+        this.message = '输入新值 · Enter 应用 · Esc 取消';
+        return true;
+      }
+      return true;
+    }
+    if (frame?.kind === 'paper-sheet-editor') {
+      const options = this.currentExamAnswerSheetOptions(frame);
+      const target = options[frame.selected ?? 0];
+    if (key.name === 'escape') { this.currentExamFrames.pop(); this.message = '已退出答题卡设计，未保存修改已丢弃'; return true; }
+      if (frame.answerSheetConfirm) {
+        if (str === 'n') { frame.answerSheetConfirm = false; frame.rows = this.currentExamAnswerSheetRows(frame); this.message = '已取消答题卡保存'; return true; }
+        if (str === 'y') {
+          const features = this.features, paper = frame.paper, parent = this.currentExamFrames.at(-2), draft = frame.draft, expected = frame.expected;
+          frame.answerSheetConfirm = false;
+          const isCurrent = () => this.features === features && this.page === 'browse' && this.browsePage === 'current-exams' && this.currentExamFrames.at(-1) === frame;
+          return this.operation(async () => {
+            const saved = await features.saveCurrentExamAnswerSheet(paper, draft, expected, isCurrent);
+            if (!isCurrent()) return;
+            const area = saved.html_config ?? saved.answerAreaSettings;
+            frame.rows = ['答题卡已保存并通过 GET 回读', `题目签名：${area.signature ? '一致' : '缺失'}`, `页面：${(saved.point ?? saved.coordinates)?.pages?.length || 0} · 计分区域：${area.source?.length || 0}`];
+            frame.answerSheetConfirm = false;
+            if (parent) parent.rows = [];
+            this.message = '答题卡已保存并回读；未知结果不会自动重试';
+          });
+        }
+        return true;
+      }
+      if (str === 's') {
+        try {
+          const payload = buildAnswerSheetPayload(frame.paper.paperId, frame.draft);
+          if (!payload.point.length || !payload.point[0]?.elements?.length || frame.draft.layout?.errors?.length) throw new Error(frame.draft.layout?.errors?.[0] || '答题卡坐标不完整');
+          frame.answerSheetConfirm = true;
+          frame.rows = this.currentExamAnswerSheetRows(frame).concat(['', '确认保存答题卡？y 保存 / n 取消', '提交前会重读试卷版本与题目签名']);
+          this.message = '提交前会复核试卷版本；变化时不会写入';
+        } catch (error) { this.message = error.message; }
+        return true;
+      }
+      if (key.name === 'up' || str === 'k') { frame.selected = Math.max(0, (frame.selected || 0) - 1); return true; }
+      if (key.name === 'down' || str === 'j') { frame.selected = Math.min(options.length - 1, (frame.selected || 0) + 1); return true; }
+      if (!target) return true;
+      const layout = frame.draft.layoutSettings;
+      const delta = key.name === 'left' || str === '[' ? -1 : key.name === 'right' || str === ']' ? 1 : 0;
+      try {
+        if (target.key === 'paper' && delta) { layout.paper = layout.paper === 'A3' ? 'A4' : 'A3'; this.rebuildCurrentExamAnswerSheet(frame); }
+        else if (target.key === 'columns' && delta && layout.paper === 'A3') { layout.columns = layout.columns === 2 ? 3 : 2; this.rebuildCurrentExamAnswerSheet(frame); }
+        else if (target.key === 'identity' && delta) { layout.identity = layout.identity === '条码+填涂' ? '填涂' : '条码+填涂'; this.rebuildCurrentExamAnswerSheet(frame); }
+        else if (target.key === 'digits' && delta) { layout.digits = Math.max(5, Math.min(14, layout.digits + delta)); this.rebuildCurrentExamAnswerSheet(frame); }
+        else if (target.key === 'ink' && delta) { layout.ink = layout.ink === 'black' ? 'red' : 'black'; this.rebuildCurrentExamAnswerSheet(frame); }
+        else if (target.key === 'choiceColumns' && delta) { layout.choiceColumns = Math.max(1, Math.min(4, layout.choiceColumns + delta)); this.rebuildCurrentExamAnswerSheet(frame); }
+        else if (target.key === 'choiceGroupSize' && delta) { layout.choiceGroupSize = Math.max(1, Math.min(5, layout.choiceGroupSize + delta)); this.rebuildCurrentExamAnswerSheet(frame); }
+        else if (target.key === 'choiceAutoLayout' && (key.name === 'space' || str === ' ')) { layout.choiceAutoLayout = !layout.choiceAutoLayout; this.rebuildCurrentExamAnswerSheet(frame); }
+        else return true;
+        this.message = '答题卡版面已重排；s 审核保存';
+      } catch (error) { this.message = error.message; }
+      return true;
+    }
+    if (key.name === 'escape' || str === 'b') {
+      if (this.currentExamFrames.length > 1) {
+        const frame = this.currentExamFrames.at(-1);
+        if (this.examScan?.frame === frame) this.closeExamScanner();
+        this.currentExamFrames.pop(); this.message = '已返回上一级'; return true;
+      }
+      this.closeExamScanner();
+      this.currentExamFrames = [];
+      this.browsePage = 'handouts';
+      return this.loadBrowsePage();
+    }
+    if (frame?.kind === 'marking-responses') {
+      if (str === 'n' || str === 'r') {
+        if (frame.drafts.size) { this.message = '请先处理评分草稿，再读取下一批'; return true; }
+        return this.loadCurrentExamMarkingBatch(frame);
+      }
+      if (str === 'D') { frame.drafts.delete(frame.rows[frame.index]?.id); this.message = '已清除本份草稿'; return true; }
+      if (str === 's' || str === 'S') return this.handleCurrentExamMarkingScore(frame, str, key);
+      if (str === 'o') {
+        const image = frame.rows[frame.index]?.image;
+        if (!image) { this.message = '该作答没有受信任的图片'; return true; }
+        if (this.openExternal(image)) this.message = '已请求打开作答图';
+      } else if (['left', 'right'].includes(key.name) || ['[', ']'].includes(str)) {
+        const delta = key.name === 'left' || str === '[' ? -1 : 1;
+        frame.index = Math.max(0, Math.min(frame.index + delta, frame.rows.length - 1));
+        frame.scroll = 0;
+      } else if (str === 'j' || key.name === 'down') frame.scroll += 1;
+      else if (str === 'k' || key.name === 'up') frame.scroll = Math.max(0, frame.scroll - 1);
+      return true;
+    }
+    if (frame && ['paper-finish-books', 'paper-finish-chapters'].includes(frame.kind)) {
+      if (str === 'j' || key.name === 'down') { frame.index = Math.min(frame.rows.length - 1, frame.index + 1); return true; }
+      if (str === 'k' || key.name === 'up') { frame.index = Math.max(0, frame.index - 1); return true; }
+    }
+    if (['paper-preview', 'paper-sheet', 'exam-marking-check', 'exam-marking-assignment', 'exam-marking-student'].includes(frame?.kind)) {
+      if (str === 'r' && frame.kind === 'paper-preview' && frame.paper.pendingGeneratedPaperId) {
+        const features = this.features;
+        return this.operation(async () => {
+          frame.rows = await features.loadCurrentExamGeneratedPaperPreview(frame.paper);
+          if (this.features === features && this.currentExamFrames.at(-1) === frame) { frame.scroll = 0; this.message = `AI 试卷预览已恢复 · ${frame.rows.length} 行 · 只读`; }
+        });
+      }
+      if (str === 'r' && !['exam-marking-assignment'].includes(frame.kind)) { frame.scroll = 0; return this.loadCurrentExamFrame(frame); }
+      if (frame.kind === 'exam-marking-student' && str === 'e') {
+        const student = frame.student, result = student?.result;
+        if (this.features.currentExamRescoreState(result) !== 'ready') { this.message = '只有当前存在答卷的学生可修改成绩'; return true; }
+        delete frame.rescoreScores;
+        frame.rescoreInput = '';
+        this.message = '输入各小问新分数，以逗号分隔；Enter 校验';
+        return true;
+      }
+      if (frame.kind === 'exam-marking-student' && str === 's') {
+        const student = frame.student, result = student?.result;
+        if (this.features.currentExamRescoreState(result) !== 'ready' || !frame.rescoreScores) { this.message = '请先输入并校验新分数'; return true; }
+        frame.rescoreConfirm = true;
+        return true;
+      }
+      if (str === 'j' || key.name === 'down') frame.scroll += 1;
+      else if (str === 'k' || key.name === 'up') frame.scroll = Math.max(0, frame.scroll - 1);
+      return true;
+    }
+    if (frame.kind === 'my-papers' && str === 'e') {
+      const paper = frame.rows[frame.index];
+      if (!paper?.paperId) { this.message = '当前任务尚无已保存的试卷'; return true; }
+      if (paper.status === 'examed' || paper.locked) { this.message = '当前任务已开始考试或已锁定，不能编辑'; return true; }
+      const next = { kind: 'paper-editor', paper, rows: [], targets: [], index: 0, scroll: 0, draft: null, version: null, dirty: false };
+      this.currentExamFrames.push(next);
+      return this.loadCurrentExamFrame(next);
+    }
+    if (!frame || str === 'r') return frame ? frame.kind === 'venue-seats' ? true : this.loadCurrentExamFrame(frame) : this.loadBrowsePage();
+    if (frame.kind === 'subjects' && str === 'v') {
+      const subject = frame.rows[frame.index];
+      if (!subject) return true;
+      if (subject.venueBindingLocked) { this.message = '已开始收录或已发布阅卷，不能更换方案'; return true; }
+      const next = { kind: 'exam-venue-binding', exam: frame.exam, subject, rows: [], index: 0, page: 1, totalPage: 1 };
+      this.currentExamFrames.push(next);
+      return this.loadCurrentExamFrame(next);
+    }
+    if (frame.kind === 'venue-plans' && str === 'n') {
+      const features = this.features;
+      return this.operation(async () => {
+        const stageId = features.stageId || await features.loadStage();
+        const options = await features.loadExamScoreOptions(stageId);
+        const grades = options.grade_list.filter(row => Number.isSafeInteger(Number(row.id)) && Number(row.id) > 0);
+        if (!grades.length) throw new Error('当前学段没有可用年级');
+        this.currentExamFrames.push({ kind: 'venue-create-grades', rows: grades.map(row => ({ id: row.id, name: row.name })), index: 0, stage: stageId });
+        this.message = `${grades.length} 个年级 · 选择后加载班级`;
+      });
+    }
+    if (frame.kind === 'venue-create-grades' && str === '1') frame.classType = 1;
+    if (frame.kind === 'venue-create-grades' && str === '3') frame.classType = 3;
+    if (frame.kind === 'venue-create-grades' && ['enter', 'return'].includes(key.name)) {
+      if (![1, 3].includes(frame.classType)) { this.message = '按 1 选行政班，按 3 选教学班'; return true; }
+      const grade = frame.rows[frame.index];
+      if (!grade) return true;
+      const next = { kind: 'venue-create-classes', rows: [], index: 0, stage: frame.stage, grade, classType: frame.classType, selected: new Set(), perRoom: 30 };
+      this.currentExamFrames.push(next);
+      return this.loadCurrentExamFrame(next);
+    }
+    if (frame.kind === 'subjects' && str === 't') {
+      const subject = frame.rows[frame.index];
+      if (!subject) return true;
+      const features = this.features;
+      return this.operation(async () => {
+        const rows = await features.loadCurrentExamPaperTeacherOptions(frame.exam, subject);
+        if (this.features !== features || this.currentExamFrames.at(-1) !== frame) return;
+        this.currentExamFrames.push({ kind: 'exam-paper-teacher', exam: frame.exam, subject, rows, index: 0 });
+        this.message = `${rows.length} 位候选教师`;
+      });
+    }
+    if (frame.kind === 'subjects' && str === 'm') {
+      const subject = frame.rows[frame.index];
+      if (!subject?.paperId) { this.message = '当前科目没有可查看的试卷'; return true; }
+      const next = { kind: 'exam-marking-config', exam: frame.exam, subject, rows: [], index: 0 };
+      this.currentExamFrames.push(next);
+      return this.loadCurrentExamFrame(next);
+    }
+    if (frame.kind === 'exam-marking-config' && str === 'c') {
+      if (!frame.config || !['pending', 'processing', 'done'].includes(frame.config.status)) { this.message = '当前阅卷状态不可执行发布检查'; return true; }
+      const next = { kind: 'exam-marking-check', exam: frame.exam, subject: frame.subject, rows: [], index: 0, scroll: 0 };
+      this.currentExamFrames.push(next);
+      return this.loadCurrentExamFrame(next);
+    }
+    if (frame.kind === 'exam-marking-config' && str === 'a') {
+      const question = frame.rows[frame.index];
+      if (!question) return true;
+      const rows = [`第 ${question.no || '—'} 题 · ${question.name || '—'}`, `模式 ${question.mode || '—'} · 规则 ${question.rule || '—'}`,
+        ...question.teachers.map(item => `${item.name || '未命名教师'} · 已批 ${item.done ?? '—'}/${item.need ?? '—'}`)];
+      if (!question.teachers.length) rows.push('未分配教师');
+      this.currentExamFrames.push({ kind: 'exam-marking-assignment', exam: frame.exam, subject: frame.subject, rows, scroll: 0 });
+      return true;
+    }
+    if (frame.kind === 'exam-marking-config' && str === 'e') {
+      const question = frame.rows[frame.index];
+      if (!question) return true;
+      const features = this.features;
+      return this.operation(async () => {
+        const draft = await features.loadCurrentExamMarkingAssignment(frame.exam, frame.subject, frame.config, question);
+        if (this.features !== features || this.currentExamFrames.at(-1) !== frame) return;
+        const counts = new Map();
+        if (!draft.transfer) for (const teacher of draft.teachers) {
+          const count = question.teachers.find(item => item.id === teacher.id)?.need;
+          if (Number.isSafeInteger(count) && count > 0) counts.set(teacher, count);
+        }
+        const mode = question.mode === 'ai' || (!question.mode && question.name === '多选题') ? 'ai' : 'tea';
+        this.currentExamFrames.push({ kind: 'exam-marking-edit', exam: frame.exam, subject: frame.subject, question, draft, counts, mode, rule: question.rule, index: 0, rows: [] });
+        this.message = '尚未提交';
+      });
+    }
+    if (str === 'E') { this.currentExamFrames = []; this.browsePage = 'exam-scores'; this.examScorePage = 1; return this.loadBrowsePage(); }
+    if (frame.kind === 'subjects' && str === 's') {
+      if (!frame.rows.length || !frame.exam.start || !frame.exam.end) { this.message = '当前考试缺少完整科目或考试日期'; return true; }
+      const rows = frame.rows.map(subject => {
+        const start = subject.startTime.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
+        const end = subject.endTime.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
+        return { subjectId: subject.id, examId: frame.exam.id, subject: subject.name,
+          date: start?.[1] || end?.[1] || frame.exam.start, start: start?.[2] || '', end: end?.[2] || '' };
+      });
+      this.currentExamFrames.push({ kind: 'exam-schedule-input', exam: frame.exam, subjects: frame.rows, rows, index: 0 });
+      this.message = '↑↓/[] 选择科目字段 · e 编辑 · s 审核';
+      return true;
+    }
+    if (['v', 'm', 'p'].includes(str) && frame.kind === 'exams') {
+      const next = str === 'v' ? { kind: 'venue-plans', rows: [], index: 0, page: 1, totalPage: 1 }
+        : str === 'p' ? { kind: 'my-papers', rows: [], index: 0, page: 1, totalPage: 1 } : { kind: 'marking-tasks', rows: [], index: 0 };
+      this.currentExamFrames.push(next);
+      return this.loadCurrentExamFrame(next);
+    }
+    if (frame.kind === 'exams' && str === 'n') {
+      const features = this.features, parent = frame;
+      return this.operation(async () => {
+        const options = await features.loadCurrentExamCreationOptions();
+        if (this.features !== features || this.currentExamFrames.at(-1) !== parent) return;
+        this.currentExamFrames.push({ kind: 'exam-create-input', options, rows: [], fields: ['name', 'type', 'gradeId', 'startDate', 'endDate', 'subjectIds'], index: 0, subjectIndex: 0, editing: false,
+          values: { name: '', typeIndex: 0, gradeIndex: 0, startDate: '', endDate: '', subjectIds: new Set() } });
+        this.message = 'e 编辑文本 · ↑↓选择 · 空格勾科目 · []切字段 · s复核';
+      });
+    }
+    if (['exams', 'venue-plans', 'my-papers'].includes(frame.kind) && (['[', ']'].includes(str) || ['left', 'right'].includes(key.name))) {
+      const delta = str === '[' || key.name === 'left' ? -1 : 1;
+      const next = Math.max(1, Math.min(frame.totalPage, frame.page + delta));
+      if (next !== frame.page) { frame.page = next; frame.index = 0; return this.loadCurrentExamFrame(frame); }
+      return true;
+    }
+    if (frame.kind === 'paper-finish-books' && ['enter', 'return'].includes(key.name)) {
+      const book = frame.rows[frame.index];
+      if (!book) return true;
+      const features = this.features, parent = frame;
+      const next = { kind: 'paper-finish-chapters', paper: frame.paper, book, rows: [], selected: new Set(), index: 0 };
+      this.currentExamFrames.push(next);
+      return this.operation(async () => {
+        next.rows = await features.loadCurrentExamPaperFinishChapters(next.paper, book);
+        if (this.features !== features || this.currentExamFrames.at(-1) !== next || this.currentExamFrames.at(-2) !== parent) return;
+        this.message = '空格选择章节 · s 复核';
+      });
+    }
+    if (frame.kind === 'paper-ai-books' && ['enter', 'return'].includes(key.name)) {
+      const book = frame.rows[frame.index];
+      if (!book) return true;
+      const next = { kind: 'paper-ai-scope', paper: frame.paper, book, rangeKind: 'chapters', rows: [], selected: new Map(), index: 0, ratios: [10, 25, 40, 20, 5], quantities: frame.types.map(type => ({ typeId: type.id, name: type.name, count: 0 })), sources: ['本校资源'] };
+      this.currentExamFrames.push(next);
+      return this.operation(async () => {
+        next.rows = await this.features.loadCurrentExamPaperGenerationScope(next.paper, next.book, next.rangeKind);
+        if (this.currentExamFrames.at(-1) === next) this.message = 'Space 选范围 · Tab 切章节/知识点 · s 下一步';
+      });
+    }
+    if (frame.kind === 'paper-ai-scope') {
+      if (key.name === 'tab') {
+        frame.rangeKind = frame.rangeKind === 'chapters' ? 'knowledge' : 'chapters'; frame.rows = []; frame.index = 0;
+        return this.operation(async () => { frame.rows = await this.features.loadCurrentExamPaperGenerationScope(frame.paper, frame.book, frame.rangeKind); this.message = `已加载${frame.rangeKind === 'chapters' ? '章节' : '知识点'} ${frame.rows.length} 项`; });
+      }
+      if (key.name === 'space' || str === ' ') { const row = frame.rows[frame.index]; if (row) frame.selected.has(`${frame.rangeKind}:${row.id}`) ? frame.selected.delete(`${frame.rangeKind}:${row.id}`) : frame.selected.set(`${frame.rangeKind}:${row.id}`, { ...row, kind: frame.rangeKind === 'chapters' ? 'chapter' : 'knowledge' }); return true; }
+      if (str === 's') { if (!frame.selected.size) { this.message = '至少选择一个章节或知识点'; return true; } frame.kind = 'paper-ai-config'; frame.index = 0; return true; }
+    }
+    if (frame.kind === 'paper-ai-confirm') {
+      if (str === 'n' || key.name === 'escape') { frame.kind = 'paper-ai-config'; return true; }
+      if (str === 'y') {
+        const features = this.features, list = this.currentExamFrames.at(-4);
+        const isCurrent = () => this.features === features && this.page === 'browse' && this.currentExamFrames.at(-1) === frame;
+        return this.operation(async () => {
+          const result = await features.generateCurrentExamPaper(frame.paper, frame.book, frame.configuration, isCurrent);
+          if (!isCurrent()) return;
+          frame.kind = 'paper-preview'; frame.rows = result.preview; frame.index = 0; frame.paper.pendingGeneratedPaperId = result.paperId; frame.paper.paperId = result.paperId; frame.paper.status = 'papering';
+          this.message = `AI 试卷生成成功 · ${result.preview.length} 行预览 · 网页仍可继续编辑`;
+          if (list) { list.rows = []; }
+        });
+      }
+    }
+    if (frame.kind === 'paper-finish-chapters') {
+      if (str === ' ' || key.name === 'space') {
+        const chapter = frame.rows[frame.index];
+        if (chapter) frame.selected.has(chapter.id) ? frame.selected.delete(chapter.id) : frame.selected.add(chapter.id);
+        return true;
+      }
+      if (str === 's') {
+        if (!frame.selected.size) { this.message = '至少选择一个章节'; return true; }
+        frame.review = frame.rows.filter(row => frame.selected.has(row.id));
+        frame.kind = 'paper-finish-confirm';
+        this.message = '确认完成组卷？y 提交 / n 取消';
+        return true;
+      }
+    }
+    if (frame.kind === 'paper-finish-confirm') {
+      if (str === 'n' || key.name === 'escape') { frame.kind = 'paper-finish-chapters'; this.message = '已取消提交；章节选择仍保留'; return true; }
+      if (str === 'y') {
+        const features = this.features, paper = frame.paper, parent = this.currentExamFrames.at(-3), list = this.currentExamFrames.at(-2);
+        const isCurrent = () => this.features === features && this.page === 'browse' && this.browsePage === 'current-exams' && this.currentExamFrames.at(-1) === frame;
+        return this.operation(async () => {
+          await features.finishCurrentExamPaper(paper, frame.book, frame.review, isCurrent);
+          if (!isCurrent()) return;
+          this.currentExamFrames.splice(-2);
+          list.rows = [];
+          await this.loadCurrentExamFrame(list);
+          this.message = '已完成组卷并刷新本人任务';
+        });
+      }
+      return true;
+    }
+    if (frame.kind === 'my-papers' && (str === 'a' || str === 'v' || ['enter', 'return'].includes(key.name))) {
+      const paper = frame.rows[frame.index];
+      if (!paper?.paperId) { this.message = '当前任务尚无已保存的试卷'; return true; }
+      if (str === 'a' && paper.status !== 'papering') { this.message = '仅可为正在组卷的试卷设计或修改答题卡'; return true; }
+      const next = { kind: str === 'a' ? 'paper-sheet-editor' : str === 'v' ? 'paper-sheet' : 'paper-preview', paper, rows: [], index: 0, scroll: 0, selected: 0, draft: null, expected: null, preview: null };
+      this.currentExamFrames.push(next);
+      return this.loadCurrentExamFrame(next);
+    }
+    if (frame.kind === 'my-papers' && str === 'f') {
+      const paper = frame.rows[frame.index];
+      if (!paper || paper.status !== 'papering' || !paper.paperId) { this.message = '仅可完成已保存且正在组卷的任务'; return true; }
+      const parent = frame, features = this.features;
+      const next = { kind: 'paper-finish-books', paper, rows: [], index: 0 };
+      this.currentExamFrames.push(next);
+      return this.operation(async () => {
+        next.rows = await features.loadCurrentExamPaperFinishOptions(paper);
+        if (this.features !== features || this.currentExamFrames.at(-1) !== next || this.currentExamFrames.at(-2) !== parent) return;
+        this.message = `${next.rows.length} 本匹配学科教材 · Enter 选择`;
+      });
+    }
+    if (frame.kind === 'my-papers' && str === 'g') {
+      const paper = frame.rows[frame.index];
+      if (!paper || paper.status !== 'papering' || !paper.paperId) { this.message = '仅可为已保存且正在组卷的任务生成 AI 试卷'; return true; }
+      const parent = frame, features = this.features;
+      const next = { kind: 'paper-ai-books', paper, rows: [], index: 0 };
+      this.currentExamFrames.push(next);
+      return this.operation(async () => {
+        const options = await features.loadCurrentExamPaperGenerationOptions(paper);
+        if (this.features !== features || this.currentExamFrames.at(-1) !== next || this.currentExamFrames.at(-2) !== parent) return;
+        next.rows = options.books; next.types = options.types;
+        this.message = `${next.rows.length} 本匹配教材 · Enter 选择 AI 组卷教材`;
+      });
+    }
+    if (str === 'X' && ['venue-plans', 'venue-detail'].includes(frame.kind)) {
+      const plan = frame.plan || frame.rows[frame.index];
+      if (!plan) return true;
+      const next = { kind: 'venue-export', mode: 'room', plan, rows: [], selected: new Set(), index: 0 };
+      this.currentExamFrames.push(next);
+      return this.loadCurrentExamFrame(next);
+    }
+    if (frame.kind === 'venue-export') {
+      if (str === 't') { frame.mode = frame.mode === 'room' ? 'class' : 'room'; frame.index = 0; return this.loadCurrentExamFrame(frame); }
+      if (str === 'a') { frame.selected = new Set(frame.rows.map(row => row.id)); return true; }
+      if (str === 'A') { frame.selected.clear(); return true; }
+      if (str === ' ' || key.name === 'space') {
+        const row = frame.rows[frame.index];
+        if (row && !frame.selected.delete(row.id)) frame.selected.add(row.id);
+        return true;
+      }
+    }
+    if (key.name === 'up' || str === 'k') frame.index = Math.max(0, frame.index - 1);
+    else if (key.name === 'down' || str === 'j') frame.index = Math.min(Math.max(0, frame.rows.length - 1), frame.index + 1);
+    else if (key.name === 'enter' || key.name === 'return') {
+      if (frame.kind === 'venue-export') {
+        if (!frame.selected.size) { this.message = '请至少选择一个导出分组'; return true; }
+        frame.pathInput = '';
+        this.message = '输入本地 .xlsx 路径；Enter 保存，Esc 取消';
+        return true;
+      }
+      const row = frame.rows[frame.index];
+      if (!row || ['students', 'venue-seats', 'paper-preview', 'paper-sheet'].includes(frame.kind)) return true;
+      if (['exam-marking-config', 'exam-marking-venues', 'exam-marking-results'].includes(frame.kind)) {
+        const next = { exam: frame.exam, subject: frame.subject, config: frame.config, question: frame.question, room: frame.room, rows: [], index: 0 };
+        if (frame.kind === 'exam-marking-config') {
+          if (frame.config?.status !== 'published') { this.message = '发布后才可查看考场结果；按 a 查看题目分配'; return true; }
+          Object.assign(next, { kind: 'exam-marking-venues', question: row });
+        } else if (frame.kind === 'exam-marking-venues') Object.assign(next, { kind: 'exam-marking-results', room: row });
+        else {
+          const result = row.result;
+          const scores = result?.scores || [];
+          const total = scores.length && scores.every(score => score !== null) ? Math.round(scores.reduce((sum, score) => sum + score, 0) * 1e6) / 1e6 : null;
+          const student = { ...row, result };
+          const rows = this.currentExamMarkingStudentLines(student);
+          this.currentExamFrames.push({ ...next, kind: 'exam-marking-student', student, rows, scroll: 0 });
+          return true;
+        }
+        this.currentExamFrames.push(next);
+        return this.loadCurrentExamFrame(next);
+      }
+      if (frame.kind === 'marking-questions') {
+        if (row.done >= row.total) { this.message = '该题已完成或没有待批作答'; return true; }
+        const next = { kind: 'marking-responses', task: frame.task, questions: frame.rows, question: row, index: 0, scroll: 0, rows: [], drafts: new Map(), failures: new Map() };
+        this.currentExamFrames.push(next);
+        return this.loadCurrentExamMarkingBatch(next);
+      }
+      if (frame.kind === 'subjects' && !row.canViewIntake) { this.message = '当前科目未开放答题卡收录'; return true; }
+      const next = frame.kind === 'exams' ? { kind: 'subjects', exam: row }
+        : frame.kind === 'subjects' ? { kind: 'rooms', exam: frame.exam, subject: row }
+          : frame.kind === 'venue-plans' ? { kind: 'venue-detail', plan: row }
+            : frame.kind === 'venue-detail' ? { kind: 'venue-seats', plan: frame.plan, group: row }
+              : frame.kind === 'marking-tasks' ? { kind: 'marking-questions', task: row }
+              : { kind: 'students', exam: frame.exam, subject: frame.subject, room: row };
+      Object.assign(next, { index: 0, rows: [] });
+      this.currentExamFrames.push(next);
+      if (next.kind === 'venue-seats') { next.rows = row.students; this.message = `${next.rows.length} 条 · 只读`; return true; }
+      return this.loadCurrentExamFrame(next);
+    }
+    return true;
+  }
+
+  handleCurrentExamRescore(frame, str, key = {}) {
+    const student = frame.student, result = student?.result, features = this.features;
+    if (!frame.rescoreConfirm && frame.rescoreScores && str === 's') {
+      if (features.currentExamRescoreState(result) !== 'ready') { this.message = '当前成绩不可修改'; return true; }
+      frame.rescoreConfirm = true;
+      return true;
+    }
+    if (frame.rescoreConfirm) {
+      if (str === 'n' || key.name === 'escape') { frame.rescoreConfirm = false; this.message = '已取消改分'; }
+      else if (str === 'y') {
+        frame.rescoreConfirm = false;
+        const config = frame.config, question = frame.question, room = frame.room;
+        const isCurrent = () => this.features === features && this.page === 'browse' && this.browsePage === 'current-exams' && this.currentExamFrames.at(-1) === frame;
+        return this.operation(async () => {
+          await features.rescoreCurrentExamStudent(result, frame.rescoreScores, isCurrent);
+          delete frame.rescoreScores;
+          try {
+            const rows = await features.loadCurrentExamMarkingVenueResults(config, question, room);
+            const refreshed = rows.find(row => row.id === student.id);
+            frame.student = refreshed;
+            frame.rows = this.currentExamMarkingStudentLines(refreshed);
+            this.message = '学生分数已修改';
+          } catch { this.message = '已提交改分；详情刷新失败，请按 r 重读，不要重复提交'; }
+        });
+      }
+      return true;
+    }
+    if (key.name === 'escape' || str === 'n') { delete frame.rescoreInput; delete frame.rescoreScores; this.message = '已取消本次改分'; }
+    else if (key.name === 'backspace') frame.rescoreInput = frame.rescoreInput.slice(0, -1);
+    else if (key.name === 'enter' || key.name === 'return') {
+      try { frame.rescoreScores = features.validateCurrentExamRescore(result, frame.rescoreInput.split(',')); delete frame.rescoreInput; this.message = '新分数已校验 · s 审核提交'; }
+      catch (error) { this.message = error.message; }
+    } else if (str && /^[0-9., ]+$/.test(str) && frame.rescoreInput.length + str.length <= 512) frame.rescoreInput += str;
+    return true;
+  }
+
+  currentExamMarkingStudentLines(student) {
+    const result = student?.result;
+    if (!result) return [`${student?.name || '学生'} · 暂无批改结果`];
+    if (result.status === 'absent') return [`${student.name} · 缺考`];
+    const scores = result.scores || [];
+    const total = scores.length && scores.every(score => score !== null) ? scores.reduce((sum, score) => sum + score, 0) : null;
+    return [`${student.name} · ${student.group || '—'} · 座位 ${student.seat || '—'}`,
+      !result.hasResponse ? '暂无作答记录' : `本题得分：${total ?? '—'}`,
+      ...scores.map((score, index) => `第 ${index + 1} 小问：${score ?? '—'} / ${result.maxScores[index]}`),
+      ...(result.teacher || result.savedAt ? [[result.teacher, result.savedAt].filter(Boolean).join(' · ')] : [])];
   }
 
   get featureClasses() { return this.features?.classes || []; }
@@ -5550,7 +7159,150 @@ class App {
     });
   }
 
+  refreshQuestionEditorFields(editor) {
+    editor.fields = EDITOR_FIELDS.filter(field => Object.hasOwn(editor.draft, field)).map(field => ({
+      field, value: editor.draft[field], complex: editor.draft[field] !== null && typeof editor.draft[field] === 'object',
+    }));
+    editor.index = Math.max(0, Math.min(Number(editor.index) || 0, Math.max(0, editor.fields.length - 1)));
+  }
+
+  async loadQuestionEditor(questionId) {
+    const catalog = this.features.currentCatalog || await this.features.loadCurrentCatalog();
+    if (!Number(catalog?.volume_id)) throw new Error('当前教材缺少册次 volume_id，不能读取完整知识点编辑器');
+    await this.features.loadStage();
+    const source = await this.features.loadQuestionForEdit(questionId);
+    const editor = {
+      source, draft: source, index: 0, editing: false, buffer: '', field: '',
+      raw: false, message: '完整题目编辑器 · 方向键选择字段 · Enter 编辑', knowledge: null,
+      targetKey: 'qk', checked: false,
+    };
+    this.refreshQuestionEditorFields(editor);
+    this.features.setQuestionEditorDraft(editor.draft);
+    this.questionEditor = editor;
+  }
+
+  questionKnowledgeTargets(editor) {
+    return [{ key: 'qk', label: '整题知识点' }, ...(editor.draft.ask_list || []).map((ask, index) => ({
+      key: `ask-${index}`, label: `第 ${index + 1} 小问知识点 · ${String(ask.content || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 24) || '无题干'}`,
+    }))];
+  }
+
+  async openQuestionKnowledge(editor) {
+    const targets = this.questionKnowledgeTargets(editor);
+    if (!targets.some(item => item.key === editor.targetKey)) editor.targetKey = 'qk';
+    this.features.setQuestionEditorDraft(editor.draft);
+    const data = await this.features.loadQuestionKnowledge({ curPage: 1, perPage: 10, content: '' });
+    const selected = new Map();
+    const sourceList = editor.targetKey === 'qk' ? editor.draft.qk_list : editor.draft.ask_list[Number(editor.targetKey.slice(4))]?.ak_list;
+    for (const item of sourceList || []) selected.set(Number(item.k_id), item);
+    editor.knowledge = { ...data, index: 0, selected, input: null, message: '空格勾选 · Enter应用 · /搜索 · [ ]翻页' };
+  }
+
+  async handleQuestionEditor(str, key) {
+    const editor = this.questionEditor;
+    if (!editor) return false;
+    if (editor.knowledge) {
+      const picker = editor.knowledge;
+      if (picker.input !== null) {
+        if (key.name === 'escape') picker.input = null;
+        else if (key.name === 'backspace') picker.input = picker.input.slice(0, -1);
+        else if (key.name === 'return' || key.name === 'enter') {
+          return this.operation(async () => {
+            const data = await this.features.loadQuestionKnowledge({ curPage: 1, perPage: picker.perPage, content: picker.input.trim() });
+            editor.knowledge = { ...picker, ...data, index: 0, input: null, message: `已搜索知识点 · ${data.count} 项` };
+          });
+        } else if (str && str.length === 1 && picker.input.length < 100) picker.input += str;
+        return true;
+      }
+      if (key.name === 'escape' || str === 'b') { editor.knowledge = null; editor.message = '已取消知识点选择'; return true; }
+      if (str === '/') { picker.input = picker.keyword || ''; editor.message = '输入知识点关键词 · Enter 搜索 · Esc取消'; return true; }
+      if (key.name === 'up' || str === 'k') picker.index = Math.max(0, picker.index - 1);
+      else if (key.name === 'down' || str === 'j') picker.index = Math.min(Math.max(0, picker.items.length - 1), picker.index + 1);
+      else if (key.name === 'space' || str === ' ') {
+        const item = picker.items[picker.index];
+        if (item) {
+          if (picker.selected.has(item.k_id)) picker.selected.delete(item.k_id);
+          else picker.selected.set(item.k_id, item);
+        }
+      } else if (str === '[' || str === ']') {
+        const next = str === '[' ? picker.curPage - 1 : picker.curPage + 1;
+        const pages = Math.max(1, Math.ceil(picker.count / picker.perPage));
+        if (next < 1 || next > pages) { editor.message = str === '[' ? '已是第一页' : '已是最后一页'; return true; }
+        return this.operation(async () => {
+          const data = await this.features.loadQuestionKnowledge({ curPage: next, perPage: picker.perPage, content: picker.keyword });
+          editor.knowledge = { ...picker, ...data, index: 0 };
+        });
+      } else if (key.name === 'return' || key.name === 'enter') {
+        const list = [...picker.selected.values()].map(({ selected: _selected, ...item }) => item);
+        try { editor.draft = updateKnowledgeSelection(editor.draft, editor.targetKey, list); }
+        catch (error) { editor.message = error.message; return true; }
+        editor.checked = false;
+        editor.knowledge = null;
+        this.features.setQuestionEditorDraft(editor.draft);
+        this.refreshQuestionEditorFields(editor);
+        editor.message = `已应用 ${list.length} 个知识点；保存前会再次调用知识点校验`;
+      }
+      return true;
+    }
+    if (editor.editing) {
+      if (key.name === 'escape') { editor.editing = false; editor.message = '已取消字段编辑'; return true; }
+      if (key.name === 'backspace') editor.buffer = editor.buffer.slice(0, -1);
+      else if (key.name === 'return' || key.name === 'enter') {
+        try {
+          const value = parseEditorField(editor.field, editor.buffer, editor.draft[editor.field]);
+          editor.draft = { ...editor.draft, [editor.field]: value };
+          editor.checked = false;
+          this.features.setQuestionEditorDraft(editor.draft);
+          this.refreshQuestionEditorFields(editor);
+          editor.editing = false;
+          editor.message = `${editor.field} 已修改；保存前自动校验`;
+        } catch (error) { editor.message = error.message; }
+      } else if (str && editor.buffer.length + str.length <= 200000) editor.buffer += str;
+      return true;
+    }
+    if (key.name === 'escape' || str === 'b') {
+      if (editor.raw) { editor.raw = false; editor.message = '返回字段编辑'; return true; }
+      this.features.setQuestionEditorDraft(null); this.questionEditor = null; this.message = '返回报错补充信息'; return true;
+    }
+    if (editor.raw && key.name === 'up') { editor.rawScroll = Math.max(0, (editor.rawScroll || 0) - 1); return true; }
+    if (editor.raw && (key.name === 'down' || str === 'j')) { editor.rawScroll = (editor.rawScroll || 0) + 1; return true; }
+    if (key.name === 'up') editor.index = Math.max(0, editor.index - 1);
+    else if (key.name === 'down' || str === 'j') editor.index = Math.min(Math.max(0, editor.fields.length - 1), editor.index + 1);
+    else if (key.name === 'return' || key.name === 'enter') {
+      const entry = editor.fields[editor.index];
+      if (!entry) return true;
+      editor.field = entry.field; editor.buffer = fieldInputValue(entry.value); editor.editing = true;
+      editor.message = entry.complex ? '编辑完整 JSON；未知嵌套字段会原样保留 · Enter确认 · Esc取消' : '编辑字段值 · Enter确认 · Esc取消';
+    } else if (str === 'T') {
+      const targets = this.questionKnowledgeTargets(editor);
+      const index = targets.findIndex(item => item.key === editor.targetKey);
+      editor.targetKey = targets[(index + 1) % targets.length].key;
+      editor.message = `知识点目标：${targets.find(item => item.key === editor.targetKey).label}`;
+    } else if (str === 'k') return this.operation(() => this.openQuestionKnowledge(editor));
+    else if (str === 'c') return this.operation(async () => {
+      const checked = await this.features.checkQuestionKnowledge(editor.draft, editor.source);
+      editor.draft = checked; editor.checked = true; this.features.setQuestionEditorDraft(checked); this.refreshQuestionEditorFields(editor);
+      editor.message = '知识点校验已通过并回填；剩余字段仍需校验后保存';
+    });
+    else if (str === 'v') { editor.raw = !editor.raw; editor.message = editor.raw ? '完整题目数据' : '字段编辑'; }
+    else if (str === 'r') {
+      return this.operation(async () => {
+        const source = await this.features.loadQuestionForEdit(editor.draft.q_id);
+        editor.source = source; editor.draft = source; editor.checked = false; editor.raw = false;
+        this.features.setQuestionEditorDraft(source); this.refreshQuestionEditorFields(editor);
+        editor.message = '已重新读取题目；未保存修改已丢弃';
+      });
+    } else if (str === 's') {
+      try { validateQuestionDraft(editor.draft); }
+      catch (error) { editor.message = error.message; return true; }
+      this.confirmAction = { type: 'question-edit-save', editor };
+      editor.message = `确认保存完整题目 ${editor.draft.q_id}？保存前会再次校验知识点并回读核对。按 y 保存 / n 取消`;
+    }
+    return true;
+  }
+
   stopClassroomPolling() {
+    this.classroomStudentMessages = null;
     if (this.classroomTimer) clearInterval(this.classroomTimer);
     this.classroomTimer = null;
     this.stopClassroomToolPolling();
@@ -5786,6 +7538,11 @@ class App {
   async loadBrowsePage() {
     if (!this.features) return true;
     const f = this.features;
+    if (this.browsePage === 'current-exams') {
+      const frame = { kind: 'exams', rows: [], index: 0, page: 1, totalPage: 1 };
+      this.currentExamFrames = [frame];
+      return this.loadCurrentExamFrame(frame);
+    }
     if (this.browsePage !== 'ai-assistants') { this.stopAssistantStream(); this.assistantHistoryView = null; }
     if (this.browsePage !== 'ai-assistants') this.teachingPlanView = null;
     if (this.browsePage !== 'ai-assistants') this.analysisReportView = null;
@@ -5955,10 +7712,83 @@ class App {
 
   async handleBrowse(str, key = {}) {
     if (this.busy) return true;
-    if (this.examScoreReportView) {
+    if (this.questionEditor) return this.handleQuestionEditor(str, key);
+    if (this.confirmAction?.type === 'question-edit-save') {
+      const action = this.confirmAction;
+      if (str === 'y' || str === 'Y') { this.confirmAction = null; return this.executeConfirmedAction(action); }
+      if (str === 'n' || str === 'N' || key.name === 'escape') { this.confirmAction = null; action.editor.message = '已取消保存'; return true; }
+      return true;
+    }
+    if (this.browsePage === 'current-exams') return this.handleCurrentExam(str, key);
+    if (this.browsePage === 'exam-scores' && this.examScoreReportView) {
       const view = this.examScoreReportView;
+      if (view.studentDetail) {
+        const detail = view.studentDetail;
+        if (key.name === 'escape' || str === 'b') { view.studentDetail = null; this.message = '返回学生成绩'; }
+        else if (str === 'r') return this.openExamScoreStudentDetail(detail.student);
+        else if (key.name === 'up' || str === 'k') detail.index = Math.max(0, detail.index - 1);
+        else if (key.name === 'down' || str === 'j') detail.index = Math.min(Math.max(0, this.examScoreStudentDetailLines.length - 1), detail.index + 1);
+        return true;
+      }
+      if (view.stage === 'classes' && view.exportStage === 'classes') {
+        if (key.name === 'escape' || str === 'b') { delete view.exportStage; delete view.exportSource; delete view.exportClasses; delete view.exportSelected; this.message = '返回单科统计班级范围'; return true; }
+        if (key.name === 'up' || str === 'k') view.exportIndex = Math.max(0, view.exportIndex - 1);
+        else if (key.name === 'down' || str === 'j') view.exportIndex = Math.min(Math.max(0, view.exportClasses.length - 1), view.exportIndex + 1);
+        else if (key.name === 'space') {
+          const id = view.exportClasses[view.exportIndex]?.id;
+          if (id) view.exportSelected = view.exportSelected.includes(id) ? view.exportSelected.filter(item => item !== id) : [...view.exportSelected, id];
+        } else if (str === 'a') view.exportSelected = view.exportClasses.map(item => item.id);
+        else if (str === 'A') view.exportSelected = [];
+        else if (key.name === 'enter' || key.name === 'return') {
+          if (!view.exportSelected.length) { this.message = '至少选择一个行政班'; return true; }
+          return this.operation(async () => {
+            const report = await this.features.loadExamScoreAllSubjects(view.exportSource, view.exportSelected);
+            if (this.examScoreReportView !== view) return;
+            view.exportReport = report;
+            view.exportStage = 'preview';
+            view.exportIndex = 0;
+            this.message = `读取 ${report.classes.reduce((sum, group) => sum + group.rows.length, 0)} 名学生 · x 导出 XLSX · b返回班级`;
+          });
+        }
+        return true;
+      }
+      if (view.exportStage === 'preview') {
+        if (key.name === 'escape' || str === 'b') { view.exportStage = 'classes'; view.exportReport = null; this.message = '返回选择行政班'; return true; }
+        if (key.name === 'up' || str === 'k') view.exportIndex = Math.max(0, view.exportIndex - 1);
+        else if (key.name === 'down' || str === 'j') view.exportIndex = Math.min(Math.max(0, view.exportReport.classes.length - 1), view.exportIndex + 1);
+        else if (str === '[') view.exportIndexRow = Math.max(0, (view.exportIndexRow || 0) - 1);
+        else if (str === ']') view.exportIndexRow = Math.min(Math.max(0, view.exportReport.classes[view.exportIndex]?.rows.length - 1), (view.exportIndexRow || 0) + 1);
+        else if (str === 'x') { view.exportPathInput = ''; view.exportStage = 'path'; this.message = '输入本地 .xlsx 路径 · Enter 保存 · Esc 取消'; }
+        return true;
+      }
+      if (view.exportStage === 'path') {
+        if (key.name === 'escape') { delete view.exportPathInput; view.exportStage = 'preview'; this.message = '已取消导出路径输入'; }
+        else if (key.name === 'backspace') view.exportPathInput = Array.from(view.exportPathInput).slice(0, -1).join('');
+        else if (key.name === 'enter' || key.name === 'return') {
+          const filePath = view.exportPathInput.trim();
+          return this.operation(async () => {
+            validateWorkbookPath(filePath);
+            await saveExamAllSubjectsWorkbook(view.exportReport, filePath);
+            if (this.examScoreReportView === view) { view.exportStage = 'preview'; delete view.exportPathInput; this.message = '全科成绩 XLSX 已本地保存'; }
+          });
+        } else if (str && !/[\x00-\x1f\x7f]/.test(str) && view.exportPathInput.length + str.length <= 1024) view.exportPathInput += str;
+        return true;
+      }
       if (view.stage === 'classes') {
         if (key.name === 'escape' || str === 'b') { this.examScoreReportView = null; this.message = '返回考试成绩列表'; return true; }
+        if (str === 'x') {
+          if (!Number.isSafeInteger(Number(view.row.exam_id)) || Number(view.row.exam_id) <= 0) { this.message = '当前考试 ID 无效，不能导出'; return true; }
+          return this.operation(async () => {
+            const source = await this.features.loadExamScoreAdminClassesForExport({ examId: view.row.exam_id, examSubjectId: view.row.exam_subject_id, venuePlanId: view.row.venue_plan_id });
+            if (this.examScoreReportView !== view) return;
+            view.exportSource = source;
+            view.exportClasses = source.classes;
+            view.exportSelected = source.classes.map(item => item.id);
+            view.exportIndex = 0;
+            view.exportStage = 'classes';
+            this.message = `全科成绩导出 · ${source.classes.length} 个行政班 · 空格选择 · Enter读取成绩`;
+          });
+        }
         if (str === 't') {
           return this.operation(async () => {
             const nextType = view.classType === 'admin' ? 'teaching' : 'admin';
@@ -5983,10 +7813,13 @@ class App {
         }
         return true;
       }
-      if (key.name === 'escape' || str === 'b') { this.examScoreReportView = null; this.message = '返回考试成绩列表'; return true; }
+      if (key.name === 'escape') { this.examScoreReportView = null; this.features.examScoreReport = null; this.message = '返回考试成绩列表'; return true; }
+      if (str === 'b') { view.stage = 'classes'; view.report = null; this.features.examScoreReport = null; view.index = 0; this.message = '调整统计班级'; return true; }
       if (str === '1') return this.loadExamScoreReportTab('distribution');
       if (str === '2') return this.loadExamScoreReportTab('questions');
       if (str === '3') return this.loadExamScoreReportTab('knowledge');
+      if (str === '4') return this.loadExamScoreReportTab('students');
+      if ((key.name === 'return' || key.name === 'enter') && view.tab === 'students') return this.openExamScoreStudentDetail(view.report?.rows[view.index]);
       if (str === 'r') return this.loadExamScoreReportTab(view.tab);
       const count = view.report?.rows?.length || 0;
       if (key.name === 'up' || str === 'k') view.index = Math.max(0, view.index - 1);
@@ -6219,13 +8052,48 @@ class App {
         }
         if (key.name === 'escape' || str === 'b') { this.paperTaskDetail = null; this.paperTaskRawDetail = false; this.message = '返回试卷解析任务列表'; return true; }
         if (str === 'v') { this.paperTaskRawDetail = !this.paperTaskRawDetail; this.paperTaskDetailScroll = 0; this.message = this.paperTaskRawDetail ? '解析任务原始响应' : '解析任务摘要'; return true; }
-        if (str === 'q') return this.operation(async () => { this.paperTaskParseResult = await this.features.loadPaperTaskParse({ taskId: this.paperTaskDetail.task_id }); this.paperTaskRawDetail = false; this.paperTaskDetailScroll = 0; this.message = `解析结果已手动读取 · ${this.paperTaskParseResult.status} · 只读`; });
+        if (str === 'q') return this.operation(async () => { this.paperTaskParseResult = await this.features.loadPaperTaskParse({ taskId: this.paperTaskDetail.task_id }); this.paperTaskRawDetail = false; this.paperTaskDetailScroll = 0; this.message = `解析结果已手动读取 · ${this.paperTaskParseResult.status}`; });
+        if (str === 'K') {
+          if (!this.paperTaskParseResult || this.paperTaskRawDetail) { this.message = '请先按 q 读取解析结果'; return true; }
+          const parse = this.paperTaskParseResult;
+          if (parse.status !== 'pending_upload' || !Array.isArray(parse.parse_result) || !parse.parse_result.length) { this.message = '仅待上传且含题目的解析结果可提交 AI 解析'; return true; }
+          const invalid = parse.parse_result.filter(question => !['verified', '校验通过'].includes(String(question?.status ?? '待校验')));
+          if (invalid.length) { this.message = `尚有 ${invalid.length} 道题未校验通过；请先刷新并完成 A/V 校验`; return true; }
+          if (this.features.paperParseVerifySubmitUncertain) { this.message = '上次解析校验提交结果未知，请到网页核对'; return true; }
+          if (this.features.paperParseVerifySubmitLocks.has(Number(this.paperTaskDetail.task_id))) { this.message = '该解析校验已提交，请按 r/q 刷新核对'; return true; }
+          this.confirmAction = { type: 'paper-parse-verify-submit', taskId: Number(this.paperTaskDetail.task_id) };
+          this.message = `确认提交 ${parse.parse_result.length} 道已校验题目进入 AI 解析？按 y 提交 / n 取消`;
+          return true;
+        }
+        if (str === 'C') {
+          const taskId = Number(this.paperTaskDetail.task_id) || 0;
+          if (!this.paperTaskParseResult || this.paperTaskRawDetail) { this.message = '请先按 q 读取解析结果'; return true; }
+          if (!this.features.paperBulkUploadedTasks.has(taskId)) { this.message = '题库入库尚未成功，不能提交解析完成'; return true; }
+          if (this.features.paperUploadCompleteUncertain) { this.message = '上次解析完成结果未知，请到网页核对'; return true; }
+          if (this.features.paperUploadCompleteTasks.has(taskId)) { this.message = '该解析任务已完成，请勿重复提交'; return true; }
+          this.confirmAction = { type: 'paper-upload-complete', taskId };
+          this.message = `确认提交解析任务 ${taskId} 完成？此操作须在题库入库成功后执行。按 y 提交 / n 取消`;
+          return true;
+        }
         if (str === 'S' && this.paperTaskParseResult && !this.paperTaskRawDetail) {
           const questions = this.paperTaskParseResult.parse_result;
           if (!Array.isArray(questions) || !questions.length) { this.message = '当前解析结果没有可保存题目'; return true; }
           if (this.features.paperParseResultWriteUncertain) { this.message = '上次解析题目保存结果未知，请到网页核对'; return true; }
           this.paperQuestionPicker = { taskId: Number(this.paperTaskDetail.task_id), questions, mode: 'save-parse', index: 0 };
-          this.message = `选择保存解析结构的题目 · ${questions.length} 项 · 不校验/不入库`;
+          this.message = `选择保存解析结构的题目 · ${questions.length} 项 · 不校验；保存后可 U 全部入库`;
+          return true;
+        }
+        if (str === 'U' && this.paperTaskParseResult && !this.paperTaskRawDetail) {
+          const parse = this.paperTaskParseResult;
+          if (parse.status !== 'pending_upload' || !Array.isArray(parse.parse_result) || !parse.parse_result.length) { this.message = '仅待上传解析结果可入库'; return true; }
+          const unsaved = parse.parse_result.filter(question => question?.ai_status !== 'saved');
+          if (unsaved.length) { this.message = `尚有 ${unsaved.length} 道题未保存；请按 S 逐题保存后再入库`; return true; }
+          if (this.features.paperBulkUploadUncertain) { this.message = '上次题库入库结果未知，请到网页核对'; return true; }
+          if (this.features.paperBulkUploadLocks.has(Number(this.paperTaskDetail.task_id))) { this.message = '该任务已提交题库入库，请刷新核对'; return true; }
+          const subjectId = Number(this.features.currentCatalog?.subject_id || this.features.currentCatalog?.subjectId);
+          if (!subjectId) { this.message = '当前教材缺少学科，无法入库'; return true; }
+          this.confirmAction = { type: 'paper-bulk-upload', taskId: Number(this.paperTaskDetail.task_id), parseResult: parse, stageId: Number(this.features.stageId), subjectId };
+          this.message = `将 ${parse.parse_result.length} 道已保存题目入题库；按 y 确认 / n 取消`;
           return true;
         }
         if (str === 'i') {
@@ -6884,6 +8752,15 @@ class App {
             this.message = '题目预览 · 只读 · Esc 返回报错信息';
           });
         }
+        if (str === 'E') {
+          const questionId = Number(this.resourceDetail.row.question_id || this.resourceDetail.row.q_id);
+          if (!questionId) { this.message = '报错条目缺少有效题目 ID，无法打开编辑器'; return true; }
+          if (this.features.questionEditUncertain) { this.message = '上次题目保存结果未知，请先到网页核对'; return true; }
+          return this.operation(async () => {
+            await this.loadQuestionEditor(questionId);
+            this.message = `完整题目编辑器 · q_id ${questionId} · 按 s 保存前需确认`;
+          });
+        }
         if (str === 'e') {
           const questionId = Number(this.resourceDetail.row.question_id || this.resourceDetail.row.q_id);
           if (!questionId) { this.message = '报错条目缺少有效题目 ID，无法提交反馈'; return true; }
@@ -7449,6 +9326,11 @@ class App {
     else if (str === 'I') {
       if (!this.live) { this.message = '试卷解析任务仅能连接真实 API'; return true; }
       this.browsePage = 'paper-tasks'; this.paperTaskPage = 1; this.browseIndex = 0; this.paperTaskDetail = null;
+      return this.loadBrowsePage();
+    }
+    else if (str === 'J') {
+      if (!this.live) { this.message = '新版考务仅能连接教师账号'; return true; }
+      this.browsePage = 'current-exams';
       return this.loadBrowsePage();
     }
     else if (str === 'E') {
@@ -9477,6 +11359,176 @@ class App {
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, 'user stopped');
   }
 
+  closeExamScanner() {
+    this.examScanner?.close();
+    this.examScanner = null;
+    if (this.examScan?.directory) rm(this.examScan.directory, { recursive: true, force: true }).catch(() => {});
+    this.examScan = null;
+  }
+
+  async connectExamScanner(frame) {
+    if (!this.live) throw new Error('测试模式不能连接考试扫描仪');
+    if (this.examScanner || this.examScan) throw new Error('考试扫描会话已存在，请先结束当前批次');
+    const directory = await mkdtemp(path.join(os.tmpdir(), '5g-exam-scan-'));
+    this.examScan = { directory, images: [], pendingWrites: [], phase: 'connecting', frame, uncertain: false };
+    const scanner = this.examScannerFactory({ onEvent: event => this.handleExamScannerEvent(event) });
+    this.examScanner = scanner;
+    try {
+      await scanner.connect('');
+      this.examScan.phase = 'device';
+      this.message = scanner.deviceNames.length ? `扫描服务已连接 · 找到 ${scanner.deviceNames.length} 台设备 · 按 ↑↓ 选择、Enter 连接` : '扫描服务已连接，但未发现扫描仪';
+      this.onChange();
+    } catch (error) {
+      this.closeExamScanner();
+      throw error;
+    }
+  }
+
+  async prepareExamScan(frame) {
+    const room = frame.room;
+    const rows = frame.rows || [];
+    const candidates = rows.filter(row => ['', 'failed'].includes(row.subStatus));
+    if (!this.live || !frame.subject?.canViewIntake || !candidates.length || rows.some(row => ['done', 'recognizing'].includes(row.subStatus))) throw new Error('当前考场无可扫描的待收录考生，或存在进行中的/已完成答题卡');
+    const counts = new Set(candidates.map(row => row.total));
+    if (counts.size !== 1 || [...counts][0] < 2 || [...counts][0] % 2 !== 0) throw new Error('待收录考生答题卡页数不一致，或未配置为至少两张偶数页');
+    if (this.features.examIntakeWriteLocks.has(`${frame.subject.id}:${room.planId}:${room.id}`)) throw new Error('该考场扫描提交结果尚待网页核对');
+    this.confirmAction = { type: 'exam-scan-connect', frame };
+    this.message = `即将连接本机考试扫描仪（${candidates.length} 名待录考生 · 每人 ${[...counts][0]} 页）；此步骤不提交数据。按 y 连接 / n 取消`;
+    return true;
+  }
+
+  async submitExamIntakeScan(action) {
+    const { frame, scan } = action;
+    if (this.examScan !== scan || scan.phase !== 'uploaded') throw new Error('扫描批次已失效，未提交');
+    const features = this.features;
+    const isCurrent = () => this.features === features && this.page === 'browse' && this.browsePage === 'current-exams' && this.currentExamFrames.at(-1) === frame;
+    const scope = { uid: Number(this.store.client.uid), examId: frame.exam.id, subjectId: frame.subject.id, planId: frame.room.planId, roomId: frame.room.id };
+    let batchId;
+    try {
+      batchId = await features.collectCurrentExamIntake(frame.subject, frame.room, scan.upload, isCurrent, async () => {
+        await saveIntakeBatch(scope, { id: 'pending', roomName: frame.room.name, totalPages: scan.upload.totalPages, status: 'unknown' });
+      });
+      await saveIntakeBatch(scope, { id: batchId, roomName: frame.room.name, totalPages: scan.upload.totalPages, status: 'pending' });
+    } catch (error) {
+      const lockKey = `${frame.subject.id}:${frame.room.planId}:${frame.room.id}`;
+      const uncertain = features.examIntakeWriteUncertain.has(lockKey);
+      if (!batchId && !uncertain) {
+        features.examIntakeWriteLocks.delete(lockKey);
+        await removePendingIntakeBatch(scope).catch(() => {});
+      }
+      this.message = batchId ? `服务器已返回批次 ${batchId}，但本地持久化失败；该考场已锁定，请先在网页核对` : uncertain ? '收录请求结果未知；考场已在本机持久锁定，请到网页核对，不要重复提交' : '收录未提交；可修正问题后重新扫描';
+      throw error;
+    }
+    this.closeExamScanner();
+    try {
+      frame.rows = await features.loadCurrentExamIntakeStudents(frame.subject, frame.room);
+      this.currentExamFrames.at(-2).rows = await features.loadCurrentExamIntakeRooms(frame.subject);
+      this.message = `考试答题卡收录已提交 · 批次 ${batchId} · 按 f 刷新识别状态`;
+    } catch {
+      this.message = `考试答题卡收录已提交 · 批次 ${batchId} 已保存；名单刷新失败，按 r 核对，不要重扫`;
+    }
+    return true;
+  }
+
+  async refreshExamIntakeBatches(frame) {
+    const scope = { uid: Number(this.store.client.uid), examId: frame.exam.id, subjectId: frame.subject.id, planId: frame.room.planId, roomId: frame.room.id };
+    const batches = await loadIntakeBatches(scope);
+    if (!batches.length) { this.message = '当前考场没有本机记录的扫描批次'; return true; }
+    const liveBatches = batches.filter(batch => !['done', 'partial', 'failed'].includes(batch.status));
+    const details = [];
+    const updated = await Promise.all(liveBatches.map(async batch => {
+      const result = await this.features.refreshCurrentExamIntakeBatch(frame.subject, batch.id);
+      details.push(...result.errors.slice(0, 3).map(error => `批次 ${batch.id}${error.studentId ? ` 学生 ${error.studentId}` : ''}：${error.reason || '识别异常'}`));
+      const done = result.students.filter(row => row.status === 'done').length;
+      const recognizing = result.students.filter(row => row.status === 'recognizing').length;
+      const failed = result.students.filter(row => row.status === 'failed').length;
+      return saveIntakeBatch(scope, { ...batch, status: result.status || 'processing', refreshedAt: new Date().toISOString(), done, recognizing, failed, errorCount: result.errors.length });
+    }));
+    if (updated.length && updated.every(batch => ['done', 'partial', 'failed'].includes(batch.status))) this.features.examIntakeWriteLocks.delete(`${frame.subject.id}:${frame.room.planId}:${frame.room.id}`);
+    const students = await this.features.loadCurrentExamIntakeStudents(frame.subject, frame.room);
+    frame.rows = students;
+    this.message = `批次刷新 ${updated.length} 个 · ${updated.map(batch => `#${batch.id} ${batch.status} 完成${batch.done}/识别中${batch.recognizing}/失败${batch.failed} · 错误${batch.errorCount}`).join('；')}${details.length ? ` · ${details.join('；')}` : ''}`;
+    return true;
+  }
+
+  handleExamScannerEvent(event) {
+    const scan = this.examScan;
+    if (!scan) return;
+    if (event.func === 'disconnected') {
+      scan.phase = 'error';
+      this.message = `考试扫描仪连接中断：${String(event.err_info || '未知错误').slice(0, 140)}；当前批次不自动重试`;
+      this.onChange();
+      return;
+    }
+    if (scan.phase !== 'scanning') return;
+    if ((event.ret != null && event.ret !== 0) || event.func === 'scan_info' && event.is_error) {
+      scan.phase = 'error';
+      this.examScanner?.close();
+      this.message = `扫描失败：${String(event.err_info || event.info || '设备错误').slice(0, 140)}；请检查设备后重新打开收录页面`;
+    } else if (event.func === 'scan_image') {
+      try {
+        if (scan.images.length >= 200) throw new Error('考试扫描图片最多支持 200 页');
+        const image = decodeScanImage(event, scan.images.length);
+        const imagePath = path.join(scan.directory, `${image.index}${image.extension}`);
+        const write = writeFile(imagePath, image.buffer, { flag: 'wx', mode: 0o600 }).then(() => {
+          if (this.examScan !== scan) return;
+          scan.images.push({ ...image, filePath: imagePath });
+          this.message = `正在扫描 · 已接收 ${scan.images.length} 张 · 自动批改关闭`;
+          this.onChange();
+        }).catch(error => {
+          if (this.examScan !== scan) return;
+          scan.phase = 'error';
+          this.examScanner?.close();
+          this.message = `无法安全保存扫描图片：${error.message}`;
+          this.onChange();
+        });
+        scan.pendingWrites.push(write);
+      } catch (error) {
+        scan.phase = 'error';
+        this.examScanner?.close();
+        this.message = `扫描图片无效：${error.message}`;
+      }
+    } else if (event.func === 'scan_end') {
+      scan.phase = 'packing';
+      this.packageExamScan(scan).catch(error => {
+        if (this.examScan !== scan) return;
+        scan.phase = 'error';
+        scan.recoverable = Boolean(error.recoverable);
+        this.message = `考试扫描打包/上传失败：${error.message}；未提交收录`;
+        this.onChange();
+      });
+    }
+    this.onChange();
+  }
+
+  async packageExamScan(scan) {
+    const { readExamScanImages, uploadExamScanZip } = require('./oss-upload');
+    await Promise.all(scan.pendingWrites);
+    if (this.examScan !== scan || scan.phase !== 'packing') throw new Error('扫描批次已中断');
+    const paths = scan.images.map(image => image.filePath);
+    const packed = await readExamScanImages(paths);
+    const scannerZip = await this.examScanner.makeScanZip(paths);
+    const bytes = Buffer.from(scannerZip.base64.replace(/^data:[^,]*;base64,/i, '').replace(/\s/g, ''), 'base64');
+    if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error('扫描仪生成的内容不是有效 ZIP');
+    const JSZip = require('jszip');
+    const [actual, expected] = await Promise.all([JSZip.loadAsync(bytes), JSZip.loadAsync(packed.buffer)]);
+    const actualFiles = Object.keys(actual.files).filter(name => !actual.files[name].dir);
+    const expectedFiles = Object.keys(expected.files).filter(name => !expected.files[name].dir);
+    if (JSON.stringify(actualFiles) !== JSON.stringify(expectedFiles)) throw new Error('扫描 ZIP 页数、命名或顺序与本批不符');
+    for (const name of expectedFiles) if (!(await actual.file(name).async('nodebuffer')).equals(await expected.file(name).async('nodebuffer'))) throw new Error('扫描 ZIP 图片内容与本批不符');
+    const uploadPath = String(process.env.EXAM_SCAN_PATH || 'exam/scanner').trim().replace(/\/+$/, '');
+    if (!uploadPath || uploadPath.startsWith('/') || uploadPath.split('/').some(part => !part || part === '.' || part === '..') || /[\\\u0000-\u001f]/.test(uploadPath)) throw new Error('EXAM_SCAN_PATH 无效，请配置与网页相同的 OSS 目录');
+    const credentials = await this.features.client.request('/public/get_oss_token/', { publicApi: true, params: { type: 1 } });
+    const uploaded = await uploadExamScanZip(credentials, bytes, {
+      uploadPath, clientFactory: options => new (require('ali-oss'))(options),
+    });
+    scan.upload = { url: uploaded.url, totalPages: packed.totalPages };
+    scan.phase = 'uploaded';
+    this.confirmAction = { type: 'exam-scan-collect', frame: scan.frame, scan };
+    this.message = `扫描 ZIP 已上传 · ${packed.totalPages} 页 · ${scan.frame.rows.filter(row => ['', 'failed'].includes(row.subStatus)).length} 名待收考生；按 y 创建识别批次 / n 放弃（OSS 文件不会自动删除）`;
+    this.onChange();
+  }
+
   startPaperScanner({ objectId, classId }) {
     if (this.paperScannerSocket || this.paperScannerSession) { this.message = '扫描连接已存在；请先停止后再操作'; return true; }
     if (this.paperScannerUncertain) { this.message = '此前扫描登记结果未知；请先到网页核对，不可继续连接'; return true; }
@@ -10167,6 +12219,9 @@ class App {
 
   // 切换页面或返回列表时清空所有浏览页覆盖层与表单，避免跨页残留。
   clearHandoutFlow() {
+    this.closeExamScanner();
+    this.examScoreReportView = null;
+    this.currentExamFrames = [];
     this.handoutEdit = null;
     this.handoutDetail = null;
     this.handoutChapterPicker = null;
@@ -10899,6 +12954,29 @@ class App {
       if (key.name === 'down' || str === 'j') { view.aiCandidateScroll = Math.min(Math.max(0, rows.length - 1), (view.aiCandidateScroll || 0) + 1); return true; }
       if (key.name === 'pageup' || str === '[') { view.aiCandidateScroll = Math.max(0, (view.aiCandidateScroll || 0) - 10); return true; }
       if (key.name === 'pagedown' || str === ']') { view.aiCandidateScroll = Math.min(Math.max(0, rows.length - 1), (view.aiCandidateScroll || 0) + 10); return true; }
+      if (str === ' ') {
+        const row = rows[view.aiCandidateScroll || 0];
+        if (!row || Number(row.group.correct_status) !== 0 || Number(row.student.correct_status) === 1 || [3, 4].includes(Number(row.student.current_status)) || Number(row.student.back_status) === 1 || row.student.isCorrectComplete) { this.message = '只能选择当前未批组中未完成、未退回的学生'; return true; }
+        if (!view.aiBatchSelected) view.aiBatchSelected = new Map();
+        const key = `${Number(row.question.q_id)}:${Number(row.student.stu_id)}:${Number(row.student.detail_id)}`;
+        if (view.aiBatchSelected.has(key)) view.aiBatchSelected.delete(key);
+        else view.aiBatchSelected.set(key, { questionId: Number(row.question.q_id), student: row.student });
+        this.message = `已选择 ${view.aiBatchSelected.size} 名学生 · 空格切换 · m 提交当前题批量 AI`;
+        return true;
+      }
+      if (str === 'm') {
+        const selected = [...(view.aiBatchSelected?.values() || [])];
+        if (!selected.length) { this.message = '请先用空格选择学生'; return true; }
+        const questionIds = new Set(selected.map(item => item.questionId));
+        if (questionIds.size !== 1) { this.message = '请只选择同一道题的学生后批量提交'; return true; }
+        const question = view.aiCandidates.find(item => Number(item.q_id) === selected[0].questionId);
+        const standard = (view.aiCandidateStandards || []).find(item => item.name === question?.q_type_name)?.modelList?.[0];
+        if (!question?.ask_list?.[0]?.ask_id || !question.q_type_id || !standard?.id) { this.message = '所选题目缺少有效小问、题型或 AI 标准'; return true; }
+        const cls = view.classes[view.classIndex];
+        this.confirmAction = { type: 'ai-correction-batch', objectType: view.objectType, objectId: view.kind === 'task' ? view.taskId : view.examId, receiveType: view.data?.receive_type ?? 0, classId: cls?.id || 0, stageId: await this.features.loadStage(), questionId: questionIds.values().next().value, students: selected.map(item => ({ stu_id: item.student.stu_id, detail_id: item.student.detail_id })), standardId: standard.id, questionTypeId: Number(question.q_type_id) };
+        this.message = `确认 AI 批量批改：${cls?.name || '当前班级'} · 第 ${question.q_no} 题 · ${selected.length} 名学生 · ${standard.name}？按 y 提交 / n 取消`;
+        return true;
+      }
       if (key.name === 'return' || key.name === 'enter') {
         const row = rows[view.aiCandidateScroll || 0];
         if (!row) { this.message = '没有可提交的学生候选'; return true; }
@@ -11629,6 +13707,11 @@ class App {
       return true;
     }
     const rows = this.featureRows;
+    if (str === 'M' && this.classroomView === 'students') {
+      const student = rows[this.featureIndex];
+      if (!this.live || !student) { this.message = '请先选择当前课堂名册中的学生'; return true; }
+      return this.openClassroomStudentMessages(student);
+    }
     const active = this.features.classroomLive.active;
     if (this.classroomView === 'live' && active?.kind === 'quick' && str === 'd') {
       this.classroomQuickDetail = !this.classroomQuickDetail;
@@ -11636,6 +13719,15 @@ class App {
       this.message = this.classroomQuickDetail ? '快速作答学生明细；1/2 对选中学生评分' : '快速作答选项汇总';
       return true;
     }
+    if (this.classroomView === 'live' && active?.kind === 'photo' && str === 'c') {
+      this.confirmAction = { type: 'classroom-correction-toggle', active: !active.correcting };
+      this.message = `${active.correcting ? '确认结束' : '选择批改类型（抓包值）'} · 当前对象 ${active.objectId} · 按 1/2 选择 correct_type，再按 y 确认`;
+      return true;
+    }
+    if (this.classroomView === 'live' && active?.kind === 'photo' && str === 's') return this.operation(async () => {
+      active.correctionStatus = await this.features.loadClassroomCorrectionStatus(3, active.objectId);
+      this.message = `批改状态：完成 ${active.correctionStatus.complete} · 未完成 ${active.correctionStatus.incomplete} · 未提交 ${active.correctionStatus.notSubmitted}`;
+    });
     if (this.classroomView === 'live' && active?.kind === 'quick' && (key.name === 'up' || key.name === 'down' || str === 'j' || str === 'k')) {
       const count = rows.length;
       if (count) this.featureIndex = (this.featureIndex + ((key.name === 'up' || str === 'k') ? count - 1 : 1)) % count;
@@ -11816,7 +13908,17 @@ class App {
         const index = drawPageNumbers.indexOf(Number(this.features.classroomDrawPage || drawPageNumbers[0]));
         const next = str === ']' ? Math.min(drawPageNumbers.length - 1, Math.max(0, index) + 1) : Math.max(0, (index < 0 ? 0 : index) - 1);
         this.features.classroomDrawPage = drawPageNumbers[next];
+        this.classroomDrawPointer = null;
         this.message = `批注预览：第 ${this.features.classroomDrawPage} 页`;
+        return true;
+      }
+      if (str === 'u' || str === 'U') {
+        const page = `page_${this.features.classroomDrawPage || drawPageNumbers[0] || 1}`;
+        const drafts = this.classroomDrawDraft(page);
+        if (str === 'U') drafts.length = 0;
+        else drafts.pop();
+        this.classroomDrawPointer = null;
+        this.message = str === 'U' ? `已清空 ${page} 本地草稿；服务端批注未改动` : `已撤销 ${page} 最后一笔本地草稿；服务端批注未改动`;
         return true;
       }
       if (str === 'w' && this.features.classroomPreviewToken?.weboffice_url) {
@@ -11878,6 +13980,37 @@ class App {
       this.featureDetail = false;
       return this.loadFeaturePage();
     }
+    return true;
+  }
+
+  openClassroomStudentMessages(student) {
+    return this.operation(async () => {
+      const features = this.features;
+      const lessonId = features.classroomInfo?.lesson_id;
+      this.classroomStudentMessages = null;
+      try {
+        const rows = await features.loadClassroomStudentMessages(student.stu_id);
+        if (this.features !== features || features.classroomClosed || features.classroomInfo?.lesson_id !== lessonId) return;
+        this.classroomStudentMessages = { student, rows, scroll: 0 };
+        this.message = '课堂学生对话 · 只读';
+      } catch (error) {
+        if (Number(error.code) === 50 && this.features === features) {
+          features.classroomClosed = true;
+          this.stopClassroomPolling();
+          throw new Error('课堂已结束，轮询已停止');
+        }
+        throw error;
+      }
+    });
+  }
+
+  handleClassroomStudentMessages(str, key = {}) {
+    const view = this.classroomStudentMessages;
+    if (str === 'q' || str === 'Q') { this.stopClassroomPolling(); return false; }
+    if (key.name === 'escape' || str === 'b') { this.classroomStudentMessages = null; this.message = '返回学生在线名册'; }
+    else if (str === 'r') return this.openClassroomStudentMessages(view.student);
+    else if (key.name === 'up' || str === 'k') view.scroll = Math.max(0, view.scroll - 1);
+    else if (key.name === 'down' || str === 'j') view.scroll += 1;
     return true;
   }
 

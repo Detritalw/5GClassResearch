@@ -1,6 +1,10 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { mkdtemp, readFile, rm, stat } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { Workbook } = require('exceljs');
 const { ApiClient } = require('../api');
 const { FeatureStore } = require('../features');
 const { App } = require('../tui');
@@ -49,9 +53,9 @@ const HISTORY_GRAPH = {
   summary: { weak_count: 4, pass_count: 6, good_count: 5, excellent_count: 3, unlearned_count: 2 },
   rate_list: [0, 60, 75, 90, 100],
   bad_list: [{ id: 21, name: '民主制度', score: 48 }],
-  tree_list: [{ id: 11, name: '第一单元', is_node: 0, area: 2, score: 68, children: [
-    { id: 111, name: '国家性质', is_node: 1, area: 4, score: 92 },
-    { id: 112, name: '民主制度', is_node: 1, area: 2, score: 48 },
+  tree_list: [{ id: 11, name: '第一单元', is_node: 0, area: 2, score: 68, count: 7, rate: 69.5, children: [
+    { id: 111, name: '国家性质', is_node: 1, area: 4, score: 92, count: 3, rate: 94 },
+    { id: 112, name: '民主制度', is_node: 1, area: 2, score: 48, count: 4, rate: 51 },
   ] }],
 };
 
@@ -79,7 +83,10 @@ function historyApp() {
           avg_score: 81.5, subject_count: 2,
           class_count: 2, stu_count: 30, work_count: 42,
           type_list: [{ object_type: 401, name: '随堂测验', count: 20 }, { object_type: 100, name: '作业', count: 22 }],
-          subject_list: SUBJECTS.slice(),
+          subject_list: body.stu_id ? [
+            { name: '=1+1', score: 0, score_rate: 0, work_count: 0, score_level: '薄弱' },
+            { name: '历史', score: null, score_rate: null, work_count: 2, score_level: null },
+          ] : SUBJECTS.slice(),
         };
         break;
       case '/tea/study/history/classes/': data = { subject_list: SUBJECTS, class_list: CLASS_ROWS }; break;
@@ -115,6 +122,120 @@ function historyApp() {
 }
 
 const clean = (app, width = 120, height = 36) => app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '');
+
+async function workbookSheet(filePath) {
+  const book = new Workbook();
+  await book.xlsx.readFile(filePath);
+  assert.equal(book.worksheets.length, 1);
+  return book.worksheets[0];
+}
+
+async function saveHistory(app, filePath) {
+  await app.handle('X');
+  assert.ok(app.studyHistoryExportInput);
+  await app.handle(filePath);
+  await app.handle('', { name: 'return' });
+}
+
+test('student overview exports a private local workbook of literal subject values without extra API calls', async context => {
+  const temp = await mkdtemp(join(tmpdir(), 'tui-history-export-'));
+  context.after(() => rm(temp, { recursive: true, force: true }));
+  const { app, calls } = historyApp();
+  const filePath = join(temp, '学生学情 report.xlsx');
+  await app.loadStudyHistoryPage();
+  await app.handle('X');
+  assert.equal(app.studyHistoryExportInput, null, 'the website only exports overview at student scope');
+  await app.handle('', { name: 'return' });
+  await app.handle('', { name: 'return' });
+  assert.equal(app.studyHistoryLevel, 'student');
+  const count = calls.length;
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    assert.match(clean(app, width, height), /X 导出 XLSX/);
+  }
+  await app.handle('X');
+  assert.match(clean(app, 64, 20), /Enter 保存 XLSX · Esc 取消/);
+  await app.handle(filePath);
+  await app.handle('', { name: 'escape' });
+  await assert.rejects(stat(filePath), { code: 'ENOENT' });
+  await saveHistory(app, filePath);
+  assert.match(app.message, /已保存/);
+  const initial = await readFile(filePath);
+  const sheet = await workbookSheet(filePath);
+  assert.equal(sheet.name, '学情总览');
+  assert.match(sheet.getCell('A1').text, /林同学.*学情总览/);
+  assert.equal(sheet.getCell('E1').master.address, 'A1');
+  assert.deepEqual(sheet.getRow(2).values.slice(1), ['学科名称', '成绩（标准分折合）', '平均得分率', '任务总数', '学科评级']);
+  assert.deepEqual(sheet.getRow(3).values.slice(1), ['=1+1', 0, '0%', '0', '薄弱']);
+  assert.deepEqual(sheet.getRow(4).values.slice(1), ['历史', '--', '--', '2', '--']);
+  if (process.platform !== 'win32') assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+  await saveHistory(app, filePath);
+  assert.match(app.message, /已存在，未覆盖/);
+  assert.deepEqual(await readFile(filePath), initial);
+  assert.equal(calls.length, count);
+});
+
+test('both historical graphs export their complete hierarchy using count and rate, not score', async context => {
+  const temp = await mkdtemp(join(tmpdir(), 'tui-history-export-'));
+  context.after(() => rm(temp, { recursive: true, force: true }));
+  const { app, calls } = historyApp();
+  await app.loadStudyHistoryPage();
+  for (const [key, title] of [['2', '学习目标图谱'], ['3', '知识图谱']]) {
+    await app.handle(key);
+    const filePath = join(temp, `${title}.xlsx`);
+    const count = calls.length;
+    await saveHistory(app, filePath);
+    assert.equal(calls.length, count);
+    const sheet = await workbookSheet(filePath);
+    assert.equal(sheet.name, title);
+    assert.match(sheet.getCell('A1').text, new RegExp(`思想政治必修一.*${title}`));
+    assert.deepEqual(sheet.getRow(2).values.slice(1), ['一级', '二级', '三级', '四级', '五级', '题目数量', '平均得分率']);
+    assert.equal(sheet.rowCount, 5);
+    assert.equal(sheet.getCell('A5').master.address, 'A3');
+    assert.equal(sheet.getCell('A3').text, '● 第一单元');
+    assert.equal(sheet.getCell('B4').text, '● 国家性质');
+    assert.equal(sheet.getCell('B5').text, '● 民主制度');
+    assert.deepEqual([3, 4, 5].map(row => [sheet.getCell(row, 6).value, sheet.getCell(row, 7).value]), [[7, 69.5], [3, 94], [4, 51]]);
+  }
+});
+
+test('historical export refuses stale filters, changed account, invalid path and failed page load', async context => {
+  const temp = await mkdtemp(join(tmpdir(), 'tui-history-export-'));
+  context.after(() => rm(temp, { recursive: true, force: true }));
+  const { app, client } = historyApp();
+  await app.loadStudyHistoryPage();
+  await app.handle('2');
+  const filePath = join(temp, 'stale.xlsx');
+  await app.handle('X');
+  await app.handle(filePath);
+  app.studyHistorySources = [100];
+  await app.handle('', { name: 'return' });
+  assert.match(app.message, /范围已变化/);
+  await assert.rejects(stat(filePath), { code: 'ENOENT' });
+  await app.handle('r');
+  await saveHistory(app, join(temp, 'not-a-workbook.txt'));
+  assert.match(app.message, /以 .xlsx 结尾/);
+  await app.handle('X');
+  const snapshot = app.studyHistoryExportSnapshot;
+  app.installSession(app.store, null, 'other-account');
+  assert.equal(app.studyHistoryExportInput, null);
+  assert.equal(app.studyHistoryExportSnapshot, null);
+  app.page = 'browse';
+  app.browsePage = 'study';
+  app.studyHistoryMode = true;
+  app.studyHistoryExportSnapshot = snapshot;
+  assert.equal(app.currentStudyHistoryExport(), null);
+  await app.handle('r');
+  assert.ok(app.currentStudyHistoryExport());
+  const originalFetch = client.fetch;
+  client.fetch = (url, options) => {
+    if (url.pathname.endsWith('/class_knowledge/')) throw new Error('partial page failure');
+    return originalFetch(url, options);
+  };
+  await app.handle('r');
+  assert.match(app.message, /请求中断/);
+  await app.handle('X');
+  assert.equal(app.studyHistoryExportInput, null);
+});
 
 test('history options drive year, semester, grade and class type defaults', async () => {
   const { app, calls } = historyApp();

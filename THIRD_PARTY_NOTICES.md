@@ -14,3 +14,7 @@
 ## QRCode
 
 终端二维码使用 `qrcode` 1.5.4（MIT，Copyright (c) 2012 Ryan Day）在本地编码。依赖许可随 npm 包安装于 `node_modules/qrcode/license`，依赖版本锁定于 `package-lock.json`。安装使用 `npm ci`。二维码 token 不发送到第三方编码服务。
+
+## ExcelJS
+
+历年学情使用 `exceljs` 4.4.0 在本地生成 XLSX。依赖许可（MIT）随 npm 包安装于 `node_modules/exceljs/LICENSE`。

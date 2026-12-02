@@ -28,6 +28,18 @@ function clip(text, width) {
 }
 
 const textWidth = text => [...text].reduce((sum, char) => sum + charWidth(char), 0);
+function wrapTerminalLine(line, width) {
+  const segments = [];
+  let current = '', used = 0;
+  for (const char of line.replace(/[\x00-\x1f\x7f-\x9f]/g, '')) {
+    const size = charWidth(char);
+    if (used + size > width) { segments.push(current); current = ''; used = 0; }
+    current += char;
+    used += size;
+  }
+  if (current) segments.push(current);
+  return segments;
+}
 const signed = value => value >= 0 ? `+${value}` : String(value);
 
 class Canvas {
@@ -306,6 +318,36 @@ function renderFeatures(app, width = 100, height = 30) {
   if (sidebar) drawSidebar(app, canvas, t, tools, height);
   const x = sidebar + 2, contentWidth = canvas.width - x - 2;
   const button = tools.button;
+  if (app.featurePage === 'classroom' && app.classroomStudentMessages) {
+    const view = app.classroomStudentMessages;
+    const lines = [];
+    for (const message of view.rows) {
+      const role = { 2: '学生', 3: '助手' }[message.role] || '未知角色';
+      lines.push(`${role} · ${message.time || '时间未知'} · 类型 ${Number.isFinite(message.type) ? message.type : '未知'} · 附件 ${message.imageCount}`);
+      const content = message.content.replace(/<[^>]*>/g, '').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '');
+      for (const paragraph of content.split('\n')) {
+        let line = '', used = 0;
+        for (const char of paragraph) {
+          const size = charWidth(char);
+          if (used + size > contentWidth) { lines.push(line); line = ''; used = 0; }
+          line += char;
+          used += size;
+        }
+        lines.push(line);
+      }
+      lines.push('');
+    }
+    const visible = height - 9;
+    view.scroll = Math.min(view.scroll, Math.max(0, lines.length - visible));
+    canvas.text(x, 1, '课堂学生对话 · 只读', t.accent, null, true);
+    canvas.text(x, 2, `${view.student.stu_name || '当前学生'} · ${view.rows.length} 条消息`, t.dim);
+    button(x, 4, '[b 返回名册]', 'classroom-message-key', 'b');
+    button(x + 16, 4, '[r 刷新]', 'classroom-message-key', 'r');
+    lines.slice(view.scroll, view.scroll + visible).forEach((line, index) => canvas.text(x, 6 + index, line, t.fg, null, false, contentWidth));
+    if (!lines.length) canvas.text(x, 6, '暂无对话消息', t.dim);
+    canvas.text(x, height - 3, '↑↓/jk 滚动 · 不下载附件', t.dim);
+    return canvas.output();
+  }
   const title = app.featureDetail ? '综合评价 / 评分明细' : ({ classes: '班级与学生', students: '班级与学生', evaluation: '综合评价', classroom: '上课' }[app.featurePage] || '业务工作台');
   canvas.text(x, 1, `5G 高效课堂 / ${title}`, t.accent, null, true);
   canvas.text(x, 2, app.live ? '生产数据来自教师账号授权 API · 写操作需逐项确认' : '测试数据模式 · 不连接生产业务 API', t.dim);
@@ -383,6 +425,7 @@ function renderFeatures(app, width = 100, height = 30) {
         const toolPermission = permissionEntry(10);
         const assistantPermission = permissionEntry(11);
         const buttons = [['[p 点名]', 'classroom-key', 'p'], ['[z 抢答]', 'classroom-key', 'z'], ['[v 快速作答]', 'classroom-key', 'v'], ['[o 拍照作答]', 'classroom-key', 'o'], ['[m 课堂排名]', 'classroom-key', 'm']];
+        if (live.active?.kind === 'photo') buttons.push([`[c ${live.active.correcting ? '结束批改' : '开始批改'}]`, 'classroom-key', 'c'], ['[s 刷新批改状态]', 'classroom-key', 's']);
         if (Number(toolPermission?.status) === 1) buttons.push(['[i 教学工具]', 'classroom-key', 'i']);
         if (Number(assistantPermission?.status) === 1) buttons.push([`[g 吉仔助手 ${live.aiActive ? '结束' : '开始'}]`, 'classroom-key', 'g']);
         buttons.push(['[e 结束工具]', 'classroom-key', 'e']);
@@ -431,10 +474,9 @@ function renderFeatures(app, width = 100, height = 30) {
         } else if (!live.ranking.length && live.active?.kind !== 'quick') canvas.text(x, 9, '当前暂无课堂排名 · 按 m 读取 · p/z/v 发起互动工具', t.dim);
         if (live.ranking.length && live.active?.kind !== 'quick') canvas.text(x, 10, `课堂排名 · ${app.classroomRankDescending ? '分数降序' : '分数升序'} · O 切换排序`, t.muted);
         if (live.active?.kind === 'photo') {
-          const students = live.results?.stu_list || [];
-          const submitted = students.filter(student => Number(student.status) === 1);
-          canvas.text(x, 10, `拍照作答 · 已提交 ${submitted.length}/${students.length} 人`, t.accent);
-          submitted.slice(0, 5).forEach((student, idx) => canvas.text(x, 11 + idx, `${student.stu_name} · ${student.answer?.image?.split('/').pop() || ''}`, t.dim));
+          const counts = live.results?.counts;
+          canvas.text(x, 10, `拍照作答 · 已提交 ${counts?.submitted ?? 0}/${counts?.total ?? 0} 人 · 已批 ${counts?.corrected ?? 0} · 批改中 ${counts?.correcting ?? 0} · ${live.active.correcting ? '正在批改' : '未开始批改'}`, t.accent);
+          if (live.active.correctionStatus) canvas.text(x, 11, `批改完成 ${live.active.correctionStatus.complete} · 未完成 ${live.active.correctionStatus.incomplete} · 未提交 ${live.active.correctionStatus.notSubmitted}`, t.dim);
         }
       } else if (app.classroomView === 'handout-detail') {
         const detail = app.features.classroomHandoutDetail || {};
@@ -444,7 +486,9 @@ function renderFeatures(app, width = 100, height = 30) {
         const pages = app.features.classroomHandoutDraw?.draw_data || {};
         const pageNames = Object.keys(pages).filter(name => /^page_\d+$/.test(name)).sort((a,b) => Number(a.slice(5))-Number(b.slice(5)));
         const selectedPage = `page_${app.features.classroomDrawPage || Number(pageNames[0]?.slice(5) || 1)}`;
-        const strokes = Array.isArray(pages[selectedPage]) ? pages[selectedPage] : [];
+        const sourceStrokes = Array.isArray(pages[selectedPage]) ? pages[selectedPage] : [];
+        const draftStrokes = app.classroomDrawDraft(selectedPage);
+        const strokes = [...sourceStrokes, ...draftStrokes];
         canvas.text(x, 10, `批注页：${pageNames.length ? pageNames.join('、') : '无'} · 当前 ${selectedPage}`, t.accent);
         canvas.text(x, 11, `学生批注：${(app.features.classroomLive.drawStudents || []).length} 人 · 当前页笔画 ${strokes.length}${strokes.length ? '' : ' · 本页无批注'}`, t.dim);
         const gridWidth = Math.max(12, Math.min(contentWidth - 4, 52));
@@ -452,6 +496,8 @@ function renderFeatures(app, width = 100, height = 30) {
         const gridX = x + Math.max(0, Math.floor((contentWidth - gridWidth) / 2));
         const gridY = 13;
         canvas.box(gridX, gridY, gridWidth, gridHeight, selectedPage);
+        app.hits.push({ x: gridX + 1, y: gridY + 1, w: gridWidth - 2, h: gridHeight - 2, action: 'classroom-draw-canvas', data: { page: selectedPage } });
+        canvas.text(x, 12, `本地草稿 ${draftStrokes.length} 笔 · 鼠标拖动绘制 · u 撤销 · U 清空 · 不保存`, t.muted);
         const colorFor = value => /^(#?[0-9a-f]{6})$/i.test(String(value || '')) ? String(value).replace(/^#/, '') : t.accent;
         const allPoints = strokes.flatMap(stroke => Array.isArray(stroke) ? stroke : []);
         const maxX = Math.max(1, ...allPoints.map(point => Number(point.x) || 0));
@@ -503,6 +549,9 @@ function renderFeatures(app, width = 100, height = 30) {
         } else { rows = []; canvas.text(x, 9, '暂无已生成的课堂分析；按 a 发起生成', t.dim); }
       } else {
         rows = app.features.onlineStudents;
+        if (!app.features.classroomClosed && app.features.classroomLive.aiActive && app.features.classroomPermissions.some(item => Number(item.id) === 11 && Number(item.status) === 1)) {
+          button(x, 8, '[M 查看所选学生的吉仔对话]', 'classroom-key', 'M');
+        }
       }
     }
   } else if (app.featurePage === 'evaluation' && !app.features.report && !app.featureDetail) {
@@ -927,6 +976,7 @@ function browseTabList(width) {
   tabs.push(['smart-push', '[P 智能推送]']);
   tabs.push(['paper-tasks', '[I 试卷解析]']);
   tabs.push(['exam-scores', '[E 成绩查询]']);
+  tabs.push(['current-exams', '[J 新版考务]']);
   tabs.push(['ai-assistants', '[A AI 助手]']);
   return tabs;
 }
@@ -972,11 +1022,310 @@ function renderBrowse(app, width = 100, height = 30) {
   canvas.text(width - 12, 3, '[b 返回]', t.accent);
   // 账号面板打开时压在最上层，覆盖层暂时让位，关闭后回到原状态。
   if (!app.accountPicker) {
-    if (app.examScoreReportView) {
+    if (app.browsePage === 'current-exams') {
+      const frame = app.currentExamFrames.at(-1);
+      const kind = frame?.kind || 'exams';
+      const markingTitle = { 'exam-marking-config': `阅卷配置 · ${frame?.config?.status || '—'}`, 'exam-marking-check': '阅卷发布前检查', 'exam-marking-assignment': '题目教师分配', 'exam-marking-venues': '阅卷考场', 'exam-marking-results': '考场阅卷名单', 'exam-marking-student': '学生批改结果' }[kind];
+      const title = { exams: '新版考务 · 考试列表', 'exam-create-input': '创建考试', 'exam-create-confirm': '确认创建考试', subjects: '考试科目', rooms: '答题卡收录 · 考场', students: '答题卡收录 · 学生状态', 'venue-plans': '考场方案', 'venue-detail': '考场分组', 'venue-seats': '考场座位', 'venue-export': `导出考场分配 · 按${frame?.mode === 'class' ? '班级' : '考场'}`, 'venue-create-grades': '选择年级和班型', 'venue-create-classes': '选择生成考场的班级', 'venue-create-review': '考场方案生成预览', 'venue-create-name': '设置考场方案名称', 'venue-create-input': '设置考场编号和考号前缀', 'exam-schedule-input': '考试科目时间设置', 'exam-schedule-confirm': '确认保存考试时间', 'marking-tasks': '本人阅卷任务', 'marking-questions': '阅卷题目', 'marking-responses': `阅卷作答 ${frame?.rows.length ? frame.index + 1 : 0}/${frame?.rows.length || 0}`, 'my-papers': '本人组卷任务', 'paper-preview': '试卷文本预览', 'paper-sheet': '答题卡结构预览', 'paper-sheet-editor': '设计并保存答题卡', 'paper-editor': '编辑本人试卷' }[kind];
+      const scope = [frame?.exam?.name, frame?.subject?.name, frame?.room?.name, frame?.plan?.name, frame?.group?.name, frame?.task?.name, frame?.task?.subject].filter(Boolean).join(' / ');
+      const top = tabBottom + 1;
+      const editTitle = frame?.draft?.transfer ? '转交剩余阅卷任务' : '编辑阅卷配置';
+      canvas.text(x, top, clip(`${kind === 'exam-marking-edit' ? editTitle : kind === 'exam-paper-teacher' ? '分配组卷人' : kind === 'exam-venue-binding' ? '关联考场方案' : markingTitle || title}${scope ? ` · ${scope}` : ''}${frame?.page ? ` · 第 ${frame.page}/${frame.totalPage} 页` : ''}`, contentWidth), t.accent);
+      if (kind === 'exam-marking-edit') {
+        const { draft, question, source, counts, mode } = frame;
+        const selectSource = draft.transfer && !source;
+        const hint = frame.confirm ? '↑↓ 审核 · y 提交 / n 取消' : frame.input !== undefined ? 'Enter 保存草稿 · Esc 取消输入'
+          : selectSource ? '选择转出教师 · Enter 下一步 · Esc 返回'
+            : draft.transfer ? 'Enter 编辑份数 · S 审核 · Esc 返回' : 'Enter 份数 · m 模式 · r 规则 · S 审核';
+        const capacity = draft.transfer ? (source ? `源：${source.name} · 剩余 ${source.need - (source.done ?? 0)}` : '选择转出教师') : `${mode === 'ai' ? 'AI 复核' : '教师批改'} · 总份数 ${question.total ?? '—'}`;
+        canvas.text(x, top + 1, clip(hint, contentWidth), t.muted);
+        canvas.text(x, top + 2, clip(`第 ${question.no || '—'} 题 · ${capacity}`, contentWidth), t.accent);
+        const list = frame.confirm ? [...counts].map(([teacher, count]) => `${teacher.name} · ${count} 份`).concat(draft.transfer ? [] : [`规则：${frame.rule || '未填写'}`])
+          : selectSource ? question.teachers.map(teacher => `${teacher.name || '未命名教师'} · 剩余 ${Math.max(0, (teacher.need ?? 0) - (teacher.done ?? 0))}`)
+            : draft.teachers.map(teacher => `${teacher.name} · ${counts.get(teacher) ?? 0} 份`);
+        const lines = frame.confirm ? list.flatMap(line => wrapTerminalLine(line, contentWidth)) : list;
+        const visible = Math.max(1, height - top - 6);
+        const index = Math.min(frame.index, Math.max(0, lines.length - (frame.confirm ? visible : 1)));
+        if (frame.confirm) frame.index = index;
+        const start = frame.confirm ? index : Math.max(0, Math.min(index - Math.floor(visible / 2), Math.max(0, lines.length - visible)));
+        lines.slice(start, start + visible).forEach((line, offset) => canvas.text(x, top + 3 + offset, clip(frame.confirm ? line : `${start + offset === index ? '›' : ' '} ${line}`, contentWidth), start + offset === index ? t.accent : t.fg));
+        if (!lines.length) canvas.text(x, top + 3, '暂无教师', t.dim);
+        if (frame.input !== undefined) canvas.text(x, height - 3, clip(`${frame.editRule ? '规则' : '份数（0 移除）'}：${frame.input}`, contentWidth), t.accent);
+        canvas.text(x, height - 2, clip(app.message, contentWidth), t.good);
+        return canvas.output();
+      }
+      if (kind === 'exam-create-input') {
+        const formVisible = Math.max(1, height - top - 5);
+        const selectedType = frame.options.types[frame.values.typeIndex];
+        const selectedGrade = frame.options.grades[frame.values.gradeIndex];
+        const lines = [
+          `考试名称：${frame.values.name || '（未填写）'}${frame.index === 0 ? '  ← 当前' : ''}`,
+          `考试类型：${selectedType?.name || '—'}${frame.index === 1 ? '  ← 当前 · ↑↓选择' : ''}`,
+          `年级：${selectedGrade?.name || '—'}${frame.index === 2 ? '  ← 当前 · ↑↓选择' : ''}`,
+          `开始日期：${frame.values.startDate || '（未填写）'}${frame.index === 3 ? '  ← 当前' : ''}`,
+          `结束日期：${frame.values.endDate || '（未填写）'}${frame.index === 4 ? '  ← 当前' : ''}`,
+          `考试科目：${frame.options.subjects.map((subject, index) => `${index === frame.subjectIndex ? '›' : ' '} ${frame.values.subjectIds.has(subject.id) ? '[x]' : '[ ]'}${subject.name}`).join('  ')}`,
+        ];
+        lines.slice(0, formVisible).forEach((line, offset) => canvas.text(x, top + 3 + offset, clip(line, contentWidth), frame.index === offset ? t.accent : t.fg, null, false, contentWidth));
+        if (frame.editing) canvas.text(x, height - 3, clip(`输入：${frame.input}▏ · Enter 完成 · Esc取消向导`, contentWidth), t.accent);
+        canvas.text(x, height - 2, clip(app.message, contentWidth), t.good);
+        return canvas.output();
+      }
+      if (kind === 'exam-create-confirm') {
+        frame.rows.flatMap(line => wrapTerminalLine(line, contentWidth)).slice(0, Math.max(1, height - top - 5)).forEach((line, offset) => canvas.text(x, top + 3 + offset, line, t.amber));
+        canvas.text(x, height - 2, 'y 创建考试 / n 或 Esc 取消；提交前会重核选项', t.good);
+        return canvas.output();
+      }
+      if (kind === 'paper-finish-confirm') {
+        const lines = [`试卷：${frame.paper.name} · ${frame.paper.subject}`, `教材：${frame.book.name} · ${frame.book.grade} · ${frame.book.volume}`, `关联章节 ${frame.review.length} 个：`, ...frame.review.map(chapter => `${chapter.name} · ID ${chapter.id}`)];
+        lines.flatMap(line => wrapTerminalLine(line, contentWidth)).slice(0, Math.max(1, height - top - 5)).forEach((line, offset) => canvas.text(x, top + 3 + offset, line, t.amber));
+        canvas.text(x, height - 2, 'y 完成组卷 / n 或 Esc 取消 · 提交前会复核任务和章节', t.good);
+        return canvas.output();
+      }
+      if (kind === 'paper-ai-confirm') {
+        frame.rows.flatMap(line => wrapTerminalLine(line, contentWidth)).slice(0, Math.max(1, height - top - 5)).forEach((line, offset) => canvas.text(x, top + 3 + offset, line, t.amber));
+        canvas.text(x, height - 2, 'y 生成 AI 试卷 / n 或 Esc 取消；未知结果锁定重试', t.good);
+        return canvas.output();
+      }
+      if (kind === 'paper-ai-config') {
+        const lines = [...frame.ratios.map((value, index) => ({ label: `难度 ${index + 1} · ${value}%`, index })),
+          ...frame.quantities.map((row, index) => ({ label: `${row.name} · ${row.count} 题`, index: index + 5 })),
+          ...['本校资源', '平台资源', '我的资源'].map((source, index) => ({ label: `${frame.sources.includes(source) ? '[x]' : '[ ]'} ${source}`, index: frame.quantities.length + 5 + index }))];
+        const start = Math.max(0, Math.min(frame.index - Math.floor(visible / 2), Math.max(0, lines.length - visible)));
+        lines.slice(start, start + visible).forEach((row, offset) => canvas.text(x, top + 3 + offset, clip(`${row.index === frame.index ? '› ' : '  '}${row.label}`, contentWidth), row.index === frame.index ? t.accent : t.fg));
+        canvas.text(x, height - 2, '↑↓ 选择 · ←→ 调比例/题量 · Space 来源 · s 审核', t.good);
+        return canvas.output();
+      }
+      const hint = frame?.pathInput !== undefined ? 'Enter 保存 XLSX · Esc 取消' : ({
+        exams: 'n 创建考试 · v 考场 · m 阅卷 · p 组卷 · [ ] 翻页 · Enter 打开',
+        'my-papers': 'Enter 试卷 · e 编辑 · a 答题卡设计 · v 查看答题卡 · g AI组卷 · f 完成组卷 · [ ] 翻页',
+        'paper-ai-books': '↑↓ 选教材 · Enter 下一步 · Esc 取消',
+        'paper-ai-scope': 'Space 选择 · Tab 章节/知识点 · s 下一步',
+        'paper-ai-config': '↑↓ 选择 · ←→ 调整 · Space 切来源 · s 审核',
+        'paper-ai-confirm': 'y 生成 · n/Esc 取消',
+        'paper-finish-books': '↑↓ 选教材 · Enter 下一步 · Esc 取消',
+        'paper-finish-chapters': '↑↓ 浏览 · 空格勾选 · s 复核 · Esc 取消',
+        'paper-finish-confirm': 'y 完成组卷 · n/Esc 取消',
+        'paper-preview': '↑↓ 浏览题面 · r 刷新 · Esc 返回',
+        'paper-sheet': '↑↓ 浏览答题区域 · r 刷新 · Esc 返回',
+        'paper-sheet-editor': frame?.answerSheetConfirm ? 'y 保存 · n 取消' : '↑↓ 选择 · ←→ 调整 · Space 切换自动铺满 · s 审核保存',
+        'paper-editor': frame?.paperEditorInput ? '输入新值 · Enter 应用 · Esc 取消' : frame?.paperEditorConfirm ? 'y 保存 · n 取消' : '↑↓ 选择 · Enter 编辑 · Space 开关 · ←→ 排序 · J/K 移动题 · s 审核',
+        'venue-plans': 'X 导出 · [ ] 翻页 · Enter 打开 · r 刷新',
+        'venue-detail': 'X 导出 · Enter 查看座位 · r 刷新',
+        'venue-seats': '↑↓/jk 浏览 · Esc/b 返回',
+        'venue-export': 't 切班级/考场 · 空格选择 · a/A 全选/清空 · Enter 保存',
+        'marking-responses': 's 录分 · S 审核 · [ ] 作答 · n 取下一批 · o 作答图',
+        students: 's 扫描 · f 刷新批次 · a 缺考 · d 删除 · Esc 返回',
+        subjects: 's 排期 · v 考场 · t 组卷人 · m 阅卷 · Enter 收录',
+        'venue-plans': 'n 生成方案 · X 导出 · [ ] 翻页 · Enter 打开',
+        'venue-create-grades': `年级 · ${frame?.classType === 3 ? '教学班' : '行政班（按 1/3 切换）'} · Enter 继续`,
+        'venue-create-classes': `↑↓ 选择 · Space 勾选 · 当前 ${frame?.selected?.size || 0} 个 · s 下一步`,
+        'venue-create-review': '1 行政班 · 3 教学班 · p/n 调人数 · f/r 调起始号 · y 命名',
+        'venue-create-name': '输入名称 · Enter 设置参数',
+        'venue-create-input': frame?.edit ? '输入数字 · Enter 应用 · Esc 取消' : 'e 编辑 · n 预览并确认',
+        'exam-schedule-input': '↑↓/[] 选择字段 · e 编辑 · s 审核',
+        'exam-schedule-confirm': 'y 保存 · n 或 Esc 取消',
+        'exam-paper-teacher': '↑↓ 选择 · Enter 审核 · Esc 返回',
+        'exam-venue-binding': '[ ] 翻页 · Enter 审核 · Esc 返回',
+        'exam-marking-config': frame?.config?.status === 'published' ? 'e 转交 · a 分配 · Enter 结果 · r 刷新' : 'e 编辑 · a 分配 · c 发布预检 · r 刷新',
+        'exam-marking-check': frame?.publicationCheck?.ok && !app.features?.currentExamPublicationState(frame.subject) ? 'P 确认发布 · r 重查 · Esc 返回' : '↑↓ 浏览 · r 重查 · Esc 返回',
+        'exam-marking-assignment': '↑↓ 浏览 · Esc 返回',
+        'exam-marking-student': '↑↓ 浏览 · Esc 返回',
+      }[kind] || `↑↓/jk 浏览 · ${kind !== 'students' ? 'Enter 打开 · ' : ''}r 刷新 · Esc/b 返回`);
+      canvas.text(x, top + 1, clip(hint, contentWidth), t.muted);
+      if (kind === 'students' && !app.examScan) canvas.text(x, top + 2, clip('s扫描整场 · f刷新识别批次（手动）', contentWidth), t.accent);
+      const rows = frame?.rows || [], index = frame?.index ?? 0;
+      const visible = Math.max(1, height - top - 5);
+      if (frame?.subjectChoiceConfirm) {
+        const lines = kind === 'exam-venue-binding'
+          ? [`确认关联考场方案：${frame.subjectChoiceConfirm.name}`, `当前方案：${frame.subject.venue || '未分配'}`, '更换仅影响当前科目场次。']
+          : [`确认分配组卷人：${frame.subjectChoiceConfirm.name}`, `当前组卷人：${frame.subject.paperTeacherName || '未分配'}`];
+        lines.flatMap(line => wrapTerminalLine(line, contentWidth)).slice(0, visible).forEach((line, offset) => canvas.text(x, top + 3 + offset, line, t.amber));
+        canvas.text(x, height - 2, 'y 提交 / n 或 Esc 取消', t.good);
+        return canvas.output();
+      }
+      if (kind === 'venue-create-input') {
+        const lines = [`方案：${frame.spec.name}`, `年级：${frame.grade.name} · ${frame.spec.classType === 3 ? '教学班' : '行政班'}`,
+          `班级 ${frame.spec.classIds.length} 个 · 每场 ${frame.spec.perRoom} 人`, `起始考场号：${String(frame.spec.startRoom).padStart(3, '0')}`,
+          `考号数字前缀：${frame.spec.prefix || '（无）'}`, 'e 依次编辑考场号及前缀，n 预览并确认'];
+        lines.slice(0, visible).forEach((line, offset) => canvas.text(x, top + 3 + offset, line, t.fg));
+        if (frame.confirm) canvas.text(x, height - 2, '将随机编排所选学生；y 生成 / n 取消', t.amber);
+        else canvas.text(x, height - 2, clip(frame.edit ? `${frame.field === 'startRoom' ? '起始考场号' : '前缀'}：${frame.input} · Enter 确认` : app.message, contentWidth), t.good);
+        return canvas.output();
+      }
+      if (kind === 'venue-create-confirm') {
+        const context = frame.context;
+        const lines = [`确认随机生成考场方案：${context.name}`, `年级 ${context.gradeId} · 班级 ${context.classIds.length} 个 · 学生 ${context.studentCount} 人`, `每场 ${context.perRoom} 人 · 考场号从 ${String(context.startRoom).padStart(3, '0')} 开始`, `考号数字前缀：${context.prefix || '（无）'}`, '提交前会重新核对班级名单和人数。'];
+        lines.slice(0, visible).forEach((line, offset) => canvas.text(x, top + 3 + offset, clip(line, contentWidth), t.amber));
+        canvas.text(x, height - 2, 'y 生成 / n 或 Esc 取消', t.good);
+        return canvas.output();
+      }
+      if (kind === 'exam-schedule-input') {
+        const lines = frame.rows.flatMap((row, index) => [
+          `${index === Math.floor(frame.index / 3) ? '›' : ' '} ${row.subject}`,
+          `  日期 ${row.date} · 开始 ${row.start || '未设'} · 结束 ${row.end || '未设'}`,
+        ]);
+        lines.slice(0, visible).forEach((line, offset) => canvas.text(x, top + 3 + offset, clip(line, contentWidth), t.fg));
+        const field = ['日期', '开始', '结束'][frame.index % 3];
+        canvas.text(x, height - 2, clip(frame.edit ? `${field}：${frame.input} · Enter 应用` : '↑↓/[] 选择字段 · e 编辑 · s 审核 · Esc 取消', contentWidth), t.good);
+        return canvas.output();
+      }
+      if (kind === 'exam-schedule-confirm') {
+        const lines = frame.context.rows.map((row, index) => `${frame.context.subjects[index].name} · ${row.date} ${row.start}–${row.end}`);
+        lines.slice(0, visible).forEach((line, offset) => canvas.text(x, top + 3 + offset, clip(line, contentWidth), t.amber));
+        canvas.text(x, height - 2, '确认保存全部科目时间？y 保存 / n 或 Esc 取消', t.good);
+        return canvas.output();
+      }
+      if (kind === 'venue-create-name') {
+        canvas.text(x, top + 3, '输入方案名称，最多 100 字：', t.dim);
+        canvas.text(x, top + 5, clip(frame.value, contentWidth), t.accent);
+        canvas.text(x, height - 2, 'Enter 设置考场号和考号前缀 · Esc 返回', t.good);
+        return canvas.output();
+      }
+      if (kind === 'venue-create-review') {
+        (frame.summaryRows || []).slice(0, visible).forEach((line, offset) => canvas.text(x, top + 3 + offset, clip(line, contentWidth), t.fg));
+        canvas.text(x, height - 2, 'p/n 调每场人数 · f/r 调起始号 · y 设置方案名 · Esc 取消', t.good);
+        return canvas.output();
+      }
+      if (kind === 'venue-create-grades') {
+        rows.slice(0, visible).forEach((row, offset) => canvas.text(x, top + 3 + offset, clip(`${offset === index ? '›' : ' '} ${row.name} · ${row.id}`, contentWidth), offset === index ? t.accent : t.fg));
+        canvas.text(x, height - 2, '1 行政班 · 3 教学班 · Enter 加载名单', t.good);
+        return canvas.output();
+      }
+      if (frame?.publicationConfirm) {
+        const lines = ['确认发布并开始阅卷？', `${scope} · 试卷 ${frame.subject.paperId}`, '提交前会重新检查答题卡和教师分配。'];
+        lines.flatMap(line => wrapTerminalLine(line, contentWidth)).slice(0, visible).forEach((line, offset) => canvas.text(x, top + 3 + offset, line, t.amber));
+        canvas.text(x, height - 2, 'y 发布 / n 或 Esc 取消', t.good);
+        return canvas.output();
+      }
+      if (frame?.intakeConfirm) {
+        const { title: confirmation, student, warning } = frame.intakeConfirm;
+        const lines = [`确认${confirmation}：${student.name || `学生 ${student.id}`} · 考号 ${student.examNo || '—'}`, warning];
+        lines.flatMap(line => wrapTerminalLine(line, contentWidth)).slice(0, visible).forEach((line, offset) => canvas.text(x, top + 3 + offset, line, t.amber));
+        canvas.text(x, height - 2, 'y 确认 / n 或 Esc 取消', t.good);
+        return canvas.output();
+      }
+      if (kind === 'paper-editor') {
+        const offset = Math.min(frame.scroll || 0, Math.max(0, rows.length - visible));
+        frame.scroll = offset;
+        rows.slice(offset, offset + visible).forEach((line, rowIndex) => {
+          const display = offset + rowIndex;
+          const active = display === index;
+          canvas.text(x, top + 3 + rowIndex, clip(`${active ? '›' : ' '} ${line}`, contentWidth), active ? t.accent : t.fg);
+        });
+        if (frame.paperEditorConfirm) canvas.text(x, height - 3, '确认保存？提交前会重新核验预览版本和任务状态', t.amber);
+        else if (frame.paperEditorInput) canvas.text(x, height - 3, clip(`输入：${frame.paperEditorInput.value}▏`, contentWidth), t.accent);
+        canvas.text(x, height - 2, clip(app.message, contentWidth), t.good);
+        return canvas.output();
+      }
+      if (['marking-responses', 'paper-preview', 'paper-sheet', 'exam-marking-check', 'exam-marking-assignment', 'exam-marking-student'].includes(kind)) {
+        const marking = kind === 'marking-responses';
+        const preview = frame.scoreConfirm ? frame.rows.flatMap((row, index) => frame.drafts.has(row.id) ? [`第 ${index + 1} 份：${frame.drafts.get(row.id).join(' / ')}`] : []) : null;
+        const lines = (marking ? preview || app.currentExamMarkingLines(frame) : rows).flatMap(line => wrapTerminalLine(line, contentWidth));
+        const offset = Math.min(frame.scroll, Math.max(0, lines.length - visible));
+        frame.scroll = offset;
+        lines.slice(offset, offset + visible).forEach((line, index) => canvas.text(x, top + 3 + index, line, t.fg));
+        if (!lines.length) canvas.text(x, top + 3, app.busy ? '正在读取…' : '暂无可显示的内容。', t.dim);
+        if (frame.rescoreInput !== undefined) canvas.text(x, height - 3, clip(`新得分：${frame.rescoreInput} · Enter 校验 / Esc 取消`, contentWidth), t.accent);
+        if (frame.rescoreConfirm) {
+          const scores = frame.rescoreScores || [];
+          canvas.text(x, height - 3, clip(`确认改分：${scores.join('、')}`, contentWidth), t.amber);
+        }
+        if (frame.scoreInput !== undefined) canvas.text(x, height - 3, clip(`得分：${frame.scoreInput} · Enter 暂存 / Esc 取消`, contentWidth), t.accent);
+        canvas.text(x, height - 2, clip(frame.scoreConfirm ? '↑↓ 审核 · y 提交 / n 取消' : frame.rescoreConfirm ? 'y 提交 / n 或 Esc 取消' : kind === 'exam-marking-student' ? `${frame.rescoreInput !== undefined ? 'Enter 校验 · ' : ''}e 改分 · r 刷新 · Esc 返回` : app.message, contentWidth), t.good);
+        return canvas.output();
+      }
+      const start = Math.max(0, Math.min(index - Math.floor(visible / 2), Math.max(0, rows.length - visible)));
+      if (kind === 'students' && app.examScan?.frame === frame && app.examScan.phase === 'device') {
+        canvas.text(x, top + 2, clip('考试扫描仪 · ↑↓选择设备 · Enter 连接并扫描 · Esc 取消', contentWidth), t.accent);
+        const devices = app.examScanner?.deviceNames || [];
+        devices.slice(0, Math.max(1, height - top - 7)).forEach((name, offset) => canvas.text(x, top + 4 + offset, clip(`${offset === (app.examScan.deviceIndex || 0) ? '›' : ' '} ${name}`, contentWidth), offset === (app.examScan.deviceIndex || 0) ? t.accent : t.fg));
+        if (!devices.length) canvas.text(x, top + 4, '未发现可用扫描仪', t.dim);
+        canvas.text(x, height - 2, clip(app.message, contentWidth), t.good);
+        return canvas.output();
+      }
+      rows.slice(start, start + visible).forEach((row, offset) => {
+        const label = row.name || `#${row.id}`;
+        const text = kind === 'paper-ai-scope' ? [`${frame.selected.has(`${frame.rangeKind}:${row.id}`) ? '[x]' : '[ ]'} ${label}`, `${frame.rangeKind === 'chapters' ? '章节' : '知识点'} ${row.id}`]
+          : kind === 'paper-ai-books' ? [label, row.grade, row.volume, row.press, `学科 ${row.subject}`]
+          : kind === 'paper-finish-chapters' ? [`${frame.selected.has(row.id) ? '[x]' : '[ ]'} ${label}`, `层级 ${row.level}`, `章节 ${row.id}`]
+          : kind === 'paper-finish-books' ? [label, row.grade, row.volume, row.press, `学科 ${row.subject}`]
+          : kind === 'exam-venue-binding' ? [label, row.grade, row.configured ? '当前方案' : '', row.classes.join('、')]
+          : kind === 'venue-create-classes' ? [`${frame.selected.has(row.id) ? '[x]' : '[ ]'} ${label}`, `学生 ${row.studentCount}`, row.gradeId]
+          : kind === 'exam-paper-teacher' ? [label, row.configured ? '已配置' : '可选择']
+          : kind === 'exam-marking-config' ? [`第 ${row.no || '—'} 题`, row.name, `已批 ${row.done}/${row.total ?? '—'}`, `${row.teachers.length} 位教师`]
+          : kind === 'exam-marking-venues' ? [label, `${row.seats.length} 人`]
+          : kind === 'exam-marking-results' ? [label, row.group, `座位 ${row.seat || '—'}`, !row.result ? '暂无结果' : row.result.status === 'absent' ? '缺考' : row.result.scores.some(score => score !== null) ? '有得分' : '未出分']
+        : kind === 'my-papers' ? [label, row.subject, row.grade, new Map([['draft', '待组卷'], ['papering', '组卷中'], ['done', '组卷完成'], ['examed', '已开始考试']]).get(row.status) || '未知状态', row.savedAt || row.assignedAt, row.assignedBy]
+          : kind === 'marking-tasks' ? [label, row.subject, row.model === 'ai' ? 'AI 复核' : '教师阅卷', ({ pending: '待批改', processing: '批改中', done: '已完成' })[row.status], `${row.questions.length} 题`, row.publisher, row.publishedAt]
+          : kind === 'marking-questions' ? [`第 ${row.no} 题`, row.type, `已批 ${row.done}/${row.total}`, `满分 ${row.full ?? '—'}`]
+            : kind === 'venue-plans' ? [label, row.grade, row.classes.join('、'), row.time, row.author]
+          : kind === 'venue-detail' ? [label, `${row.count ?? row.students.length} 人`]
+            : kind === 'venue-export' ? [frame.selected.has(row.id) ? '[x]' : '[ ]', label, `${row.count ?? '—'} 人`]
+              : kind === 'venue-seats' ? [row.name || '—', row.className, `考号 ${row.examNo || '—'}`, `考场 ${row.roomNo || '—'}`, `座位 ${row.seatNo || '—'}`]
+                : kind === 'exams' ? [label, row.grade, row.type, [row.start, row.end].filter(Boolean).join('～'), row.subjects.join('、')]
+          : kind === 'subjects' ? [label, row.paperTeacherName ? `组卷 ${row.paperTeacherName}` : '', row.venue, row.venueRooms === null ? '' : `${row.venueRooms} 个考场`, `试卷 ${row.paperStatus || '—'}`, `收录 ${row.collection || '—'}`, `阅卷 ${row.marking || '—'}`, `批改 ${row.grading || '—'}`]
+            : kind === 'rooms' ? [label, `应到 ${row.total ?? '—'}`, `已录 ${row.collected ?? '—'}`, `缺考 ${row.absent ?? '—'}`]
+              : [label, row.status, `页数 ${row.processed ?? '—'}/${row.total ?? '—'}`, row.examNo ? `考号 ${row.examNo}` : ''];
+        const active = start + offset === index;
+        canvas.text(x, top + 3 + offset, clip(`${active ? '›' : ' '} ${text.filter(Boolean).join(' · ')}`, contentWidth), active ? t.accent : t.fg);
+      });
+      if (!rows.length) canvas.text(x, top + 3, app.busy ? '正在读取…' : '当前没有可显示的记录。', t.dim);
+      canvas.text(x, height - 2, clip(app.message, contentWidth), t.good);
+      return canvas.output();
+    }
+    if (app.browsePage === 'exam-scores' && app.examScoreReportView) {
       const view = app.examScoreReportView;
+      if (view.studentDetail) {
+        const { student, index } = view.studentDetail;
+        const lines = app.examScoreStudentDetailLines;
+        const visible = Math.max(1, height - 16);
+        const start = Math.max(0, Math.min(index - Math.floor(visible / 2), Math.max(0, lines.length - visible)));
+        canvas.text(x, 7, clip(`逐题成绩 · ${student.name || `学生 ${student.id}`} · ${student.className}`, contentWidth), t.accent);
+        canvas.text(x, 8, '只读 · ↑↓/jk 滚动 · r 刷新 · Esc/b 返回', t.muted, null, false, contentWidth);
+        lines.slice(start, start + visible).forEach((line, offset) => canvas.text(x, 11 + offset, clip(line, contentWidth), start + offset === index ? t.accent : t.fg));
+        if (!lines.length) canvas.text(x, 11, app.busy ? '正在读取逐题成绩…' : '暂无逐题成绩。', t.dim);
+        canvas.text(x, height - 2, app.message, t.good, null, false, contentWidth);
+        return canvas.output();
+      }
       if (view.stage === 'classes') {
+        if (view.exportStage === 'classes') {
+          canvas.text(x, 7, clip(`${view.row.exam_name} · ${view.row.subject_name} · 全科成绩导出 · 行政班`, contentWidth), t.dim);
+          canvas.text(x, 8, clip('↑↓/jk移动 · 空格勾选 · a全选 · A清空 · Enter读取成绩 · b返回', contentWidth), t.muted, null, false, contentWidth);
+          const options = view.exportClasses || [];
+          const visible = Math.max(1, height - 15);
+          const start = Math.max(0, Math.min(view.exportIndex - Math.floor(visible / 2), Math.max(0, options.length - visible)));
+          options.slice(start, start + visible).forEach((item, offset) => {
+            const index = start + offset;
+            canvas.text(x, 10 + offset, clip(`${index === view.exportIndex ? '›' : ' '} ${view.exportSelected.includes(item.id) ? '[x]' : '[ ]'} ${item.name} · ${item.studentCount} 人`, contentWidth), index === view.exportIndex ? t.accent : t.fg);
+          });
+          if (!options.length) canvas.text(x, 10, '没有可选行政班。', t.dim);
+          canvas.text(x, height - 2, clip(app.message, contentWidth), t.good, null, false, contentWidth);
+          drawAccountPicker(app, canvas, t, width);
+          return canvas.output();
+        }
+        if (['preview', 'path'].includes(view.exportStage)) {
+          const groups = view.exportReport.classes;
+          const group = groups[view.exportIndex] || { class: { name: '' }, rows: [] };
+          canvas.text(x, 7, clip(`${view.row.exam_name} · 全科成绩预览 · ${group.class.name} · ${group.rows.length} 人`, contentWidth), t.dim);
+          canvas.text(x, 8, clip('↑↓切换班级 · [ ]翻成绩行 · x 输入 XLSX 路径导出 · b返回班级 · 分数只读', contentWidth), t.muted, null, false, contentWidth);
+          const columns = ['学生姓名', '考号', ...view.exportReport.subjects.map(subject => subject.name), '总分'];
+          canvas.text(x, 10, clip(columns.join(' │ '), contentWidth), t.accent);
+          const rows = group.rows || [];
+          const visible = Math.max(1, height - 15);
+          const start = Math.max(0, Math.min(view.exportIndexRow || 0, Math.max(0, rows.length - visible)));
+          rows.slice(start, start + visible).forEach((student, offset) => {
+            const values = [student.name, student.examNo, ...view.exportReport.subjects.map(subject => student.scores.get(subject.id) ?? '—'), student.total ?? '—'];
+            canvas.text(x, 11 + offset, clip(values.join(' │ '), contentWidth), t.fg, null, false, contentWidth);
+          });
+          if (!rows.length) canvas.text(x, 11, '该班没有成绩记录。', t.dim);
+          if (view.exportStage === 'path') canvas.text(x, height - 3, clip(`保存路径：${view.exportPathInput}▏ · Enter 保存 · Esc 取消`, contentWidth), t.accent, null, false, contentWidth);
+          canvas.text(x, height - 2, clip(app.message, contentWidth), t.good, null, false, contentWidth);
+          drawAccountPicker(app, canvas, t, width);
+          return canvas.output();
+        }
         canvas.text(x, 7, clip(`${view.row.exam_name} · ${view.row.subject_name} · 选择${view.classType === 'admin' ? '行政' : '教学'}班统计范围`, contentWidth), t.dim);
-        canvas.text(x, 8, '↑↓/jk移动 · 空格勾选 · a全选 · A清空 · t切换班级类型 · Enter查询 · b返回', t.muted, null, false, contentWidth);
+        canvas.text(x, 8, '↑↓/jk移动 · 空格勾选 · a全选 · A清空 · t切换班型 · Enter查询 · x全科导出 · b返回', t.muted, null, false, contentWidth);
         const options = view.classOptions || [];
         const visible = Math.max(1, height - 15);
         const start = Math.max(0, Math.min(view.index - Math.floor(visible / 2), Math.max(0, options.length - visible)));
@@ -991,12 +1340,13 @@ function renderBrowse(app, width = 100, height = 30) {
         return canvas.output();
       }
       const report = view.report || { rows: [] };
-      const labels = { distribution: '班级分数段分布', questions: '题目得分率', knowledge: '知识点掌握率' };
+      const labels = { distribution: '班级分数段分布', questions: '题目得分率', knowledge: '知识点掌握率', students: '学生成绩' };
       canvas.text(x, 7, clip(`${view.row.exam_name} · ${view.row.subject_name} · ${labels[view.tab]} · ${view.selectedClasses.length} 个班`, contentWidth), t.dim);
-      canvas.text(x, 8, '1 分布 · 2 题目 · 3 知识点 · r 刷新 · ↑↓/jk 浏览 · b返回范围选择 · Esc返回列表 · 只读（无个人明细）', t.muted, null, false, contentWidth);
+      canvas.text(x, 8, `1 分布 · 2 题目 · 3 知识点 · 4 学生${view.tab === 'students' ? ' · Enter 逐题' : ''} · r 刷新 · b 范围`, t.muted, null, false, contentWidth);
       if (view.tab === 'distribution') canvas.text(x, 9, `学生 ${report.studentCount ?? '—'} · 平均 ${report.average ?? '—'} · 中位 ${report.median ?? '—'}`, t.dim);
       else if (view.tab === 'questions') canvas.text(x, 9, `平均得分率 ${report.averageRate ?? '—'} · 最低 ${report.lowestRate ?? '—'} · 最低题号 ${report.lowestQuestionNo ?? '—'}`, t.dim);
-      else canvas.text(x, 9, `平均掌握率 ${report.averageRate ?? '—'} · 低于70% ${report.below70 ?? '—'} · 高于85% ${report.above85 ?? '—'}`, t.dim);
+      else if (view.tab === 'knowledge') canvas.text(x, 9, `平均掌握率 ${report.averageRate ?? '—'} · 低于70% ${report.below70 ?? '—'} · 高于85% ${report.above85 ?? '—'}`, t.dim);
+      else canvas.text(x, 9, `平均 ${report.average ?? '—'} · 最高 ${report.highest ?? '—'} · 未达标 ${report.notPassCount ?? '—'}`, t.dim);
       const rows = report.rows || [];
       const visible = Math.max(1, height - 16);
       const start = Math.max(0, Math.min(view.index - Math.floor(visible / 2), Math.max(0, rows.length - visible)));
@@ -1004,7 +1354,8 @@ function renderBrowse(app, width = 100, height = 30) {
         const index = start + offset;
         const detail = view.tab === 'distribution' ? `${row.className || `班级 ${row.classId}`} · 分数段 ${row.bands.join(' / ')}`
           : view.tab === 'questions' ? `第 ${row.no ?? '—'} 题 ${row.type} · 满分 ${row.score ?? '—'} · 平均 ${row.average ?? '—'} · 得分率 ${row.rate ?? '—'}`
-            : `${row.name || `知识点 ${row.id}`} · 掌握率 ${row.rate ?? '—'}`;
+            : view.tab === 'knowledge' ? `${row.name || `知识点 ${row.id}`} · 掌握率 ${row.rate ?? '—'}`
+              : `${row.name || `学生 ${row.id}`} · ${row.absent ? '缺考' : row.total ?? '未出分'} · 班/年级排名 ${row.classRank ?? '—'}/${row.gradeRank ?? '—'} · ${row.className}${row.examNo ? ` · 考号 ${row.examNo}` : ''}`;
         canvas.text(x, 11 + offset, clip(`${index === view.index ? '›' : ' '} ${detail}`, contentWidth), index === view.index ? t.accent : t.fg);
       });
       if (!rows.length) canvas.text(x, 11, '该统计页暂无数据。', t.dim);
@@ -1174,10 +1525,15 @@ function renderBrowse(app, width = 100, height = 30) {
       }
     }
     if (app.recordedDetail) return renderRecordedDetail(app, canvas, t, x, width, height);
+    if (app.questionEditor) return renderQuestionEditor(app, canvas, t, x, width, height);
     if (app.browsePage === 'paper-tasks' && app.paperTaskDetail) {
       const detail = app.paperTaskDetail;
       canvas.text(x, 7, `解析任务 ${detail.task_id} · ${detail.file_name || ''} · 状态 ${detail.status}`, t.accent, null, true);
-      canvas.text(x, 9, '↑↓滚动 · q解析 · i查单题 · S保存解析 · A全题校验 · V单题校验 · R重解析 · x删除 · v原始 · r刷新', t.dim);
+      const parse = app.paperTaskParseResult;
+      const savedCount = parse?.parse_result?.filter(question => question?.ai_status === 'saved').length || 0;
+      const totalCount = parse?.parse_result?.length || 0;
+      canvas.text(x, 9, '↑↓滚动 · q解析 · A全题校验 · V单题校验 · R重解析 · K提交AI解析 · S逐题保存 · U全部入库 · C完成 · v原始 · r刷新', t.dim);
+      canvas.text(x, 10, `流程：1校验 · 2全题保存${totalCount ? ` ${savedCount}/${totalCount}` : ''} · 3题库入库${app.features?.paperBulkUploadedTasks?.has(Number(detail.task_id)) ? ' 已完成' : ''} · 4完成任务${app.features?.paperUploadCompleteTasks?.has(Number(detail.task_id)) ? ' 已完成' : ''}`, t.muted);
       let lines;
       if (app.paperTaskRawDetail) {
         const sanitize = (value, key = '') => {
@@ -1232,7 +1588,7 @@ function renderBrowse(app, width = 100, height = 30) {
       const visible = Math.max(1, height - 15);
       const maxScroll = Math.max(0, lines.length - visible);
       const start = Math.max(0, Math.min(app.paperTaskDetailScroll || 0, maxScroll));
-      lines.slice(start, start + visible).forEach((line, index) => canvas.text(x, 11 + index, clip(line, contentWidth), t.fg));
+      lines.slice(start, start + visible).forEach((line, index) => canvas.text(x, 12 + index, clip(line, contentWidth), t.fg));
       canvas.text(x, height - 3, app.message, t.good);
       canvas.text(x, height - 2, '接口：PAPER_CUT /api/extract/detail', t.muted);
       drawAccountPicker(app, canvas, t, width);
@@ -2339,6 +2695,60 @@ function renderRecordedFilters(app, canvas, t, x, width, height) {
   return canvas.output();
 }
 
+function renderQuestionEditor(app, canvas, t, x, width, height) {
+  const editor = app.questionEditor;
+  const contentWidth = canvas.width - x - 2;
+  const put = (y, text, fg = t.fg, bold = false) => {
+    if (y < 3 || y >= height - 1) return;
+    canvas.fill(x, y, width - x - 1, 1, t.bg);
+    canvas.text(x, y, clip(text, contentWidth), fg, null, bold, contentWidth);
+  };
+  canvas.fill(x, 3, width - x - 1, height - 4, t.bg);
+  if (editor.knowledge) {
+    const picker = editor.knowledge;
+    const target = app.questionKnowledgeTargets(editor).find(item => item.key === editor.targetKey);
+    put(4, `题目编辑器 / 知识点 · ${target?.label || '整题知识点'}`, t.accent, true);
+    put(5, `共 ${picker.count} 项 · 第 ${picker.curPage}/${Math.max(1, Math.ceil(picker.count / picker.perPage))} 页 · 已选 ${picker.selected.size} · 搜索 ${picker.input !== null ? `${picker.input}▏` : picker.keyword || '全部'}`, t.dim);
+    const visible = Math.max(1, height - 10);
+    picker.items.slice(0, visible).forEach((item, index) => {
+      const selected = picker.selected.has(item.k_id);
+      put(7 + index, `${index === picker.index ? '›' : ' '} ${selected ? '[x]' : '[ ]'} ${item.name} · ${item.k_id}`, index === picker.index ? t.accent : selected ? t.good : t.fg);
+    });
+    if (!picker.items.length) put(7, '当前页没有知识点；可按 / 搜索或 [ ] 切换分页', t.dim);
+    put(height - 3, editor.message, t.good);
+    put(height - 2, '↑↓选择 · 空格勾选 · Enter应用 · /搜索 · [ ]翻页 · Esc返回', t.muted);
+    drawAccountPicker(app, canvas, t, width);
+    return canvas.output();
+  }
+  put(4, `完整题目编辑器 · q_id ${editor.draft.q_id} · ${editor.checked ? '已知识点校验' : '待知识点校验'}`, t.accent, true);
+  const target = app.questionKnowledgeTargets(editor).find(item => item.key === editor.targetKey);
+  put(5, `知识点目标：${target?.label || '整题知识点'} · T切换`, t.dim);
+  if (editor.raw) {
+    const lines = JSON.stringify(editor.draft, null, 2).split('\n');
+    const visible = Math.max(1, height - 11);
+    const maxScroll = Math.max(0, lines.length - visible);
+    editor.rawScroll = Math.max(0, Math.min(editor.rawScroll || 0, maxScroll));
+    lines.slice(editor.rawScroll, editor.rawScroll + visible).forEach((line, index) => put(7 + index, line, t.fg));
+    put(height - 3, editor.message, t.good);
+    put(height - 2, `↑↓滚动 ${Math.min(editor.rawScroll + 1, lines.length)}-${Math.min(editor.rawScroll + visible, lines.length)}/${lines.length} · v字段编辑 · r重读 · s保存 · Esc返回`, t.muted);
+  } else {
+    const visible = Math.max(1, height - 11);
+    const start = Math.max(0, Math.min(editor.index - Math.floor(visible / 2), Math.max(0, editor.fields.length - visible)));
+    editor.fields.slice(start, start + visible).forEach((entry, index) => {
+      const active = start + index === editor.index;
+      let preview;
+      try { preview = entry.value !== null && typeof entry.value === 'object' ? JSON.stringify(entry.value) : String(entry.value ?? ''); } catch { preview = '[数据无法显示]'; }
+      put(7 + index, `${active ? '›' : ' '} ${entry.field}: ${preview}`, active ? t.accent : t.fg, active);
+    });
+    if (editor.editing) put(height - 4, `${editor.field}: ${editor.buffer}▏`, t.accent);
+    put(height - 3, editor.message, t.good);
+    put(height - 2, '↑↓字段 · Enter编辑 · k知识点 · c校验 · s保存 · r重读 · v原始 · Esc返回', t.muted);
+  }
+  drawAccountPicker(app, canvas, t, width);
+  drawConfirmDialog(app, canvas, t, width);
+  return canvas.output();
+}
+
 // 上传表单：对应网页 upload-recording 弹窗。终端用本地路径代替文件选择器。
 function renderRecordedUploadForm(app, canvas, t, x, width, height) {
   const form = app.recordedUploadForm;
@@ -3141,7 +3551,7 @@ function drawAccountPicker(app, canvas, t, width) {
     const permissionStart = Math.min(permissionView.offset || 0, Math.max(0, list.length - permissionRows));
     list.slice(permissionStart, permissionStart + permissionRows).forEach((item, index) => {
       const open = Number(item.isOpen) === 1;
-      put(3 + index, `模块 ${item.moduleId} · ${open ? '已开通' : '未开通'} (${item.isOpen})`, open ? t.good : t.dim);
+      put(3 + index, `${open ? '已开通' : '未开通'} (${item.isOpen}) · 模块 ${item.moduleId}${item.name ? ` · ${item.name}` : ''}`, open ? t.good : t.dim);
     });
   }
   const footerY = dy + boxHeight - 3;
@@ -3873,7 +4283,7 @@ function renderCorrection(app, canvas, t, x, width, height) {
   }
   if (view.aiCandidates) {
     put(1, `5G 高效课堂 / ${view.kind === 'task' ? '作业' : '考试'} AI 批改候选`, t.accent, true);
-    put(2, '↑↓/j/k选待审学生 · Enter 单人提交 AI · [ ]/PgUp/PgDn翻页 · r刷新 · Esc返回', t.dim);
+    put(2, '↑↓/j/k选学生 · 空格勾选 · m 同题批量确认 AI · Enter 单人提交 · [ ]翻页 · r刷新 · Esc返回', t.dim);
     const candidates = view.aiCandidates.flatMap(question => {
       const students = Array.isArray(question.correct_list) ? question.correct_list : [];
       return students.flatMap(item => {
@@ -3888,11 +4298,13 @@ function renderCorrection(app, canvas, t, x, width, height) {
     const start = Math.min(Math.max(0, Number(view.aiCandidateScroll) || 0), Math.max(0, candidates.length - visible));
     candidates.slice(start, start + visible).forEach((item, index) => {
       const selected = start + index === Number(view.aiCandidateScroll || 0);
-      put(4 + index, `${selected ? '›' : ' '} ${item.line}`, selected ? t.accent : t.fg);
+      const selectedKey = `${Number(item.question.q_id)}:${Number(item.student.stu_id)}:${Number(item.student.detail_id)}`;
+      const checked = view.aiBatchSelected?.has(selectedKey) ? '☑' : '☐';
+      put(4 + index, `${selected ? '›' : ' '} ${checked} ${item.line}`, selected ? t.accent : t.fg);
     });
     if (!candidates.length) put(4, '当前筛选没有 AI 批改学生候选', t.dim);
     put(height - 3, app.message, t.good);
-    put(height - 2, '候选 POST /tea/test/teaching/correction/ai/q_list/ · 单人确认后提交', t.muted);
+    put(height - 2, '批量范围限单题 · 提交前重读候选及默认题型标准 · 未知结果锁定', t.muted);
     put(height - 1, `Coral ${app.theme} · 阅卷详情`, t.muted);
     return canvas.output();
   }
@@ -5033,7 +5445,8 @@ function renderStudyHistory(app, canvas, t, x, width, height, tabBottom = 4) {
   else if (app.studyHistoryTab === 'wrong') rows = renderStudyHistoryQuestions(app, canvas, t, x, contentWidth, height, top);
   else rows = renderStudyHistoryGraph(app, canvas, t, x, contentWidth, height, top);
   if (!rows) put(top, app.busy ? '正在读取…' : '暂无数据。F 调整筛选，r 重试。', t.dim);
-  put(height - 4, '1-4/v 切页签 · L 切级别 · F 筛选 · B 教材 · C 章节 · s 学生 · Enter 下钻 · o 排序 · Esc/b 返回', t.muted);
+  const exportHint = app.currentStudyHistoryExport() ? 'X 导出 XLSX · ' : '';
+  put(height - 4, app.studyHistoryExportInput ? 'Enter 保存 XLSX · Esc 取消' : `${exportHint}1-4/v 切页签 · L 切级别 · F 筛选 · B 教材 · C 章节 · s 学生 · Enter 下钻 · o 排序 · Esc/b 返回`, t.muted);
   put(height - 3, app.message, t.good);
   put(height - 2, '历年学情来自 /tea/study/history/*（静态前端证据，无真实抓包样本）', t.muted);
   put(height - 1, `Coral ${app.theme} · 历年学情 · U 切换账号`, t.muted);

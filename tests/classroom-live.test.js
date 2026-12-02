@@ -299,11 +299,15 @@ test('classroom live hides permission-gated entries when permission state is mis
   assert.doesNotMatch(frame, /\[g 吉仔助手/);
 });
 
-test('photo answer accepts a local PNG path only after entering and confirming upload', async () => {
+test('photo answer follows H2/H3/H5 request and response contract after confirmation', async () => {
   const { app, calls } = liveApp(path => {
     if (path.endsWith('/public/get_oss_token/')) return { accesskeyid: 'id', accesskeysecret: 'secret', securitytoken: 'token', endpoint: 'oss-cn-beijing.aliyuncs.com', bucket: 'gxketang', oss_cdn: 'https://file.5gzhike.com/' };
-    if (path.endsWith('/screenshot/create/')) return { object_id: 888 };
-    if (path.endsWith('/screenshot/')) return { object_id: 888, status: 0, stu_list: [] };
+    if (path.endsWith('/screenshot/create/')) return { object_id: 888, image_url: 'https://file.5gzhike.com/kt_tea_pc_online/screenshot/test.png', status: 0 };
+    if (path.endsWith('/screenshot/')) return { object_id: 888, status: 0, q_type: 6, image_url: 'https://private.invalid/image', stu_list: [
+      { stu_id: 7, stu_name: '隐私姓名', status: 1, correct_status: 1, answer: { image: 'https://private.invalid/student.png' } },
+      { stu_id: 8, stu_name: '隐私姓名2', status: 1, correct_status: 2, answer: { image: 'https://private.invalid/student2.png' } },
+      { stu_id: 9, stu_name: '隐私姓名3', status: 0, correct_status: 0, answer: {} },
+    ] };
     return '';
   });
   const { mkdtemp, writeFile, rm } = require('node:fs/promises');
@@ -324,8 +328,152 @@ test('photo answer accepts a local PNG path only after entering and confirming u
     const create = calls.find(call => call.path.endsWith('/screenshot/create/'));
     assert.deepEqual(create.body, { lesson_id: 99, q_type: 6, image_url: '', image_oss_url: 'https://file.5gzhike.com/kt_tea_pc_online/screenshot/test.png' });
     assert.equal(app.features.classroomLive.active.kind, 'photo');
+    await app.classroomLiveTick();
+    assert.deepEqual(app.features.classroomLive.results.counts, { total: 3, submitted: 2, correcting: 1, corrected: 1 });
+    assert.equal(JSON.stringify(app.features.classroomLive.results).includes('隐私姓名'), false);
+    assert.equal(JSON.stringify(app.features.classroomLive.results).includes('private.invalid'), false);
     await app.handle('e'); await app.handle('y');
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('photo answer poll rejects mismatched IDs and malformed student status', async () => {
+  const { app } = liveApp(() => ({ object_id: 777, status: 0, stu_list: [] }));
+  await assert.rejects(app.features.pollPhotoAnswer(99, 888), /不匹配/);
+  app.features.client.request = async () => ({ object_id: 888, status: 0, stu_list: [{ status: 9 }] });
+  await assert.rejects(app.features.pollPhotoAnswer(99, 888), /状态无效/);
+});
+
+test('photo correction uses captured v2 type and only renders aggregate status', async () => {
+  const { app, calls } = liveApp(path => {
+    if (path.endsWith('/correct/detail/')) return {
+      complete_user: [{ user_id: 7, user_name: '不应显示姓名', status: 1 }],
+      not_complete: [{ user_id: 8, user_name: '也不应显示', status: 0 }], not_sub: [],
+    };
+    return '';
+  });
+  app.features.classroomLive.active = { kind: 'photo', objectId: 888, endType: 8, correcting: false };
+  const status = await app.features.loadClassroomCorrectionStatus(3, 888);
+  assert.deepEqual(status, { complete: 1, incomplete: 1, notSubmitted: 0 });
+  assert.deepEqual(calls[0].url.searchParams.get('type'), '3');
+  assert.deepEqual(calls[0].url.searchParams.get('obj_id'), '888');
+  await app.features.setClassroomCorrection({ active: true, objectType: 3, objectId: 888, correctType: 2 });
+  assert.equal(calls[1].path, '/tea/test/v2/inlesson/correct/begin/');
+  assert.deepEqual(Object.fromEntries(['lesson_id', 'type', 'obj_id', 'correct_type'].map(key => [key, calls[1].url.searchParams.get(key)])), { lesson_id: '99', type: '3', obj_id: '888', correct_type: '2' });
+  assert.equal(app.features.classroomLive.active.correcting, true);
+  await app.features.setClassroomCorrection({ active: false, objectType: 3, objectId: 888, correctType: 2 });
+  assert.equal(calls[2].path, '/tea/test/v2/inlesson/correct/end/');
+  assert.deepEqual(Object.fromEntries([...calls[2].url.searchParams].filter(([key]) => ['lesson_id'].includes(key))), { lesson_id: '99' });
+  assert.equal(app.features.classroomLive.active.correcting, false);
+  const rendered = app.render(80, 24).replace(/\x1b\[[0-9;]*m/g, '');
+  assert.equal(rendered.includes('不应显示姓名'), false);
+  assert.equal(rendered.includes('也不应显示'), false);
+});
+
+test('photo correction is bound to active task and locks uncertain begin without retry', async () => {
+  const { app, calls } = liveApp(() => ({}));
+  app.features.classroomLive.active = { kind: 'quick', objectId: 888 };
+  await assert.rejects(app.features.loadClassroomCorrectionStatus(3, 888), /拍照作答/);
+  await assert.rejects(app.features.setClassroomCorrection({ active: true, objectType: 3, objectId: 888, correctType: 2 }), /互动不匹配/);
+  app.features.classroomLive.active = { kind: 'photo', objectId: 888 };
+  let attempts = 0;
+  app.features.client.request = async () => { attempts += 1; throw Object.assign(new Error('timeout'), { uncertain: true }); };
+  await assert.rejects(app.features.setClassroomCorrection({ active: true, objectType: 3, objectId: 888, correctType: 2 }), /timeout/);
+  await assert.rejects(app.features.setClassroomCorrection({ active: true, objectType: 3, objectId: 888, correctType: 2 }), /结果未知/);
+  assert.equal(attempts, 1);
+});
+
+test('photo correction TUI actions require confirmation and expose only aggregate status', async () => {
+  const { app, calls } = liveApp(path => path.endsWith('/correct/detail/') ? { complete_user: [], not_complete: [], not_sub: [] } : '');
+  app.classroomView = 'live';
+  app.features.classroomLive.active = { kind: 'photo', objectId: 888, endType: 8, correcting: false };
+  await app.handle('c');
+  assert.equal(calls.length, 0);
+  await app.handle('n');
+  assert.equal(calls.length, 0);
+  await app.handle('c'); await app.handle('y');
+  assert.equal(calls.length, 0);
+  await app.handle('1'); await app.handle('y');
+  assert.equal(calls[0].path, '/tea/test/v2/inlesson/correct/begin/');
+  await app.handle('s');
+  assert.equal(calls[1].path, '/tea/test/v2/inlesson/correct/detail/');
+  assert.deepEqual(app.features.classroomLive.active.correctionStatus, { complete: 0, incomplete: 0, notSubmitted: 0 });
+  app.features.classroomLive.active.correcting = true;
+  await app.handle('e'); await app.handle('y');
+  assert.match(app.message, /先按 c/);
+  assert.equal(calls.some(call => call.path.endsWith('/tool/end/')), false);
+});
+
+test('H5 classroom student conversation reads only the selected roster member and does not expose attachments', async () => {
+  const { app, calls } = liveApp(() => ({ msg_list: [
+    { msg_id: 123, role: 2, type: 1, content: '<p>合成提问</p>', image_list: [], add_time: '2026-12-01 17:23:32', timestamp: 1796117012 },
+    { msg_id: 124, role: 3, type: 1, content: '合成回答'.repeat(100), image_list: ['https://example.invalid/private-attachment'], timestamp: 1796117015 },
+  ] }));
+  await app.handle('M');
+  assert.equal(calls.length, 0);
+  app.features.classroomLive.aiActive = true;
+  app.features.classroomPermissions = [];
+  await app.handle('M');
+  assert.equal(calls.length, 0);
+  app.features.classroomPermissions = [{ id: 11, status: 1 }];
+  await assert.rejects(app.features.loadClassroomStudentMessages(999), /当前课堂名册/);
+  app.featureIndex = 1;
+  await app.handle('M');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, '/tea/test/AI/get_stu_msg/');
+  assert.equal(calls[0].options.method, 'GET');
+  assert.equal(calls[0].url.searchParams.get('lesson_id'), '99');
+  assert.equal(calls[0].url.searchParams.get('stu_id'), '8');
+  assert.equal(calls[0].body, null);
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+    const frame = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '');
+    assert.match(frame, /合成提问/);
+    assert.match(frame, /助手 · 2026-12-01 17:23:35 · 类型 1 · 附件 1/);
+    assert.match(frame, /2026-12-01 17:23:32/);
+    assert.doesNotMatch(frame, /private-attachment|<p>/);
+    assert.doesNotMatch(frame, /123|124/);
+    const lines = frame.split('\r\n');
+    assert.ok(lines.length < height);
+    assert.ok(lines.every(line => textWidth(line) < width));
+  }
+  await app.mouse({ action: 'down', x: 5, y: 7 });
+  assert.equal(app.classroomStudentMessages.scroll, 1);
+  await app.handle('r');
+  assert.equal(calls.length, 2);
+  await app.handle('', { name: 'escape' });
+  assert.equal(app.classroomStudentMessages, null);
+  assert.equal(app.featureIndex, 1);
+});
+
+test('classroom student conversation rejects malformed responses and closes on error 50', async () => {
+  const { app } = liveApp(() => ({ msg_list: null }));
+  app.features.classroomLive.aiActive = true;
+  await app.handle('M');
+  assert.equal(app.classroomStudentMessages, null);
+  assert.match(app.message, /响应格式/);
+  app.startClassroomPolling();
+  app.features.client.fetch = async () => ({ ok: true, json: async () => ({ response: 'fail', error: 50 }) });
+  await app.handle('M');
+  assert.equal(app.classroomStudentMessages, null);
+  assert.equal(app.classroomTimer, null);
+  assert.equal(app.features.classroomClosed, true);
+});
+
+test('switching classroom clears the prior assistant state and ignores a late roster response', async () => {
+  let finishRoster;
+  const { app, calls } = liveApp(() => ({ info: { lesson_id: 100 }, permission: [{ id: 11, status: 1 }] }));
+  const fetch = app.features.client.fetch;
+  app.features.client.fetch = (url, options) => url.pathname.endsWith('/online/stu/list/')
+    ? new Promise(resolve => { finishRoster = resolve; })
+    : fetch(url, options);
+  app.features.classroomLive.aiActive = true;
+  const lateRoster = app.features.loadOnlineStudents(99);
+  await app.features.loadClassroomWorkspace({ classId: 21, subjectId: 3, teaClientId: 'synthetic' });
+  finishRoster({ ok: true, json: async () => ({ response: 'ok', data: { stu_list: [{ stu_id: 8 }] } }) });
+  await lateRoster;
+  assert.deepEqual(app.features.onlineStudents, []);
+  assert.equal(app.features.classroomLive.aiActive, false);
+  await app.handle('M');
+  assert.equal(calls.some(call => call.path.endsWith('/get_stu_msg/')), false);
 });
 
 test('draw reads use the captured POST body contract and retain read-only data', async () => {
@@ -335,6 +483,8 @@ test('draw reads use the captured POST body contract and retain read-only data',
   assert.deepEqual(get.body, { class_id: '20', object_id: '501', object_type: '3', material_type: 2, material_id: '700' });
   assert.deepEqual(draw.draw_data.page_1[0][0], { x: 10, y: 20, c: '#ff0000' });
   assert.deepEqual(app.features.classroomLive.drawStudents, [{ stu_id: 7 }]);
+  assert.deepEqual(calls.map(call => call.path).sort(), ['/tea/test/draw/get/', '/tea/test/draw/get_stu_list/']);
+  assert.equal(calls.some(call => call.path.endsWith('/draw/save/')), false);
 });
 
 test('handout preview token refresh preserves browser URL and clears expired credentials on failure', async () => {
@@ -448,7 +598,7 @@ test('classroom analysis tabs and page navigation select separate data lists', a
 test('handout annotation grid renders within common terminal widths', async () => {
   const { app } = liveApp(() => '');
   app.features.classroomWorkspace = { info: {} };
-  app.features.classroomHandoutDetail = { name: '讲义', q_list: [] };
+  app.features.classroomHandoutDetail = { object_id: 501, name: '讲义', q_list: [{ resource_type: 2, q_id: 701 }] };
   app.features.classroomHandoutDraw = { draw_data: { page_1: [[{ x: 10, y: 10, c: '#ff0000' }, { x: 100, y: 80, c: '#ff0000' }]] } };
   app.features.classroomDrawPage = 1;
   app.page = 'features'; app.featurePage = 'classroom'; app.classroomView = 'handout-detail';
@@ -458,6 +608,64 @@ test('handout annotation grid renders within common terminal widths', async () =
     assert.ok(lines.every(line => require('../ui').textWidth(line) <= width - 1));
     assert.match(lines.join('\n'), /•|·/);
   }
+});
+
+test('handout canvas drafts are local, undoable and never alter captured annotations or send writes', async () => {
+  const { app, calls } = liveApp(() => '');
+  const source = [[{ x: 100, y: 100, w: 2195, h: 1235, c: '#0000ff', s: 5, t_1: 0, t_2: 0, t_3: 0, t_4: 0 }]];
+  app.features.classroomWorkspace = { info: {} };
+  app.features.classroomHandoutDetail = { name: '讲义', q_list: [] };
+  app.features.classroomHandoutDraw = { draw_data: { page_1: source } };
+  app.features.classroomDrawPage = 1;
+  app.page = 'features'; app.featurePage = 'classroom'; app.classroomView = 'handout-detail';
+  app.render(100, 30);
+  const hit = app.hits.find(row => row.action === 'classroom-draw-canvas');
+  assert.ok(hit);
+  await app.mouse({ action: 'click', button: 0, x: hit.x + 2, y: hit.y + 2 });
+  await app.mouse({ action: 'move', button: 0, x: hit.x + 4, y: hit.y + 3 });
+  await app.mouse({ action: 'up', button: 0, x: hit.x + 4, y: hit.y + 3 });
+  assert.equal(app.classroomDrawDraft('page_1').length, 1);
+  assert.equal(app.classroomDrawDraft('page_1')[0].length, 2);
+  assert.deepEqual(source, [[{ x: 100, y: 100, w: 2195, h: 1235, c: '#0000ff', s: 5, t_1: 0, t_2: 0, t_3: 0, t_4: 0 }]]);
+  assert.match(app.render(100, 30), /本地草稿 1 笔/);
+  await app.handle('u');
+  assert.equal(app.classroomDrawDraft('page_1').length, 0);
+  assert.equal(calls.some(call => call.path.endsWith('/draw/save/')), false);
+});
+
+test('handout canvas drafts stay isolated by lesson, handout and material', async () => {
+  const { app } = liveApp(() => '');
+  app.features.classroomWorkspace = { info: {} };
+  app.features.classroomHandoutDetail = { object_id: 501, name: '讲义 A', q_list: [{ resource_type: 2, q_id: 701 }] };
+  app.features.classroomHandoutDraw = { draw_data: { page_1: [] } };
+  app.features.classroomDrawPage = 1;
+  app.page = 'features'; app.featurePage = 'classroom'; app.classroomView = 'handout-detail';
+  app.render(100, 30);
+  const hit = app.hits.find(row => row.action === 'classroom-draw-canvas');
+  await app.mouse({ action: 'click', button: 0, x: hit.x + 2, y: hit.y + 2 });
+  assert.equal(app.classroomDrawDraft('page_1').length, 1);
+
+  app.features.classroomHandoutDetail = { object_id: 502, name: '讲义 B', q_list: [{ resource_type: 2, q_id: 702 }] };
+  assert.equal(app.classroomDrawDraft('page_1').length, 0);
+  app.features.classroomHandoutDetail = { object_id: 501, name: '讲义 A', q_list: [{ resource_type: 2, q_id: 701 }] };
+  assert.equal(app.classroomDrawDraft('page_1').length, 1);
+  app.features.classroomInfo = { ...app.features.classroomInfo, lesson_id: 100 };
+  assert.equal(app.classroomDrawDraft('page_1').length, 0);
+});
+
+test('ending a classroom clears its local annotation drafts only after confirmed server success', async () => {
+  const { app } = liveApp(() => '');
+  app.features.classroomHandoutDetail = { object_id: 501, q_list: [{ resource_type: 2, q_id: 701 }] };
+  app.classroomDrawDraft('page_1').push([{ x: 1, y: 1 }]);
+  app.features.endClassroom = async () => { throw new Error('结束结果未知'); };
+  await app.executeConfirmedAction({ type: 'classroom-end' });
+  assert.equal(app.classroomDrawDraft('page_1').length, 1);
+  assert.match(app.message, /结束结果未知/);
+
+  app.features.endClassroom = async () => true;
+  await app.executeConfirmedAction({ type: 'classroom-end' });
+  assert.equal(app.classroomDrawDrafts.size, 0);
+  assert.equal(app.classroomDrawPointer, null);
 });
 
 test('classroom analysis response is retained and rendered', async () => {

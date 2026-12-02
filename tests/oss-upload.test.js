@@ -6,7 +6,7 @@ const { mkdtemp, writeFile, rm } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { createHash, createHmac } = require('node:crypto');
-const { readPhotoPng, uploadPhotoPng, readTeacherHead, uploadTeacherHead, uploadScanAnswerImage, uploadCorrectionImage, MAX_PNG_BYTES } = require('../oss-upload');
+const { readPhotoPng, uploadPhotoPng, readTeacherHead, uploadTeacherHead, uploadScanAnswerImage, readExamScanImages, uploadExamScanZip, uploadCorrectionImage, MAX_PNG_BYTES } = require('../oss-upload');
 
 const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const credentials = {
@@ -51,6 +51,43 @@ test('scan answer image upload follows the captured scan key and CDN contract', 
   assert.equal(url, 'https://file.5gzhike.com/public_easy_mark/scan/1234_作答_图.png');
   assert.deepEqual(uploaded.buffer, Buffer.concat([signature, Buffer.from('image')]));
   await assert.rejects(uploadScanAnswerImage({ ...credentials, oss_cdn: 'https://evil.example/' }, file, { clientFactory: () => ({}) }), /CDN/);
+});
+
+test('exam scan image pack follows numbered ZIP pages and requires the configured webpage upload path', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'oss-exam-scan-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const first = path.join(dir, 'front.png');
+  const second = path.join(dir, 'back.png');
+  await writeFile(first, Buffer.concat([signature, Buffer.from('front')]));
+  await writeFile(second, Buffer.concat([signature, Buffer.from('back')]));
+  const packed = await readExamScanImages([first, second]);
+  const JSZip = require('jszip');
+  const archive = await JSZip.loadAsync(packed.buffer);
+  assert.equal(packed.totalPages, 2);
+  assert.deepEqual(Object.keys(archive.files).filter(name => !archive.files[name].dir), ['0.png', '1.png']);
+  await assert.rejects(readExamScanImages([first]), /偶数页/);
+  let uploadedKey;
+  await uploadExamScanZip({ ...credentials, expiration: '2099-01-01T00:00:00Z' }, packed.buffer, {
+    uploadPath: 'exam/scanner/',
+    now: new Date(2026, 11, 1, 12, 13, 14).getTime(), randomBytes: () => Buffer.alloc(8),
+    clientFactory: () => ({ put: async key => { uploadedKey = key; return { name: key, res: { status: 200 } }; } }),
+  });
+  assert.equal(uploadedKey, 'exam/scanner/20261201121314_AAAAAAAA.zip');
+});
+
+test('exam scan ZIP upload uses the configured path, temporary credentials and returned CDN URL', async () => {
+  const zip = await new (require('jszip'))().file('0.png', Buffer.concat([signature, Buffer.from('page')])).generateAsync({ type: 'nodebuffer' });
+  const calls = [];
+  const uploaded = await uploadExamScanZip({ ...credentials, expiration: '2099-01-01T00:00:00Z' }, zip, {
+    uploadPath: 'exam/scanner/', now: new Date(2026, 11, 1, 12, 13, 14).getTime(), randomBytes: () => Buffer.alloc(8),
+    clientFactory: options => { calls.push(options); return { put: async (key, body, headers) => { calls.push({ key, body, headers }); return { name: key, res: { status: 200 } }; } }; },
+  });
+  assert.equal(uploaded.key, 'exam/scanner/20261201121314_AAAAAAAA.zip');
+  assert.equal(uploaded.url, 'https://file.5gzhike.com/exam/scanner/20261201121314_AAAAAAAA.zip');
+  assert.equal(calls[0].bucket, 'gxketang');
+  assert.equal(calls[1].headers.mime, 'application/zip');
+  await assert.rejects(uploadExamScanZip({ ...credentials, expiration: '2000-01-01T00:00:00Z' }, zip, { uploadPath: 'exam/scanner/', clientFactory: () => ({}) }), /已过期/);
+  await assert.rejects(uploadExamScanZip({ ...credentials, expiration: '2099-01-01T00:00:00Z' }, zip, { uploadPath: '../unsafe/', clientFactory: () => ({}) }), /上传目录/);
 });
 
 test('readPhotoPng accepts a bounded PNG and rejects invalid signatures and sizes', async (t) => {

@@ -88,7 +88,9 @@ test('material playback accepts the documented response fields without an undocu
   assert.deepEqual(JSON.parse(calls[0].options.body), { ids: [602] });
 });
 
-test('exam-domain read APIs use type-5 PAPER_CUT context without parse-task query fields', async () => {
+const examBusinessParams = url => Object.fromEntries([...url.searchParams].filter(([key]) => !['sessionid', 'u', 'device', 'login_client', 'school_id', 'from_xf', 'uuid'].includes(key)));
+
+test('exam-domain read APIs use the default teacher routing and query authentication', async () => {
   const calls = [];
   const client = new ApiClient({ uid: '71', sessionid: 'exam-session', uuid: 'uuid-exam', fetchImpl: async (url, options) => {
     calls.push({ url, options });
@@ -104,12 +106,12 @@ test('exam-domain read APIs use type-5 PAPER_CUT context without parse-task quer
   assert.equal(features.examScoreMeta.page, 2);
   assert.equal(calls.length, 2);
   for (const { url, options } of calls) {
-    assert.equal(url.origin, 'https://papercut.5gzhike.com');
-    assert.deepEqual(Object.fromEntries(url.searchParams), url.pathname === '/exam/common/info/'
+    assert.equal(url.origin, 'https://teaapi.5gzhike.com');
+    assert.deepEqual(Object.fromEntries(url.searchParams), { sessionid: 'exam-session', u: '71', device: '66666', login_client: '6', school_id: '0', from_xf: '0', uuid: 'uuid-exam', ...(url.pathname === '/exam/common/info/'
       ? { stage_id: '2' }
-      : { stage_id: '2', page: '2', per_page: '10', grade_id: '7', subject_id: '3', start_date: '2026-10-01', end_date: '2026-10-31' });
+      : { stage_id: '2', page: '2', per_page: '10', grade_id: '7', subject_id: '3', start_date: '2026-10-01', end_date: '2026-10-31' }) });
     assert.equal(options.method, 'GET');
-    assert.equal(options.headers.sessionid, 'exam-session');
+    assert.equal(options.headers.sessionid, undefined);
     assert.equal(options.body, undefined);
   }
   await assert.rejects(features.loadExamScoreList({ stageId: 0 }), /有效学段/);
@@ -141,20 +143,94 @@ test('exam score class reports use only documented read endpoints and selected c
     '/exam/score/venue_plan_cls/', '/exam/score/venue_plan_cls/', '/exam/score/class_score/',
     '/exam/score/question_score_rate/', '/exam/score/knowledge_score_rate/',
   ]);
-  assert.deepEqual(Object.fromEntries(calls[0].searchParams), { venue_plan_id: '83', class_type: '1' });
-  assert.deepEqual(Object.fromEntries(calls[1].searchParams), { venue_plan_id: '83', class_type: '3' });
+  assert.deepEqual(examBusinessParams(calls[0]), { venue_plan_id: '83', class_type: '1' });
+  assert.deepEqual(examBusinessParams(calls[1]), { venue_plan_id: '83', class_type: '3' });
   for (const url of calls.slice(2)) {
     assert.equal(url.searchParams.get('exam_subject_id'), '82');
     assert.equal(url.searchParams.get('venue_plan_id'), '83');
   }
   assert.equal(calls[2].searchParams.get('class_ids'), '19|20');
-  assert.ok(calls.every(url => url.origin === 'https://papercut.5gzhike.com'));
+  assert.ok(calls.every(url => url.origin === 'https://teaapi.5gzhike.com'));
   await assert.rejects(features.loadExamScoreClasses({ venuePlanId: 0 }), /有效考场方案/);
   await assert.rejects(features.loadExamScoreReport({ examSubjectId: 82, venuePlanId: 83, classIds: [] }), /缺少有效/);
-  await assert.rejects(features.loadExamScoreReport({ examSubjectId: 82, venuePlanId: 83, classIds: [19], tab: 'students' }), /未知考试统计类型/);
+  await assert.rejects(features.loadExamScoreReport({ examSubjectId: 82, venuePlanId: 83, classIds: [19], tab: 'unknown' }), /未知考试统计类型/);
   assert.equal(calls.length, 5);
   const malformed = new (require('../features').FeatureStore)({ request: async () => ({ q_list: [{ q_id: 4 }, { q_id: 4 }] }) });
   await assert.rejects(malformed.loadExamScoreReport({ examSubjectId: 82, venuePlanId: 83, classIds: [19], tab: 'questions' }), /题目得分率行字段无效/);
+});
+
+test('full-subject exam export follows current exam scope and validates every returned class and score', async () => {
+  const calls = [];
+  const client = { request: async (path, options = {}) => {
+    calls.push({ path, options });
+    if (path === '/exam/score/make_admin_cls_list/') return { cls_list: [{ cls_id: 19, cls_name: '一班', stu_num: 32 }, { cls_id: 20, cls_name: '二班', stu_num: 30 }] };
+    return [
+      { cls_id: 19, stu_list: [{ stu_id: 100, stu_name: '甲同学', exam_no: '001', score: 170, subject_list: [{ subject_id: 3, subject_name: '语文', score: 88 }, { subject_id: 4, subject_name: '数学', score: 82 }] }] },
+      { cls_id: 20, stu_list: [] },
+    ];
+  } };
+  const features = new (require('../features').FeatureStore)(client);
+  const source = await features.loadExamScoreAdminClassesForExport({ examId: 51, examSubjectId: 82, venuePlanId: 83 });
+  const report = await features.loadExamScoreAllSubjects(source, [19, 20]);
+  assert.deepEqual(calls, [
+    { path: '/exam/score/make_admin_cls_list/', options: { params: { exam_id: 51 } } },
+    { path: '/exam/score/stu_subject_score/', options: { params: { exam_subject_id: 82, venue_plan_id: 83, class_ids: '19|20' } } },
+  ]);
+  assert.deepEqual(report.subjects, [{ id: 3, name: '语文' }, { id: 4, name: '数学' }]);
+  assert.deepEqual(report.classes[0].rows[0].scores, new Map([[3, 88], [4, 82]]));
+  assert.equal(report.classes[0].rows[0].total, 170);
+  assert.deepEqual(report.classes[1].rows, []);
+  await assert.rejects(features.loadExamScoreAllSubjects({}, [19]), /当前考试成绩导出流程/);
+  await assert.rejects(features.loadExamScoreAllSubjects(source, [99]), /行政班/);
+  const malformed = new (require('../features').FeatureStore)({ request: async () => ({ cls_list: [{ cls_id: 19 }] }) });
+  const malformedSource = await malformed.loadExamScoreAdminClassesForExport({ examId: 51, examSubjectId: 82, venuePlanId: 83 });
+  malformed.client.request = async () => [{ cls_id: 99, stu_list: [] }];
+  await assert.rejects(malformed.loadExamScoreAllSubjects(malformedSource, [19]), /范围外/);
+});
+
+test('exam score view opens the scoped all-subject export and renders class and result previews', async () => {
+  const { FeatureStore } = require('../features');
+  const client = { request: async (path) => path === '/exam/score/make_admin_cls_list/'
+    ? { cls_list: [{ cls_id: 19, cls_name: '一班', stu_num: 1 }] }
+    : [{ cls_id: 19, stu_list: [{ stu_id: 100, stu_name: '甲同学', exam_no: '001', score: 88, subject_list: [{ subject_id: 3, subject_name: '语文', score: 88 }] }] }] };
+  const app = new App(new RealStore(new ApiClient({ sessionid: 'test', fetchImpl: async () => ({ ok: true, json: async () => ({ response: 'ok', data: {} }) }) })));
+  app.live = true;
+  app.page = 'browse';
+  app.browsePage = 'exam-scores';
+  app.features = new FeatureStore(client);
+  app.features.examScores = [{ exam_id: 51, exam_name: '阶段考试', subject_list: [{ exam_subject_id: 82, venue_plan_id: 83, subject_name: '数学' }] }];
+  app.examScoreReportView = { row: app.browseRows[0], stage: 'classes', classOptions: [{ id: 19 }], selectedClasses: [19], index: 0 };
+  await app.handleBrowse('x');
+  assert.equal(app.examScoreReportView.exportStage, 'classes', app.message);
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) assert.ok(app.render(width, height));
+  await app.handleBrowse('', { name: 'enter' });
+  assert.equal(app.examScoreReportView.exportStage, 'preview');
+  assert.match(app.render(80, 24), /甲同学/);
+  assert.match(app.render(64, 20), /语文/);
+  await app.handleBrowse('x');
+  assert.equal(app.examScoreReportView.exportStage, 'path');
+  assert.match(app.render(80, 24), /保存路径/);
+  await app.handleBrowse('', { name: 'escape' });
+  assert.equal(app.examScoreReportView.exportStage, 'preview');
+});
+
+test('full-subject exam workbook writes literal score cells exclusively to a new file', async t => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { Workbook } = require('exceljs');
+  const { saveExamAllSubjectsWorkbook } = require('../local-workbook');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'exam-all-subjects-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'scores.xlsx');
+  const report = { subjects: [{ id: 3, name: '语文' }], classes: [{ class: { id: 19, name: '一班' }, rows: [{ name: '=危险公式', examNo: '001', scores: new Map([[3, 88]]), total: 88 }] }] };
+  assert.ok(await saveExamAllSubjectsWorkbook(report, file) > 0);
+  const workbook = new Workbook();
+  await workbook.xlsx.readFile(file);
+  assert.equal(workbook.worksheets[0].getCell('C2').value, '=危险公式');
+  assert.equal(workbook.worksheets[0].getCell('C2').type, 3);
+  assert.equal(workbook.worksheets[0].getCell('F2').value, 88);
+  await assert.rejects(saveExamAllSubjectsWorkbook(report, file), /已存在/);
 });
 
 test('exam score browser is a standalone metadata-only GET workflow', async () => {
@@ -195,14 +271,14 @@ test('exam score browser is a standalone metadata-only GET workflow', async () =
   for (const key of '2026-11-01,2026-11-30') await app.handleBrowse(key);
   await app.handleBrowse('', { name: 'return' });
   const filtered = calls.at(-1);
-  assert.deepEqual(Object.fromEntries(filtered.searchParams), { stage_id: '2', page: '1', per_page: '10', grade_id: '7', subject_id: '3', start_date: '2026-11-01', end_date: '2026-11-30' });
+  assert.deepEqual(examBusinessParams(filtered), { stage_id: '2', page: '1', per_page: '10', grade_id: '7', subject_id: '3', start_date: '2026-11-01', end_date: '2026-11-30' });
   await app.handleBrowse('d');
   for (const key of ',2026-11-30') await app.handleBrowse(key);
   await app.handleBrowse('', { name: 'return' });
   assert.equal(calls.at(-1).searchParams.get('start_date'), null);
   assert.equal(calls.at(-1).searchParams.get('end_date'), '2026-11-30');
   await app.handleBrowse('c');
-  assert.deepEqual(Object.fromEntries(calls.at(-1).searchParams), { stage_id: '2', page: '1', per_page: '10' });
+  assert.deepEqual(examBusinessParams(calls.at(-1)), { stage_id: '2', page: '1', per_page: '10' });
   await app.handleBrowse('d');
   for (const key of '2026-02-30,2026-03-01') await app.handleBrowse(key);
   await app.handleBrowse('', { name: 'return' });
@@ -214,14 +290,16 @@ test('exam score browser is a standalone metadata-only GET workflow', async () =
   assert.equal(calls.slice(2, -1).length, 7);
   assert.ok(calls.slice(2, -1).every(url => url.pathname === '/exam/score/list/' && url.searchParams.get('page') === '1'));
   assert.deepEqual([calls.at(-1).pathname, calls.at(-1).searchParams.get('page')], ['/exam/score/list/', '2']);
-  assert.ok(calls.every(url => url.origin === 'https://papercut.5gzhike.com' || url.origin === 'https://teaapi.5gzhike.com'));
+  assert.ok(calls.every(url => url.origin === 'https://teaapi.5gzhike.com'));
 });
 
-test('exam score report drilldown shows class aggregates only and returns to the score list', async () => {
+test('exam score report keeps class selection and loads student detail only from the active roster', async () => {
   const { App } = require('../tui');
-  const urls = [];
-  const client = new ApiClient({ sessionid: 'score-session', fetchImpl: async url => {
+  const urls = [], requests = [];
+  let denyStudents = false, denyDetail = false;
+  const client = new ApiClient({ sessionid: 'score-session', fetchImpl: async (url, options) => {
     urls.push(url);
+    requests.push(options);
     let data;
     if (url.pathname === '/tea/stage/') data = { stage_id: 2 };
     else if (url.pathname === '/exam/common/info/') data = { grade_list: [], subject_list: [] };
@@ -230,6 +308,20 @@ test('exam score report drilldown shows class aggregates only and returns to the
     else if (url.pathname === '/exam/score/class_score/') data = { stu_num: 30, avg_score: 88, mid_score: 90, cls_list: [{ class_id: 19, class_name: '一班', score_list: [2, 8, 12] }] };
     else if (url.pathname === '/exam/score/question_score_rate/') data = { avg_score: 90, low_score: 70, low_score_q_no: 5, q_list: [{ q_id: 1, q_no: 5, q_type_name: '选择题', score: 10, avg_score: 7, score_rate: 70 }] };
     else if (url.pathname === '/exam/score/knowledge_score_rate/') data = { cls_avg_score: 80, lt_70: 4, gt_85: 12, k_list: [{ k_id: 6, k_name: '一次函数', score_rate: 80 }] };
+    else if (url.pathname === '/exam/score/student_score/') {
+      if (denyStudents) return { ok: true, json: async () => ({ response: 'fail', message: '无权查看学生成绩' }) };
+      data = { data: { cls_avg_score: 0, high_score: 90, not_pass_num: 1, stu_list: [
+        { stu_id: 21, class_id: 19, class_name: '一班', stu_name: '甲同学', exam_no: '003', stu_score: 0, cls_rank: 2, grade_rank: 5 },
+        { stu_id: 22, class_id: 19, class_name: '一班', stu_name: '乙同学', is_absent: true, stu_score: 10 },
+        { stu_id: 23, class_id: 19, class_name: '一班', stu_name: '丙同学', stu_score: '-' },
+      ] } };
+    } else if (url.pathname === '/exam/score/student_score_detail/') {
+      if (denyDetail) return { ok: true, json: async () => ({ response: 'fail', message: '无权查看逐题成绩' }) };
+      data = { q_list: [
+        { q_id: 41, q_no: 2, q_type_name: '填空题', score: 8, stu_score: [0, 4.5], init_score: [0, 4], part_list: [{ score: 3 }, { full_score: 5 }], correct: { model: '人工', comment: '已复核' } },
+        { q_id: 42, q_no: 3, score: 10, stu_score: [2, null], ask_list: [{ score: 5 }, { score: 5 }] },
+      ] };
+    }
     else throw new Error(url.pathname);
     return { ok: true, json: async () => ({ response: 'ok', data }) };
   } });
@@ -259,14 +351,49 @@ test('exam score report drilldown shows class aggregates only and returns to the
   assert.match(app.render(80, 24), /第 5 题/);
   await app.handleBrowse('3');
   assert.match(app.render(120, 36), /一次函数/);
-  await app.handleBrowse('', { name: 'escape' });
+  await app.handle('4');
+  const roster = app.examScoreReportView.report;
+  assert.equal(roster.average, 0);
+  assert.deepEqual(roster.rows.map(row => [row.total, row.absent]), [[0, false], [null, true], [null, false]]);
+  assert.match(app.render(90, 22), /甲同学.*班\/年级排名 2\/5/);
+  assert.match(app.render(90, 22), /乙同学.*缺考/);
+  await assert.rejects(app.features.loadExamScoreStudentDetail(roster, { ...roster.rows[0] }), /当前考试成绩名单/);
+  assert.equal(urls.filter(url => url.pathname.endsWith('/student_score_detail/')).length, 0);
+  await app.handle('', { name: 'enter' });
+  for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) assert.match(app.render(width, height), /逐题成绩.*甲同学/);
+  assert.match(app.render(100, 30), /第 2 题.*得分 4\.5 \/ 8.*初始 4/);
+  assert.match(app.render(100, 30), /小题 1：0 \/ 3/);
+  assert.match(app.render(100, 30), /第 3 题.*得分 — \/ 10/);
+  assert.match(app.render(100, 30), /评语：已复核/);
+  denyDetail = true;
+  await app.handle('r');
+  assert.match(app.message, /无权查看逐题成绩/);
+  assert.deepEqual(app.examScoreReportView.studentDetail.questions, []);
+  await app.handle('b');
+  denyStudents = true;
+  await app.handle('r');
+  assert.match(app.message, /无权查看学生成绩/);
+  assert.equal(app.examScoreReportView.report, null);
+  await app.handle('', { name: 'enter' });
+  await app.handle('b');
+  assert.equal(app.examScoreReportView.stage, 'classes');
+  await assert.rejects(app.features.loadExamScoreStudentDetail(roster, roster.rows[0]), /当前考试成绩名单/);
+  await app.handle('', { name: 'escape' });
   assert.equal(app.examScoreReportView, null);
   assert.deepEqual(urls.filter(url => url.pathname.startsWith('/exam/score/')).map(url => url.pathname), [
     '/exam/score/list/', '/exam/score/venue_plan_cls/', '/exam/score/venue_plan_cls/', '/exam/score/venue_plan_cls/', '/exam/score/venue_plan_cls/', '/exam/score/class_score/',
-    '/exam/score/question_score_rate/', '/exam/score/knowledge_score_rate/',
+    '/exam/score/question_score_rate/', '/exam/score/knowledge_score_rate/', '/exam/score/student_score/', '/exam/score/student_score_detail/',
+    '/exam/score/student_score_detail/', '/exam/score/student_score/',
   ]);
   assert.equal(urls.filter(url => url.pathname === '/exam/score/class_score/')[0].searchParams.get('class_ids'), '19');
-  assert.ok(urls.every(url => url.origin === 'https://papercut.5gzhike.com' || url.origin === 'https://teaapi.5gzhike.com'));
+  assert.ok(urls.every(url => url.origin === 'https://teaapi.5gzhike.com'));
+  const rosterIndex = urls.findIndex(url => url.pathname.endsWith('/student_score/'));
+  const detailIndex = urls.findIndex(url => url.pathname.endsWith('/student_score_detail/'));
+  assert.deepEqual(examBusinessParams(urls[rosterIndex]), { exam_subject_id: '82', venue_plan_id: '83', class_ids: '19' });
+  assert.deepEqual(examBusinessParams(urls[detailIndex]), { exam_subject_id: '82', venue_plan_id: '83', stu_id: '21' });
+  assert.equal(urls[detailIndex].searchParams.get('sessionid'), 'score-session');
+  assert.equal(requests[detailIndex].headers.sessionid, undefined);
+  assert.ok(requests.every(request => request.method === 'GET' && request.body === undefined));
 });
 
 test('exam score rows without a venue plan never request class analysis', async () => {
@@ -488,6 +615,45 @@ test('whole-paper verification posts only task id and locks duplicate or uncerta
   await assert.rejects(uncertain.verifyAllPaperTaskQuestions(17), /结果未知/);
 });
 
+test('paper parse verification, bulk registration and completion enforce wizard order', async () => {
+  const calls = [];
+  const { FeatureStore } = require('../features');
+  const features = new FeatureStore({ request: async (path, options = {}) => {
+    calls.push({ path, options });
+    if (path === '/api/question-parse') return { accepted: true };
+    if (path === '/question/bulk_add/') return { q_list: options.body.q_list.map((item, index) => ({ ...item, q_id: 900 + index })) };
+    if (path === '/api/extract/upload-complete') return { task_id: 15 };
+    throw new Error(path);
+  } });
+  features.loadPaperContext = async () => ({ uid: 71, name: '教师甲', stage_id: 2, subject_id: 3 });
+  const base = { id: 1, status: '待校验', ai_status: 'saved', category: 2, degree: 1, q_type_id: 4, q_type_name: '单选题', ability_id_list: [], ability_list: [], qk_list: [{ k_id: 2 }], ask_list: [], content: '题干', c_id: 7 };
+  const parse = { status: 'pending_upload', parse_result: [base, { ...base, id: 2, content: '第二题' }] };
+  await assert.rejects(features.submitPaperParseVerification(15, parse), /未校验/);
+  assert.equal(calls.length, 0);
+  parse.parse_result.forEach(question => { question.status = 'verified'; });
+  await features.submitPaperParseVerification(15, parse);
+  assert.equal(calls[0].path, '/api/question-parse');
+  assert.equal(calls[0].options.apiHost, 'paper');
+  assert.deepEqual(calls[0].options.body, { task_id: 15, questions: [{ question_index: 1 }, { question_index: 2 }] });
+  await assert.rejects(features.submitPaperParseVerification(15, parse), /已提交/);
+  parse.parse_result[1].ai_status = '';
+  await assert.rejects(features.uploadPaperParsedQuestions(15, parse, { stageId: 2, subjectId: 3 }), /未保存/);
+  assert.equal(calls.filter(call => call.path === '/question/bulk_add/').length, 0);
+  parse.parse_result[1].ai_status = 'saved';
+  await assert.rejects(features.completePaperParseUpload(15), /尚未完成题库入库/);
+  const result = await features.uploadPaperParsedQuestions(15, parse, { stageId: 2, subjectId: 3 });
+  assert.equal(result.length, 2);
+  const bulk = calls.find(call => call.path === '/question/bulk_add/');
+  assert.equal(bulk.options.apiHost, 'material');
+  assert.deepEqual(bulk.options.context, { stage_id: 2, subject_id: 3 });
+  assert.deepEqual(bulk.options.body.q_list.map(question => question.content), ['题干', '第二题']);
+  await features.completePaperParseUpload(15);
+  const complete = calls.find(call => call.path === '/api/extract/upload-complete');
+  assert.equal(complete.options.apiHost, 'paper');
+  assert.deepEqual(complete.options.body, { task_id: 15 });
+  await assert.rejects(features.completePaperParseUpload(15), /已完成/);
+});
+
 test('paper task page supports listing, search, details, return and bounded rendering', async () => {
   const { FeatureStore } = require('../features');
   const { App } = require('../tui');
@@ -610,6 +776,8 @@ test('paper task page supports listing, search, details, return and bounded rend
     question: { category: 1, degree: 2, q_type_id: 3, q_type_name: '选择题', ability_id_list: [], ability_list: [], qk_list: [], ask_list: [], content: '解析题干', c_id: 7 },
   });
   app.paperTaskDetail.status = 'completed';
+  app.paperQuestionPicker = null;
+  app.message = '';
   await app.handleBrowse('R');
   assert.match(app.message, /仅待校验/);
   app.paperTaskDetail.status = 'pending_verify';
@@ -892,23 +1060,31 @@ test('catalog blocks chat send until its message payload and recipient workflow 
 test('catalog documents the MQTT and CDN cache calls in their full parent workflows', () => {
   const coverage = require('../api-coverage-overrides.json');
   assert.equal(coverage.PUBLIC_GET_MQTT_TOKEN.status, 'blocked');
-  assert.match(coverage.PUBLIC_GET_MQTT_TOKEN.reason, /HAR H1\/H2\/H3 已实测 GET HTTP 200.*mqtt_host.*无帧数据/s);
+  assert.match(coverage.PUBLIC_GET_MQTT_TOKEN.reason, /HAR H1\/H2\/H3 已实测 GET HTTP 200.*KT_TEST\/<user_id>.*QoS 0.*无帧数据/s);
   assert.equal(coverage.CLEAN_OSS_CDN_CACHE.status, 'blocked');
   assert.match(coverage.CLEAN_OSS_CDN_CACHE.reason, /jssdk\.save\(\).*ok\/nochange.*\{file_path\}.*可信文件路径/);
 });
 
-test('catalog blocks incomplete question-editor endpoints until the full editor workflow exists', () => {
+test('catalog maps the complete question editor and parse wizard endpoints', () => {
   const coverage = require('../api-coverage-overrides.json');
   assert.equal(coverage.BOOK_GRAPH.status, 'implemented', 'AI assistant has a distinct read-only textbook graph browser');
   for (const id of ['KNOWLEDGE_DJG_INDEX', 'QUESTION_EDIT', 'QUESTION_K_CHECK', 'QUESTION_BULK_ADD']) {
-    assert.equal(coverage[id].status, 'blocked', `${id} is not implemented by a partial question editor`);
+    assert.equal(coverage[id].status, 'implemented', `${id} is implemented by the complete question editor`);
   }
+  assert.match(coverage.QUESTION_EDIT.reason, /逐字段|完整题目编辑器/);
+  assert.match(coverage.QUESTION_K_CHECK.reason, /保存前/);
+  assert.match(coverage.QUESTION_BULK_ADD.reason, /saved|逐题保存/);
 });
 
-test('catalog does not claim export preview or absent image recognition as covered features', () => {
+test('catalog distinguishes local XLSX and graph coverage from unimplemented endpoints', () => {
   const coverage = require('../api-coverage-overrides.json');
-  assert.equal(coverage.STUDY_HISTORY_EXPORT.status, 'blocked');
-  assert.match(coverage.STUDY_HISTORY_EXPORT.reason, /JSON 预览不是文件导出等价功能/);
+  assert.equal(coverage.STUDY_HISTORY_EXPORT.status, 'covered');
+  assert.match(coverage.STUDY_HISTORY_EXPORT.reason, /学生总览、学习目标与知识图谱本地 XLSX 导出.*不请求独立旧常量路由/);
+  assert.equal(coverage.STUDY_HISTORY_KNOWLEDGE.status, 'covered');
+  assert.match(coverage.STUDY_HISTORY_KNOWLEDGE.reason, /graph_type=knowledge/);
+  const fs = require('node:fs');
+  const taskList = fs.readFileSync(require('node:path').join(__dirname, '..', 'docs', '剩余功能任务清单.md'), 'utf8');
+  assert.match(taskList, /`STUDY_HISTORY_KNOWLEDGE` \| 已由 `\/tea\/study\/history\/graph\/` 的 `graph_type=knowledge` 覆盖/);
   assert.equal(coverage.RECOGNIZE_IMG.status, 'blocked');
   assert.match(coverage.RECOGNIZE_IMG.reason, /没有证据证明.*已实现的教师端功能/);
   assert.equal(coverage.PLAN_CREATE.status, 'blocked');
@@ -927,10 +1103,11 @@ test('catalog marks account registration implemented only with the complete regi
   assert.match(coverage.ACCOUNT_REGISTER_NEW.reason, /注册模式.*验证码.*未知结果时锁定/);
 });
 
-test('catalog keeps paper upload completion blocked until its full wizard flow exists', () => {
+test('catalog maps paper upload completion only after the guarded wizard flow', () => {
   const coverage = require('../api-coverage-overrides.json');
-  assert.equal(coverage.PARSE_EXTRACT_UPLOAD_COMPLETE.status, 'blocked');
-  assert.match(coverage.PARSE_EXTRACT_UPLOAD_COMPLETE.reason, /解析向导末端|完整工作流/);
+  assert.equal(coverage.PARSE_EXTRACT_UPLOAD_COMPLETE.status, 'implemented');
+  assert.match(coverage.PARSE_EXTRACT_UPLOAD_COMPLETE.reason, /全题校验.*逐题保存.*题库入库/);
+  assert.match(coverage.PARSE_EXTRACT_UPLOAD_COMPLETE.reason, /unknown|未知结果/);
 });
 
 test('catalog does not mark endpoints implemented when the project has no matching request entry', () => {
@@ -963,12 +1140,29 @@ test('catalog does not mark endpoints implemented when the project has no matchi
   assert.match(coverage.TEACHING_GET_EXAM_INFO_LIST.reason, /v2\/exam\/index/);
 });
 
-test('current public exam API supplement keeps only implemented read endpoints outside generic execution', () => {
+test('current public exam API supplement tracks implemented workflows outside generic execution', () => {
   const supplement = require('../api-current-exam-catalog.json');
   const { CATALOG_READ_ALLOWLIST } = require('../api');
   assert.equal(supplement.entries.length, 47);
   assert.equal(supplement.source, 'https://tea.5gzhike.com/js/app.21414588.js');
-  const implemented = ['EXAM_COMMON_INFO', 'EXAM_SCORE_LIST', 'EXAM_SCORE_CLASSES', 'EXAM_SCORE_CLASS_SUMMARY', 'EXAM_SCORE_QUESTIONS', 'EXAM_SCORE_KNOWLEDGE'];
+  const implemented = ['EXAM_COMMON_INFO', 'EXAM_SCORE_LIST', 'EXAM_SCORE_CLASSES', 'EXAM_SCORE_CLASS_SUMMARY', 'EXAM_SCORE_QUESTIONS', 'EXAM_SCORE_KNOWLEDGE', 'EXAM_SCORE_STUDENTS', 'EXAM_SCORE_STUDENT_DETAIL'];
+  implemented.push('EXAM_PAPER_LIST', 'EXAM_PAPER_DETAIL', 'EXAM_SHEET_VENUE', 'EXAM_SHEET_STUDENTS');
+  implemented.push('EXAM_SHEET_SET_ABSENT', 'EXAM_SHEET_DELETE', 'EXAM_SHEET_COLLECT', 'EXAM_SHEET_REFRESH');
+  implemented.push('EXAM_VENUE_PLAN_LIST', 'EXAM_VENUE_PLAN_DETAIL', 'EXAM_VENUE_PLAN_BRIEF_INFO');
+  implemented.push('EXAM_MY_TASK_LIST', 'EXAM_MY_TASK_QUESTION_LIST', 'EXAM_MY_TASK_DETAIL');
+  implemented.push('EXAM_MY_TASK_SUBMIT');
+  implemented.push('EXAM_PAPER_MARKING_CONFIG', 'EXAM_PAPER_MARKING_CONFIG_CHECK', 'EXAM_PAPER_MARKING_CONFIG_VENUE', 'EXAM_PAPER_MARKING_CONFIG_DETAIL');
+  implemented.push('EXAM_PAPER_MARKING_CONFIG_PUBLISH');
+  implemented.push('EXAM_COMMON_TEACHER', 'EXAM_PAPER_MARKING_CONFIG_EDIT', 'EXAM_PAPER_MARKING_CONFIG_SWITCH');
+  implemented.push('EXAM_PAPER_MAKE_PAPER_TEACHER');
+  implemented.push('EXAM_PAPER_VENUE_PLAN_SET');
+  implemented.push('EXAM_COMMON_CLASS', 'EXAM_VENUE_PLAN_ADD', 'EXAM_PAPER_TIME_SET');
+  implemented.push('EXAM_MY_PAPER_LIST', 'EXAM_MY_PAPER_PREVIEW', 'EXAM_MY_PAPER_ANSWERSHEET');
+  implemented.push('EXAM_PAPER_MARKING_CONFIG_RE_SUBMIT');
+  implemented.push('EXAM_SCORE_ADMIN_CLASSES', 'EXAM_SCORE_ALL_SUBJECTS');
+  implemented.push('EXAM_PAPER_SAVE', 'EXAM_MY_PAPER_FINISHED');
+  implemented.push('EXAM_MY_PAPER_MAKE_AI');
+  implemented.push('EXAM_MY_PAPER_MAKE_PAPER', 'EXAM_MY_PAPER_SUBMIT_SHEET');
   for (const entry of supplement.entries) {
     assert.equal(entry.coverage.status, implemented.includes(entry.id) ? 'implemented' : 'blocked', `${entry.id} coverage`);
     assert.ok(entry.origin === 'teacher');
@@ -981,7 +1175,7 @@ test('current public exam API supplement keeps only implemented read endpoints o
   assert.deepEqual(refresh.methods, ['GET']);
   assert.equal(refresh.risk, 'write');
   const unmapped = supplement.entries.filter(entry => !entry.methods.length);
-  assert.deepEqual(unmapped.map(entry => entry.id).sort(), ['EXAM_SCORE_ADMIN_CLASSES', 'EXAM_SCORE_ALL_SUBJECTS']);
+  assert.deepEqual(unmapped.map(entry => entry.id).sort(), []);
 });
 
 test('every catalog definition has a reasoned coverage status, including duplicate IDs', () => {
