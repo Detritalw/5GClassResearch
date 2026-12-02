@@ -7,7 +7,10 @@
     "risk": "read",
     "reason": "网页纸质作业题目替换弹窗以 POST 查询候选 resource_list；只有用户选择候选后才另行加载题目详情并在本地表单替换，不由预览请求提交作业。"
   },
-  "PUBLIC_USAGE_OFFICE_365": { "risk": "write", "reason": "网页在打开 ow365.cn 外链时 POST {is_internal:false} 用于用量统计；属于统计写入而非业务内容读取。" },
+  "PUBLIC_USAGE_OFFICE_365": {
+    "risk": "write",
+    "reason": "网页在打开 ow365.cn 外链时 POST {is_internal:false} 用于用量统计；属于统计写入而非业务内容读取。"
+  },
   "SCAN_CODE_CHECK": {
     "risk": "read",
     "reason": "扫码登录轮询 GET 仅检查 token 是否已扫码授权并读取登录结果；不修改已有服务端数据。"
@@ -32,38 +35,160 @@
     "risk": "read",
     "reason": "网页只在学段切换后 POST {stage_id} 并读取 book_tree 刷新讲义导航树；没有资源变更或持久化动作。"
   },
-  "STUDY_STU": { "risk": "read", "reason": "旧版学情学生统计 POST 返回图表数据并直接渲染，不修改学生或学情记录。" },
-  "STUDY_GROUP": { "risk": "read", "reason": "旧版学情小组统计 POST 返回 count_list/score_list/right_list 并渲染图表；不是写入。" },
-  "STUDY_KNOWLEDGE_GRAPH": { "risk": "read", "reason": "学情知识图谱 POST 以查询条件读取图谱响应并渲染。" },
-  "STUDY_KNOWLEDGE_LIST": { "risk": "read", "reason": "学情知识点统计 POST 以筛选条件读取列表并渲染。" },
-  "STUDY_KNOWLEDGE_DETAIL": { "risk": "read", "reason": "知识点学生明细 POST 以筛选条件读取统计列表并展示/导出，不修改业务数据。" },
-  "STUDY_SCORE_LIST": { "risk": "read", "reason": "班级学情成绩 POST 读取统计结果并展示/导出。" },
-  "STUDY_SCORE_SUBJECT": { "risk": "read", "reason": "学情成绩学科/学生列表 POST 读取统计数据并展示/导出。" },
-  "STUDY_SCORE_SUBJECT_DETAIL": { "risk": "read", "reason": "单次任务成绩分布 POST 读取统计详情并绘图。" },
-  "STUDY_SCORE_STU": { "risk": "read", "reason": "学生成绩列表 POST 读取统计数据并展示/导出。" },
-  "STUDY_SCORE_STU_DETAIL": { "risk": "read", "reason": "学生任务成绩详情 POST 读取统计列表并展示。" },
-  "STUDY_WORK": { "risk": "read", "reason": "学科任务统计 POST 以筛选条件读取统计结果并渲染。" },
-  "STUDY_WORK_DETAIL": { "risk": "read", "reason": "学科任务明细 POST 以筛选条件读取任务统计并展示。" },
-  "STUDY_KNOWLEDGE_DETAIL_QUES": { "risk": "read", "reason": "新版知识点详情的试题查询 POST 以 ask_list 筛选题目并展示 q_list，不修改题库或学情数据。" },
-  "STUDY_KNOWLEDGE_DETAIL_NEW": { "risk": "read", "reason": "新版知识点学生详情 POST 按图表筛选条件和 ask_list 读取统计及学生列表，用于展示/导出，不提交业务写入。" },
-  "STUDY_KNOWLEDGE_LIST_NEW": { "risk": "read", "reason": "新版知识点列表 POST 读取按班级/教材筛选的统计表并展示，不修改学情数据。" },
-  "STUDY_KNOWLEDGE_GRAPH_NEW": { "risk": "read", "reason": "新版知识图谱 POST 读取节点统计供图表展示，不修改学情数据。" },
-  "STUDY_K_GRAPH_NEW": { "risk": "read", "reason": "知识图谱 POST 按筛选条件读取节点与得分率并渲染，不执行写入。" },
-  "STUDY_SCORE_STU_DETAIL_NEW": { "risk": "read", "reason": "新版学生成绩单 POST 读取所选学生的任务成绩并展示/导出，不提交成绩修改。" },
-  "STUDY_SCORE_SUBJECT_DETAIL_NEW": { "risk": "read", "reason": "新版单次任务成绩分布 POST 读取区间与学生统计供图表展示，不修改成绩。" },
-  "STUDY_SCORE_STU_NEW": { "risk": "read", "reason": "新版班级学生成绩 POST 按筛选条件读取统计矩阵供展示/导出，不提交成绩写入。" },
-  "STUDY_SCORE_SUBJECT_NEW": { "risk": "read", "reason": "新版班级学科任务成绩 POST 读取逐任务统计供展示/导出，不提交成绩写入。" },
-  "STUDY_SCORE_LIST_NEW": { "risk": "read", "reason": "新版班级成绩 POST 读取筛选统计矩阵供展示/导出，不修改成绩。" },
-  "STUDY_WORK_DETAIL_NEW": { "risk": "read", "reason": "新版学科任务明细 POST 按筛选条件读取统计结果供展示/导出，不修改任务。" },
-  "STUDY_WORK_NEW": { "risk": "read", "reason": "新版任务统计 POST 读取图表指标供展示，不创建或修改任务。" },
-  "STUDY_HISTORY_OPTIONS": { "risk": "read", "reason": "历年学情选项 POST 读取年份、学期、班级、学科等筛选字典，不修改数据。" },
-  "STUDY_HISTORY_STU_OPTIONS": { "risk": "read", "reason": "历年学情学生选项 POST 按所选班级读取学生筛选列表，不修改数据。" },
-  "STUDY_HISTORY_OVERVIEW": { "risk": "read", "reason": "历年学情总览 POST 按学年/学期范围读取成绩与任务统计，不修改数据。" },
-  "STUDY_HISTORY_CLASSES": { "risk": "read", "reason": "历年学情班级 POST 读取选定范围的班级统计列表，不修改数据。" },
-  "STUDY_HISTORY_STUDENTS": { "risk": "read", "reason": "历年学情学生 POST 读取班级/学生统计列表，不修改数据。" },
-  "STUDY_HISTORY_GRAPH": { "risk": "read", "reason": "历年学情图谱 POST 读取教材知识图谱统计用于展示，不修改数据。" },
-  "STUDY_HISTORY_CLASS_KNOWLEDGE": { "risk": "read", "reason": "历年学情班级知识点 POST 读取知识点掌握统计供展示，不修改数据。" },
-  "STUDY_HISTORY_QUESTIONS": { "risk": "read", "reason": "历年学情题目 POST 按知识点/题型筛选读取题目列表，不修改题库。" },
-  "STUDY_HISTORY_BOOK_OPTIONS": { "risk": "read", "reason": "历年学情教材选项 POST 按学段/学科读取教材列表，不修改数据。" },
-  "QUESTION_COPY_PREF": { "risk": "read", "reason": "公开网页通过 GET 读取所选外部题目在目标章节的复制预检分组；实际复制由后续 QUESTION_COPY_OUT POST 完成。" }
+  "STUDY_STU": {
+    "risk": "read",
+    "reason": "旧版学情学生统计 POST 返回图表数据并直接渲染，不修改学生或学情记录。"
+  },
+  "STUDY_GROUP": {
+    "risk": "read",
+    "reason": "旧版学情小组统计 POST 返回 count_list/score_list/right_list 并渲染图表；不是写入。"
+  },
+  "STUDY_KNOWLEDGE_GRAPH": {
+    "risk": "read",
+    "reason": "学情知识图谱 POST 以查询条件读取图谱响应并渲染。"
+  },
+  "STUDY_KNOWLEDGE_LIST": {
+    "risk": "read",
+    "reason": "学情知识点统计 POST 以筛选条件读取列表并渲染。"
+  },
+  "STUDY_KNOWLEDGE_DETAIL": {
+    "risk": "read",
+    "reason": "知识点学生明细 POST 以筛选条件读取统计列表并展示/导出，不修改业务数据。"
+  },
+  "STUDY_SCORE_LIST": {
+    "risk": "read",
+    "reason": "班级学情成绩 POST 读取统计结果并展示/导出。"
+  },
+  "STUDY_SCORE_SUBJECT": {
+    "risk": "read",
+    "reason": "学情成绩学科/学生列表 POST 读取统计数据并展示/导出。"
+  },
+  "STUDY_SCORE_SUBJECT_DETAIL": {
+    "risk": "read",
+    "reason": "单次任务成绩分布 POST 读取统计详情并绘图。"
+  },
+  "STUDY_SCORE_STU": {
+    "risk": "read",
+    "reason": "学生成绩列表 POST 读取统计数据并展示/导出。"
+  },
+  "STUDY_SCORE_STU_DETAIL": {
+    "risk": "read",
+    "reason": "学生任务成绩详情 POST 读取统计列表并展示。"
+  },
+  "STUDY_WORK": {
+    "risk": "read",
+    "reason": "学科任务统计 POST 以筛选条件读取统计结果并渲染。"
+  },
+  "STUDY_WORK_DETAIL": {
+    "risk": "read",
+    "reason": "学科任务明细 POST 以筛选条件读取任务统计并展示。"
+  },
+  "STUDY_KNOWLEDGE_DETAIL_QUES": {
+    "risk": "read",
+    "reason": "新版知识点详情的试题查询 POST 以 ask_list 筛选题目并展示 q_list，不修改题库或学情数据。"
+  },
+  "STUDY_KNOWLEDGE_DETAIL_NEW": {
+    "risk": "read",
+    "reason": "新版知识点学生详情 POST 按图表筛选条件和 ask_list 读取统计及学生列表，用于展示/导出，不提交业务写入。"
+  },
+  "STUDY_KNOWLEDGE_LIST_NEW": {
+    "risk": "read",
+    "reason": "新版知识点列表 POST 读取按班级/教材筛选的统计表并展示，不修改学情数据。"
+  },
+  "STUDY_KNOWLEDGE_GRAPH_NEW": {
+    "risk": "read",
+    "reason": "新版知识图谱 POST 读取节点统计供图表展示，不修改学情数据。"
+  },
+  "STUDY_K_GRAPH_NEW": {
+    "risk": "read",
+    "reason": "知识图谱 POST 按筛选条件读取节点与得分率并渲染，不执行写入。"
+  },
+  "STUDY_SCORE_STU_DETAIL_NEW": {
+    "risk": "read",
+    "reason": "新版学生成绩单 POST 读取所选学生的任务成绩并展示/导出，不提交成绩修改。"
+  },
+  "STUDY_SCORE_SUBJECT_DETAIL_NEW": {
+    "risk": "read",
+    "reason": "新版单次任务成绩分布 POST 读取区间与学生统计供图表展示，不修改成绩。"
+  },
+  "STUDY_SCORE_STU_NEW": {
+    "risk": "read",
+    "reason": "新版班级学生成绩 POST 按筛选条件读取统计矩阵供展示/导出，不提交成绩写入。"
+  },
+  "STUDY_SCORE_SUBJECT_NEW": {
+    "risk": "read",
+    "reason": "新版班级学科任务成绩 POST 读取逐任务统计供展示/导出，不提交成绩写入。"
+  },
+  "STUDY_SCORE_LIST_NEW": {
+    "risk": "read",
+    "reason": "新版班级成绩 POST 读取筛选统计矩阵供展示/导出，不修改成绩。"
+  },
+  "STUDY_WORK_DETAIL_NEW": {
+    "risk": "read",
+    "reason": "新版学科任务明细 POST 按筛选条件读取统计结果供展示/导出，不修改任务。"
+  },
+  "STUDY_WORK_NEW": {
+    "risk": "read",
+    "reason": "新版任务统计 POST 读取图表指标供展示，不创建或修改任务。"
+  },
+  "STUDY_HISTORY_OPTIONS": {
+    "risk": "read",
+    "reason": "历年学情选项 POST 读取年份、学期、班级、学科等筛选字典，不修改数据。"
+  },
+  "STUDY_HISTORY_STU_OPTIONS": {
+    "risk": "read",
+    "reason": "历年学情学生选项 POST 按所选班级读取学生筛选列表，不修改数据。"
+  },
+  "STUDY_HISTORY_OVERVIEW": {
+    "risk": "read",
+    "reason": "历年学情总览 POST 按学年/学期范围读取成绩与任务统计，不修改数据。"
+  },
+  "STUDY_HISTORY_CLASSES": {
+    "risk": "read",
+    "reason": "历年学情班级 POST 读取选定范围的班级统计列表，不修改数据。"
+  },
+  "STUDY_HISTORY_STUDENTS": {
+    "risk": "read",
+    "reason": "历年学情学生 POST 读取班级/学生统计列表，不修改数据。"
+  },
+  "STUDY_HISTORY_GRAPH": {
+    "risk": "read",
+    "reason": "历年学情图谱 POST 读取教材知识图谱统计用于展示，不修改数据。"
+  },
+  "STUDY_HISTORY_CLASS_KNOWLEDGE": {
+    "risk": "read",
+    "reason": "历年学情班级知识点 POST 读取知识点掌握统计供展示，不修改数据。"
+  },
+  "STUDY_HISTORY_QUESTIONS": {
+    "risk": "read",
+    "reason": "历年学情题目 POST 按知识点/题型筛选读取题目列表，不修改题库。"
+  },
+  "STUDY_HISTORY_BOOK_OPTIONS": {
+    "risk": "read",
+    "reason": "历年学情教材选项 POST 按学段/学科读取教材列表，不修改数据。"
+  },
+  "QUESTION_COPY_PREF": {
+    "risk": "read",
+    "reason": "公开网页通过 GET 读取所选外部题目在目标章节的复制预检分组；实际复制由后续 QUESTION_COPY_OUT POST 完成。"
+  },
+  "TEA_GRADE_LIST": {
+    "risk": "read",
+    "reason": "公开分析报告初始化以 GET stage_id 读取年级选项，响应仅映射 grade_list[].grade_name 到表单，不修改年级或学情数据。"
+  },
+  "TEACHING_GET_TASK_INFO_LIST": {
+    "risk": "read",
+    "reason": "网页作业列表以 GET 当前教材/章节与分页状态读取 object_list，用于展示；创建和更新由单独的 POST 接口完成。"
+  },
+  "COMMON_RANK_LIST": {
+    "risk": "read",
+    "reason": "公开网页评论与评分页面以 GET 班課/学科/排名类型筛选读取 rank_list，后续选择学生后才调用独立评分写入接口。"
+  },
+  "LESSON_ANALYSIS_RANK_DETAIL": {
+    "risk": "read",
+    "reason": "课堂分析排名抽屉以 GET 已选课堂/班级/学科/时间范围读取 detail，仅用于展示学生排名明细。"
+  },
+  "PARSE_TASKS": {
+    "risk": "read",
+    "reason": "试卷解析历史页面以 GET 文件名、状态、日期和分页参数读取 items/total/page，不提交或修改解析任务。"
+  }
 }

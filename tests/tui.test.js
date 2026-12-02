@@ -234,31 +234,72 @@ test('browse tabs load teaching modules and require delete confirmation', async 
   assert.equal(app.page, 'score');
 });
 
-test('API workspace navigates the catalog and blocks unsafe calls', async () => {
+test('API workspace explains every catalog treatment without browsing side effects', async () => {
   const store = new DemoStore();
-  store.client = { catalogRequest: async () => ({ ok: true }) };
+  const calls = [];
+  store.client = { catalogRequest: async entry => { calls.push(entry.id); return { ok: true }; } };
   const app = new App(store);
   app.live = true;
   app.handle('w');
   assert.match(app.render(), /API 工作台/);
   assert.match(app.render(), /接口定义/);
-  assert.match(app.render(), /目录状态不等于可执行/);
+  assert.match(app.render(), /每条接口均有处置说明/);
   const before = app.catalogIndex;
   app.handle('', { name: 'down' });
   assert.equal(app.catalogIndex, before + 1);
   app.catalogIndex = 0;
   await app.handle('', { name: 'return' });
-  assert.match(app.message, /只读|参数|请求模式/);
+  assert.equal(calls.length, 0, 'Enter inspects an interface without calling it');
+  assert.match(app.message, /已实现|替代覆盖|功能缺口/);
+  assert.match(app.render(), /接口功能对应/);
+  assert.match(app.render(), /功能对应：/);
+  await app.handle('', { name: 'return' });
+  assert.equal(app.catalogDetail, null);
   const catalog = require('../api-catalog.json').entries;
   app.catalogIndex = catalog.findIndex(entry => entry.id === 'COMMON_SCORE_SUMMARY');
   await app.handle('', { name: 'return' });
-  assert.match(app.message, /尚未完成专用接口契约审计/);
+  assert.match(app.message, /已实现|替代覆盖|功能缺口/);
+  assert.match(app.render(), /说明：请从对应业务页面操作/);
+  await app.handle('', { name: 'escape' });
+  assert.equal(app.catalogDetail, null);
+  assert.equal(app.page, 'workspace');
+  app.catalogIndex = catalog.findIndex(entry => entry.id === 'COMMUNICATE_SEND_MSG');
+  await app.handle('', { name: 'return' });
+  assert.match(app.render(), /功能缺口/);
+  assert.match(app.render(), /阻断原因：/);
+  await app.handle('x');
+  assert.equal(calls.length, 0, 'blocked entry stays inside the inspector');
+  await app.handle('', { name: 'escape' });
+  app.catalogIndex = catalog.findIndex(entry => entry.id === 'COMMON_SCHOOL_LIST');
+  await app.handle('x');
+  assert.deepEqual(calls, ['COMMON_SCHOOL_LIST']);
   app.catalogFilter = 'no-such-api-entry';
   app.catalogIndex = 10;
   await app.handle('', { name: 'return' });
   assert.match(app.message, /没有可选接口/);
   app.handle('b');
   assert.equal(app.page, 'score');
+});
+
+test('API workspace treatment inspector renders implemented, covered and blocked entries at every supported size', async () => {
+  const app = new App(new DemoStore());
+  app.live = true;
+  await app.handle('w');
+  const catalog = require('../api-catalog.json').entries;
+  for (const id of ['GET_TEA_INFO', 'TEACHING_GET_EXAM_INFO_LIST', 'COMMUNICATE_SEND_MSG']) {
+    app.catalogIndex = catalog.findIndex(entry => entry.id === id);
+    await app.handle('', { name: 'return' });
+    assert.equal(app.catalogDetail.entry.id, id);
+    for (const [width, height] of [[64, 20], [80, 24], [100, 30], [120, 36]]) {
+      const plain = app.render(width, height).replace(/\x1b\[[0-9;]*m/g, '');
+      assert.ok(plain.split('\n').length <= height, `${id} ${width}x${height} rows`);
+      assert.ok(plain.split('\n').every(line => [...line.replace(/\r$/, '')].length <= width), `${id} ${width}x${height} columns`);
+      assert.match(plain, /接口功能对应/);
+      assert.match(plain, /功能对应：/);
+    }
+    await app.handle('', { name: 'escape' });
+    assert.equal(app.catalogDetail, null);
+  }
 });
 
 test('business tabs navigate classroom selection and load online students read-only', async () => {

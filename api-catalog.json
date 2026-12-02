@@ -484,7 +484,7 @@
       "risk": "read",
       "coverage": {
         "status": "implemented",
-        "reason": "项目源代码直接请求路由 /rs/zy_21/material_detail/；仅说明存在代码入口，不代表已做线上验收。",
+        "reason": "项目源代码直接请求路由 /material/detail/；资源域素材详情在“我的素材”中按 m_id 读取，仅说明存在代码入口，不代表已做线上验收。",
         "template": "/material/detail/{query}"
       }
     },
@@ -662,8 +662,8 @@
       "methods": [],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前公开登录页在本地生成 32 位字母数字 token 并追加 2，二维码内容直接使用该 token；未发现对 /tea/account/auth/scan/code/?token= 的请求调用。当前 TUI 扫码流程同样本地生成 token 并轮询 SCAN_CODE_CHECK，不需要此未调用端点；不按路径名称补请求。"
+        "status": "covered",
+        "reason": "旧 /tea/account/auth/scan/code/ 常量在当前公开 bundle 没有请求调用，二维码内容本身直接使用登录页本地生成的 token；TUI 已实现同一 token 规则、二维码及每 2 秒轮询 SCAN_CODE_CHECK 的完整扫码登录流程。该替代项不请求旧路径，也不推断旧路径下线。"
       }
     },
     {
@@ -733,8 +733,8 @@
       "methods": [],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+        "status": "covered",
+        "reason": "旧 /tea/test/common/book/ 常量在当前公开 bundle 仅有定义、无业务调用；当前教材选择由 GET /tea/test/teaching/book_all/?stage_id 读取，TUI 的教材、试卷解析和助手上下文均复用该已实现选择器，不单独调用旧路径。"
       }
     },
     {
@@ -868,8 +868,8 @@
       "methods": [],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+        "status": "covered",
+        "reason": "旧 stage_id 学生列表常量在当前公开 bundle 仅有定义、无业务调用；当前班级学生选择使用 GET /tea/test/common/stu/list/?class_id，TUI 名册、评分和报告均按已选班级复用该流程，不把不同查询语义的旧路由当作等价执行入口。"
       }
     },
     {
@@ -1423,7 +1423,7 @@
       "methods": [
         "GET"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/test/common/rank/list/；仅说明存在代码入口，不代表已做线上验收。"
@@ -2310,7 +2310,7 @@
       "methods": [
         "GET"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/test/teaching/task/info/list/；仅说明存在代码入口，不代表已做线上验收。"
@@ -2328,8 +2328,8 @@
       "methods": [],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+        "status": "covered",
+        "reason": "旧作业新建初始化常量在当前公开 bundle 仅有定义、无业务调用；当前 TUI 作业创建向导从教学选项和名称/时间/接收对象/资源构建表单，最终使用独立 POST /tea/test/teaching/create/update/task/info/ 保存，不请求旧初始化路由。"
       }
     },
     {
@@ -2563,8 +2563,8 @@
       "methods": [],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+        "status": "covered",
+        "reason": "旧考试新建初始化常量在当前公开 bundle 仅有定义、无业务调用；当前 TUI 考试创建向导从教学选项和日期/时长/接收对象/题目构建表单，最终使用独立 POST /tea/test/teaching/create/update/exam/info/ 保存，不请求旧初始化路由。"
       }
     },
     {
@@ -3821,8 +3821,8 @@
       "methods": [],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+        "status": "covered",
+        "reason": "旧 /tea/test/teaching/object/list/ 常量无调用点；当前讲义的读取由 TEACHING_GET_HANOUTS_INFO_LIST 负责列表，COMMON_GET_HANOUTS_INFO 负责详情，TUI 已实现讲义浏览、详情、下发和结果页，不把教学对象列表猜测为旧路径的等价执行入口。"
       }
     },
     {
@@ -3837,8 +3837,8 @@
       "methods": [],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+        "status": "covered",
+        "reason": "旧 /tea/test/v2/grade/list/ 常量无调用点；当前年级筛选由 EXAM_COMMON_INFO 与 COMMON_SCHOOL_GRADE 返回的 grade_list 驱动，TUI 在成绩、录播、班级和学情流程中使用这些已实现选择器，不单独请求旧路径。"
       }
     },
     {
@@ -3853,8 +3853,8 @@
       "methods": [],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+        "status": "covered",
+        "reason": "旧 /tea/test/v2/grade/list/v2/ 常量无调用点；当前新版学情从 STUDY_CLASS_LIST_V2 的 class_list 提取 grade_id/grade_name 形成年级筛选，并结合教材和班级选项完成级联。TUI 已实现该选择流程，不按旧路径恢复未知查询参数。"
       }
     },
     {
@@ -4062,8 +4062,8 @@
       "methods": [],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+        "status": "covered",
+        "reason": "旧 /rs/get_knowledge/ 常量无调用点；当前知识点能力由 BOOK_GRAPH 的只读教材知识图谱、KNOWLEDGE_DJG_INDEX 的分页知识点选择和 QUESTION_K_CHECK 的知识点校验组成，完整题目编辑器已接入这些流程，不调用旧路径。"
       }
     },
     {
@@ -4578,8 +4578,8 @@
       "methods": [],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+        "status": "covered",
+        "reason": "旧 /rs/zy_21/material_preview/ 常量无调用点；当前素材详情由 MATERIAL_DETAIL(item_id) 返回 subsets，下载地址由 MATERIAL_DOWNLOAD(item_id) 单独查询，TUI 支持分集选择、安全外开和复制预览链接，不把未知路径查询串当作对应契约。"
       }
     },
     {
@@ -4610,7 +4610,7 @@
       "risk": "read",
       "coverage": {
         "status": "implemented",
-        "reason": "项目源代码直接请求路由 /rs/zy_21/material_detail/；仅说明存在代码入口，不代表已做线上验收。",
+        "reason": "项目源代码直接请求路由 /rs/zy_21/material_detail/；外部资源素材详情按 itemId 读取子集与预览文件，仅说明存在代码入口，不代表已做线上验收。",
         "template": "/rs/zy_21/material_detail/{query}"
       }
     },
@@ -4682,8 +4682,8 @@
       "methods": [],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+        "status": "covered",
+        "reason": "旧 /rs/get_qerror_msg/ 常量无调用点；当前报错资源详情由 RS_GET_ERR_INFO 按 q_id 返回 error_status、zy_from、create_user，题目预览使用 QUESTION_PREVIEW；TUI 报错资源已实现筛选、详情与预览，不请求无调用证据的旧消息端点。"
       }
     },
     {
@@ -4698,8 +4698,8 @@
       "methods": [],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+        "status": "covered",
+        "reason": "旧 /rs/submit_qerror_msg/ 常量无调用点；当前网页实际报错反馈保存在 RS_SUBMIT_QUES_ERROR，body 为 {question_id,error_type,content}，TUI 已实现报错类型读取、说明输入、显式确认及未知结果锁定，不把旧消息端点当成可写入口。"
       }
     },
     {
@@ -5358,8 +5358,8 @@
       "methods": [],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+        "status": "covered",
+        "reason": "旧 /tea/study/class/group/ 在当前公开 bundle 仅有定义、无业务调用，不能与 group_label 互换；当前旧版小组趋势通过 POST /tea/study/class/group_label/ 的 {class_ids,subject_id} 读取 group_list 并已完成只读选择流程。该替代项不复用旧路由，也不推断旧路由已下线。"
       }
     },
     {
@@ -5464,7 +5464,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/new/knowledge/detail/ques/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5489,7 +5489,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/new/knowledge/detail/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5557,7 +5557,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/new/knowledge/list/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5582,7 +5582,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/new/knowledge/graph/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5607,7 +5607,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/new/k/graph/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5632,7 +5632,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/new/score/stu/detail/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5657,7 +5657,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/new/score/subject/detail/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5682,7 +5682,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/new/score/stu/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5707,7 +5707,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/new/score/subject/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5732,7 +5732,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/new/score/list/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5757,7 +5757,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/new/work/detail/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5782,7 +5782,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/new/work/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5857,7 +5857,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/history/options/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5882,7 +5882,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/history/stu/options/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5907,7 +5907,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/history/overview/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5932,7 +5932,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/history/classes/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5957,7 +5957,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/history/students/；仅说明存在代码入口，不代表已做线上验收。"
@@ -5982,7 +5982,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/history/graph/；仅说明存在代码入口，不代表已做线上验收。"
@@ -6023,7 +6023,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/history/class_knowledge/；仅说明存在代码入口，不代表已做线上验收。"
@@ -6048,7 +6048,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/history/questions/；仅说明存在代码入口，不代表已做线上验收。"
@@ -6089,7 +6089,7 @@
       "methods": [
         "POST"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/study/history/book/options/；仅说明存在代码入口，不代表已做线上验收。"
@@ -7251,7 +7251,7 @@
       "methods": [
         "GET"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /tea/test/common/rank/detail/；仅说明存在代码入口，不代表已做线上验收。"
@@ -7823,8 +7823,8 @@
       "methods": [],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+        "status": "covered",
+        "reason": "旧 /public/send_sms/ 常量无调用点；当前注册和找回密码统一使用 GET /base/account/get_check_code/?phone=<手机号> 发送短信验证码，TUI 已实现确认、60 秒倒计时及结果未知锁定。该替代项不请求旧路径。"
       }
     },
     {
@@ -8084,8 +8084,8 @@
       "methods": [],
       "risk": "read",
       "coverage": {
-        "status": "blocked",
-        "reason": "常量无调用点/方法证据且本项目无入口；先确认是否仍在用及业务契约，不能仅凭路径名称实现。"
+        "status": "covered",
+        "reason": "旧 /base/account/verification_code/ 常量无调用点；当前注册和找回密码使用 GET_CHECK_CODE 发送验证码，并以 ACCOUT_CHECK 校验账号状态、RESET_PSW 或 ACCOUNT_REGISTER_NEW 提交验证码。TUI 已实现两条完整流程，不单独调用旧校验路径。"
       }
     },
     {
@@ -9065,8 +9065,8 @@
       "methods": [],
       "risk": "write",
       "coverage": {
-        "status": "blocked",
-        "reason": "当前教案生成通过构造提示词后进入助手 SSE 对话，不调用此独立创建路由；TUI 也无与该端点等价的 API 流程，不标记 covered。"
+        "status": "covered",
+        "reason": "旧 /tea/ai/teaching_plan/create/ 常量当前没有调用点；现有教案生成入口通过 assistant_id、提示词及模板 res_list 进入 SSE 对话，生成完成后再显式确认保存。TUI 已实现教案模板选择、提示词编辑、流式生成和确认保存，不调用旧独立创建路由。"
       }
     },
     {
@@ -9354,7 +9354,7 @@
       "methods": [
         "GET"
       ],
-      "risk": "write",
+      "risk": "read",
       "coverage": {
         "status": "implemented",
         "reason": "项目源代码直接请求路由 /api/tasks；仅说明存在代码入口，不代表已做线上验收。"

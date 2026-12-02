@@ -185,16 +185,41 @@ function renderWorkspace(app, width = 100, height = 30) {
   const sidebar = width >= 100 ? 28 : 0, x = sidebar + 2;
   if (sidebar) drawSidebar(app, canvas, t, contentTools(app, canvas, t), height);
   const entries = require('./api-catalog.json').entries;
+  if (app.catalogDetail) {
+    const { entry, treatment } = app.catalogDetail;
+    const contentWidth = canvas.width - x - 2;
+    canvas.text(x, 1, '5G 高效课堂 / 接口功能对应', t.accent, null, true);
+    canvas.text(x, 2, `${entry.module} · ${entry.id} · ${treatment.statusLabel}`, t.muted);
+    const lines = [
+      `路由：${entry.template}`,
+      `方法 / 风险 / 域：${entry.methods?.join('/') || '未知'} · ${entry.risk || '未知'} · ${entry.origin || '未知'}`,
+      `处置：${treatment.action}`,
+      `功能对应：${entry.coverage?.reason || '目录尚未记录覆盖理由'}`,
+    ];
+    if (treatment.status === 'blocked') {
+      lines.push(`阻断原因：${treatment.blockingReason}`);
+      lines.push(`解除条件：${treatment.neededEvidence}`);
+    } else if (treatment.executable) {
+      lines.push('可执行操作：按 x 发起已核验的无参数只读请求；Enter 返回目录');
+    } else {
+      lines.push('说明：请从对应业务页面操作；工作台不绕过参数、确认或响应校验。');
+    }
+    const wrapped = lines.flatMap(line => wrapTerminalLine(line, contentWidth));
+    wrapped.slice(0, Math.max(1, height - 8)).forEach((line, i) => canvas.text(x, 5 + i, line, i < 3 ? t.fg : t.dim));
+    canvas.text(x, height - 3, app.message, treatment.status === 'blocked' ? t.amber : t.good);
+    canvas.text(x, height - 1, 'Enter / Esc 返回 · x 仅执行已核验只读接口', t.muted);
+    drawAccountPicker(app, canvas, t, width);
+    return canvas.output();
+  }
   const rows = Math.max(1, height - 11), start = Math.max(0, Math.min(app.catalogIndex - Math.floor(rows / 2), entries.length - rows));
   canvas.text(x, 1, '5G 高效课堂 / API 工作台', t.accent, null, true);
-  canvas.text(x, 2, '目录状态不等于可执行；仅有专用 allowlist 的已核对无参数 GET 可请求。', t.dim);
+  canvas.text(x, 2, '每条接口均有处置说明；Enter 查看功能对应，x 执行已核验只读查询。', t.dim);
   canvas.text(x, 3, `接口定义 ${entries.length} 项 · 当前选中 ${app.catalogIndex + 1}/${entries.length}`, t.muted);
-  canvas.text(x, 5, '↑↓ / j k 选择 · Enter 查询（只读）· GET_SYS_CODE 按 y 查固定字典 · / 清筛选', t.dim);
+  canvas.text(x, 5, '↑↓ / j k 选择 · Enter 功能对应 · x 已核验只读 · y 固定字典 · Esc 返回', t.dim);
   entries.slice(start, start + rows).forEach((e, i) => {
-    const idx = start + i, active = idx === app.catalogIndex, structurallyReadOnly = e.methods?.length === 1 && e.methods[0] === 'GET' && e.risk === 'read' && ['teacher', 'public'].includes(e.origin) && !/\{[^}]+\}/.test(e.template);
-    const allowed = structurallyReadOnly && require('./api').CATALOG_READ_ALLOWLIST.has(e.id);
-    const line = `${active ? '›' : ' '} ${allowed ? '可执行' : structurallyReadOnly ? '待审只读' : '仅目录'} ${e.module}  ${e.id}  ${e.template}`;
-    canvas.text(x, 7 + i, clip(line, width - x - 3), active ? t.accent : allowed ? t.fg : t.muted, null, active);
+    const idx = start + i, active = idx === app.catalogIndex, treatment = require('./api').catalogTreatment(e);
+    const line = `${active ? '›' : ' '} ${treatment.executable ? '可查询' : treatment.statusLabel} ${e.module}  ${e.id}  ${e.template}`;
+    canvas.text(x, 7 + i, clip(line, width - x - 3), active ? t.accent : treatment.executable ? t.fg : t.muted, null, active);
   });
   canvas.text(x, height - 3, app.message, t.good);
   if (app.catalogResult) canvas.text(x, height - 2, `结果：${clip(app.catalogResult.replace(/\\s+/g, ' '), width - x - 8)}`, t.dim);

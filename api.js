@@ -3,6 +3,61 @@
 const { randomUUID } = require('node:crypto');
 const CATALOG_READ_ALLOWLIST = new Set(['COMMON_SCHOOL_LIST', 'COMMON_SCHOOL_GRADE', 'COMMON_SCHOOL_SUBJECT', 'TEACHING_CURRENT_CATALOG', 'GET_TEA_INFO', 'GET_TEA_STAGE', 'GET_PROVINCES', 'RS_GET_QERROR_TYPE', 'MORAL_PRAISE_WARN_CLS_LIST', 'MORAL_SET_GET', 'MORAL_SET_TEA_LIST', 'GET_SCHOOL_PERMISIONS', 'GET_SYS_CODE']);
 
+function catalogExecution(entry) {
+  const structurallyReadOnly = entry?.methods?.length === 1
+    && entry.methods[0] === 'GET'
+    && entry.risk === 'read'
+    && ['teacher', 'public'].includes(entry.origin)
+    && !/\{[^}]+\}/.test(String(entry.template || ''));
+  return {
+    structurallyReadOnly,
+    executable: structurallyReadOnly && CATALOG_READ_ALLOWLIST.has(entry.id),
+    needsParams: /\{[^}]+\}/.test(String(entry?.template || '')),
+  };
+}
+
+function catalogTreatment(entry) {
+  if (!entry || typeof entry !== 'object') throw new TypeError('接口目录项无效');
+  const status = entry.coverage?.status || 'blocked';
+  const execution = catalogExecution(entry);
+  if (status === 'implemented' || status === 'covered') {
+    const action = status === 'covered' ? '使用替代流程' : '从对应页面操作';
+    const availability = execution.executable
+      ? '本工作台也提供已核验的只读查询。'
+      : '为保留业务校验，本工作台不代发此接口。';
+    return {
+      ...execution,
+      status,
+      statusLabel: status === 'covered' ? '替代覆盖' : '已实现',
+      action,
+      treatment: `${action}。${availability}${entry.coverage?.reason || ''}`,
+      blockingReason: '',
+      neededEvidence: '',
+    };
+  }
+  if (status === 'out_of_scope') return {
+    ...execution,
+    status,
+    statusLabel: '范围外',
+    action: '不纳入教师 TUI',
+    treatment: `该静态常量不属于当前教师端范围。${entry.coverage?.reason || ''}`,
+    blockingReason: '',
+    neededEvidence: '',
+  };
+  let missing = '缺少可核验的方法、参数或响应字段';
+  if (execution.structurallyReadOnly) missing = '路由形态可读，但缺少已核对的业务参数与副作用证据';
+  if (entry.methods?.length) missing = `已有 ${entry.methods.join('/')} 调用证据，但缺少完整父流程`;
+  return {
+    ...execution,
+    status: 'blocked',
+    statusLabel: '功能缺口',
+    action: '暂不执行',
+    treatment: `暂不从工作台调用。${entry.coverage?.reason || '尚未完成接口契约审计。'}`,
+    blockingReason: missing,
+    neededEvidence: '需要从当前网页或其它客户端取得完整请求字段、响应结构及安全业务入口。',
+  };
+}
+
 class ApiError extends Error {
   constructor(message, code, uncertain = false) {
     super(message);
@@ -200,4 +255,4 @@ class RealStore {
   }
 }
 
-module.exports = { ApiClient, ApiError, RealStore, dates, CATALOG_READ_ALLOWLIST };
+module.exports = { ApiClient, ApiError, RealStore, dates, CATALOG_READ_ALLOWLIST, catalogExecution, catalogTreatment };

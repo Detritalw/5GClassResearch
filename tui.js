@@ -13,7 +13,7 @@ const { loadIntakeBatches, saveIntakeBatch, removePendingIntakeBatch } = require
 const { parseSafeExternalUrl } = require('./safe-url');
 const { execFile } = require('node:child_process');
 const { render, clip } = require('./ui');
-const { ApiClient, RealStore } = require('./api');
+const { ApiClient, RealStore, catalogExecution, catalogTreatment } = require('./api');
 const { authenticate } = require('./login');
 const sessionStore = require('./session-store');
 const { loadSession, saveSession, clearSession, loadAccounts, saveAccount, activateAccount, removeAccount } = sessionStore;
@@ -125,6 +125,7 @@ class App {
     this.catalogIndex = 0;
     this.catalogFilter = '';
     this.catalogResult = '';
+    this.catalogDetail = null;
     this.features = this.live ? new FeatureStore(store.client) : null;
     this.featurePage = 'classes';
     this.featureTabs = ['classes', 'evaluation', 'classroom'];
@@ -1275,7 +1276,7 @@ class App {
     }
     if (tab === 'workspace') {
       if (!this.live) { this.message = 'API 工作台仅能连接真实 API'; return true; }
-      this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true;
+      this.page = 'workspace'; this.catalogDetail = null; this.message = '接口处置工作台 · ↑↓ 选择 · Enter 查看功能对应'; return true;
     }
     if (tab === 'study') {
       if (!this.live) { this.message = '学情分析仅能连接真实 API'; return true; }
@@ -2076,9 +2077,10 @@ class App {
     }
     // 通知页自行处理 b（详情→列表）与 Esc；全局返回键跳过该页。
     if (str === 'b' && this.page === 'features' && this.featureDetail) { this.featureDetail = false; this.featureDetailRaw = false; this.featureIndex = this.featureClassIndex; this.message = '返回综合评价列表'; return true; }
-    if (str === 'b' && this.page !== 'score' && this.page !== 'notice' && !(this.page === 'browse' && ['study', 'smart-push'].includes(this.browsePage)) && !(this.page === 'features' && this.featurePage === 'classroom' && this.features?.classroomWorkspace && ['analysis', 'handout-detail'].includes(this.classroomView))) { this.page = 'score'; this.stopClassroomPolling(); this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
+    if (str === 'b' && this.page === 'workspace') { this.page = 'score'; this.stopClassroomPolling(); this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
+    if (str === 'b' && !['score', 'notice', 'workspace'].includes(this.page) && !(this.page === 'browse' && ['study', 'smart-push'].includes(this.browsePage)) && !(this.page === 'features' && this.featurePage === 'classroom' && this.features?.classroomWorkspace && ['analysis', 'handout-detail'].includes(this.classroomView))) { this.page = 'score'; this.stopClassroomPolling(); this.clearHandoutFlow(); this.message = '返回学生评分'; return true; }
     if (this.page === 'browse' && this.browsePage === 'resources' && str === 'f') return this.handleBrowse(str, key);
-    if (str === 'w' && this.live) { this.page = 'workspace'; this.message = '只读接口工作台 · ↑↓ 选择 · Enter 执行'; return true; }
+    if (str === 'w' && this.live) { this.page = 'workspace'; this.catalogDetail = null; this.message = '接口处置工作台 · ↑↓ 选择 · Enter 查看功能对应'; return true; }
     // 考试页 f 是切换视图（我的班级/试卷/任务），其它页面 f 进入班级浏览。
     if (str === 'f' && this.live && !(this.page === 'browse' && this.browsePage === 'exams')) { this.page = 'features'; this.featurePage = 'classes'; this.featureDetail = false; this.featureIndex = 0; this.message = '班级与学生浏览 · 只读'; return this.loadFeaturePage(); }
     if (this.page === 'score' && this.store instanceof RealStore && !this.history && str === 'g') {
@@ -2099,6 +2101,12 @@ class App {
     if (this.page === 'features') return this.handleFeatures(str, key);
     if (this.page === 'browse') return this.handleBrowse(str, key);
     if (this.page === 'workspace') {
+      if (this.catalogDetail) {
+        if (key.name === 'escape' || str === 'b') this.catalogDetail = null;
+        else if (key.name === 'return' || key.name === 'enter') this.catalogDetail = null;
+        else if (str !== 'x') return true;
+        if (!this.catalogDetail) { this.message = '返回接口目录'; return true; }
+      }
       const visible = apiCatalog.filter(e => !this.catalogFilter || `${e.id} ${e.module} ${e.template}`.toLowerCase().includes(this.catalogFilter.toLowerCase()));
       this.catalogIndex = Math.max(0, Math.min(this.catalogIndex, Math.max(0, visible.length - 1)));
       if (key.name === 'down' || str === 'j') this.catalogIndex = Math.min(Math.max(0, visible.length - 1), this.catalogIndex + 1);
@@ -2106,10 +2114,20 @@ class App {
       else if (key.name === 'return' || key.name === 'enter') {
         const entry = visible[this.catalogIndex];
         if (!entry) this.message = '目录中没有可选接口';
-        else if (entry.id === 'GET_SYS_CODE') this.message = '按 y 查询已核验的 AI 题目载体字典';
-        else if (entry.methods?.length !== 1 || entry.methods[0] !== 'GET' || entry.risk !== 'read' || !['teacher', 'public'].includes(entry.origin) || /\{[^}]+\}/.test(entry.template)) this.message = `${entry.id} · 只读/参数/请求模式未满足安全执行条件`;
-        else if (!require('./api').CATALOG_READ_ALLOWLIST.has(entry.id)) this.message = `${entry.id} · 尚未完成专用接口契约审计，仅展示目录证据`;
-        else return this.operation(async () => { const data = await this.store.client.catalogRequest(entry); this.catalogResult = JSON.stringify(data, null, 2).slice(0, 5000); this.message = `${entry.id} · 只读请求完成`; });
+        else {
+          this.catalogDetail = { entry, treatment: catalogTreatment(entry) };
+          this.catalogResult = '';
+          this.message = `${entry.id} · ${this.catalogDetail.treatment.statusLabel}`;
+        }
+      } else if (str === 'x') {
+        const entry = visible[this.catalogIndex];
+        const execution = catalogExecution(entry);
+        if (!entry || !execution.executable) this.message = `${entry?.id || '当前接口'} · 未列入已核验的只读执行清单`;
+        else return this.operation(async () => {
+          const data = await this.store.client.catalogRequest(entry);
+          this.catalogResult = JSON.stringify(data, null, 2).slice(0, 5000);
+          this.message = `${entry.id} · 只读请求完成`;
+        });
       } else if (str === 'y') {
         const entry = visible[this.catalogIndex];
         if (entry?.id !== 'GET_SYS_CODE') this.message = '当前接口没有专用字典查询操作';

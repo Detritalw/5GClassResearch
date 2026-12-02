@@ -1011,6 +1011,25 @@ test('catalog risks keep verified read-only POST and progress GET semantics', ()
   }
 });
 
+test('catalog preserves verified read-only list and detail GET semantics', () => {
+  const byId = new Map(apiEntries.map(entry => [entry.id, entry]));
+  const riskOverrides = require('../api-risk-overrides.json');
+  for (const id of [
+    'TEA_GRADE_LIST',
+    'TEACHING_GET_TASK_INFO_LIST',
+    'COMMON_RANK_LIST',
+    'LESSON_ANALYSIS_RANK_DETAIL',
+    'PARSE_TASKS',
+  ]) {
+    assert.deepEqual(byId.get(id).methods, ['GET'], `${id} static method`);
+    assert.equal(byId.get(id).risk, 'read', `${id} catalog risk`);
+    assert.equal(riskOverrides[id].risk, 'read', `${id} risk override`);
+    assert.match(riskOverrides[id].reason, /.+/, `${id} risk reason`);
+  }
+  assert.equal(byId.get('QUESTION_COPY_OUT').risk, 'write');
+  assert.equal(byId.get('CLEAN_OSS_CDN_CACHE').risk, 'write');
+});
+
 test('evaluation API catalog preserves static methods for summary detail and XLSX export', () => {
   const byId = new Map(apiEntries.map(entry => [entry.id, entry]));
   for (const id of ['COMMON_SCORE_SUMMARY', 'COMMON_SCORE_DETAIL']) {
@@ -1036,12 +1055,10 @@ test('catalog records recorded video GET and keeps assistant SSE routes outside 
   }
 });
 
-test('catalog blocks QR login while grading submit coverage follows current public payload evidence', () => {
+test('catalog covers QR login through the complete poll flow and grading submit follows current public payload evidence', () => {
   const coverage = require('../api-coverage-overrides.json');
-  for (const id of ['AUTH_SCAN_CODE']) {
-    assert.equal(coverage[id].status, 'blocked');
-    assert.match(coverage[id].reason, /本地生成.*未发现.*请求调用/);
-  }
+  assert.equal(coverage.AUTH_SCAN_CODE.status, 'covered');
+  assert.match(coverage.AUTH_SCAN_CODE.reason, /本地生成.*SCAN_CODE_CHECK.*替代项不请求旧路径/);
   assert.equal(coverage.SCAN_CODE_CHECK.status, 'implemented');
   assert.match(coverage.SCAN_CODE_CHECK.reason, /32 位.*追加 2.*每 2 秒 GET.*175 秒过期/);
   for (const id of ['TEACHING_CORRECTION_SUBMIT', 'TEACHING_PUSH_CORRECT_SUBMIT']) {
@@ -1087,14 +1104,40 @@ test('catalog distinguishes local XLSX and graph coverage from unimplemented end
   assert.match(taskList, /`STUDY_HISTORY_KNOWLEDGE` \| 已由 `\/tea\/study\/history\/graph\/` 的 `graph_type=knowledge` 覆盖/);
   assert.equal(coverage.RECOGNIZE_IMG.status, 'blocked');
   assert.match(coverage.RECOGNIZE_IMG.reason, /没有证据证明.*已实现的教师端功能/);
-  assert.equal(coverage.PLAN_CREATE.status, 'blocked');
-  assert.match(coverage.PLAN_CREATE.reason, /不调用此独立创建路由/);
+  assert.equal(coverage.PLAN_CREATE.status, 'covered');
+  assert.match(coverage.PLAN_CREATE.reason, /模板.*SSE.*确认保存.*不调用旧独立创建路由/);
 });
 
 test('catalog records sanitized HAR response evidence for unread notice categories', () => {
   const coverage = require('../api-coverage-overrides.json').MSG_UNREAD;
   assert.equal(coverage.status, 'implemented');
   assert.match(coverage.reason, /H2 HAR 返回 unread\[\].*id\/title\/children.*Content-Type 为 text\/html.*可解析 JSON/s);
+});
+
+test('catalog marks legacy selectors covered only by implemented replacement flows', () => {
+  const coverage = require('../api-coverage-overrides.json');
+  const replacements = new Map([
+    ['COMMON_BOOK', /teaching\/book_all/],
+    ['TEA_STU_LIST', /common\/stu\/list.*class_id/],
+    ['TEACHING_MAKE_TASK_INFO', /TEACHING_CREATE_UPDATE_TASK_INFO|create\/update\/task\/info/],
+    ['TEACHING_MAKE_EXAM_INFO', /TEACHING_CREATE_UPDATE_EXAM_INFO|create\/update\/exam\/info/],
+    ['STUDY_CLASS_GROUP', /STUDY_CLASS_GROUP_LABEL|group_label/],
+    ['GET_HANDOUT_LIST', /TEACHING_GET_HANOUTS_INFO_LIST.*COMMON_GET_HANOUTS_INFO/],
+    ['GRADE_LIST', /EXAM_COMMON_INFO.*COMMON_SCHOOL_GRADE.*grade_list/],
+    ['GRADE_LIST_V2', /STUDY_CLASS_LIST_V2.*grade_id.*grade_name/],
+    ['RS_GET_KNOWLEDGE', /BOOK_GRAPH.*KNOWLEDGE_DJG_INDEX.*QUESTION_K_CHECK/],
+    ['MATERIAL_PREVIEW', /MATERIAL_DETAIL.*subsets.*MATERIAL_DOWNLOAD/],
+    ['RS_GET_QERROR_MSG', /RS_GET_ERR_INFO.*QUESTION_PREVIEW/],
+    ['RS_SUBMIT_QERROR_MSG', /RS_SUBMIT_QUES_ERROR.*question_id,error_type,content/],
+    ['PUBLIC_SEND_SMS', /GET_CHECK_CODE|get_check_code/],
+    ['VERIFICATION_CODE', /GET_CHECK_CODE.*ACCOUT_CHECK.*RESET_PSW.*ACCOUNT_REGISTER_NEW/],
+    ['PLAN_CREATE', /assistant_id.*res_list.*SSE.*确认保存/],
+    ['AUTH_SCAN_CODE', /本地生成.*SCAN_CODE_CHECK/],
+  ]);
+  for (const [id, replacement] of replacements) {
+    assert.equal(coverage[id].status, 'covered', `${id} has a concrete replacement`);
+    assert.match(coverage[id].reason, replacement, `${id} names its replacement`);
+  }
 });
 
 test('catalog marks account registration implemented only with the complete registration workflow', () => {
@@ -1191,6 +1234,30 @@ test('every catalog definition has a reasoned coverage status, including duplica
     if (Array.isArray(configured)) assert.equal(record.template, entry.template);
   }
   assert.equal(coverage.MATERIAL_DETAIL.length, 2);
+  const materialDetails = apiEntries.filter(entry => entry.id === 'MATERIAL_DETAIL');
+  for (const entry of materialDetails) {
+    const route = String(entry.template).split('?')[0].replace(/\{[^}]+\}/g, '');
+    assert.ok(entry.coverage.reason.includes(route), `${entry.template} reason must name its own route`);
+  }
+});
+
+test('every catalog definition has a concrete TUI treatment and only audited entries execute', () => {
+  const { catalogExecution, catalogTreatment, CATALOG_READ_ALLOWLIST } = require('../api');
+  const treatments = apiEntries.map(entry => ({ entry, treatment: catalogTreatment(entry), execution: catalogExecution(entry) }));
+  assert.equal(treatments.length, 324);
+  for (const { entry, treatment, execution } of treatments) {
+    assert.ok(['已实现', '替代覆盖', '功能缺口', '范围外'].includes(treatment.statusLabel), `${entry.id} label`);
+    assert.ok(treatment.action, `${entry.id} action`);
+    assert.ok(treatment.treatment.includes(entry.coverage.reason), `${entry.id} keeps its coverage reason`);
+    assert.equal(treatment.executable, execution.executable, `${entry.id} execution follows the allowlist`);
+    if (treatment.executable) assert.ok(CATALOG_READ_ALLOWLIST.has(entry.id), `${entry.id} executable allowlist`);
+    if (entry.coverage.status === 'blocked') {
+      assert.equal(treatment.action, '暂不执行');
+      assert.match(treatment.blockingReason, /缺少/);
+      assert.match(treatment.neededEvidence, /请求字段|业务入口/);
+    }
+  }
+  assert.equal(new Set(treatments.map(row => row.entry.id)).size, 323);
 });
 
 test('remaining feature task matrix tracks every blocked catalog endpoint exactly once', () => {
@@ -1202,6 +1269,22 @@ test('remaining feature task matrix tracks every blocked catalog endpoint exactl
   const blocked = [...new Set(apiEntries.filter(entry => entry.coverage.status === 'blocked').map(entry => entry.id))].sort();
   assert.equal(new Set(documented).size, documented.length, 'blocked API IDs appear only once');
   assert.deepEqual([...documented].sort(), blocked);
+});
+
+test('catalog documents the complete legacy bundle audit and exact counts', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const document = fs.readFileSync(path.join(__dirname, '..', 'docs', '剩余功能任务清单.md'), 'utf8');
+  assert.match(document, /全部 63 个业务分包/);
+  assert.match(document, /324 个定义、279 个有方法证据/);
+  assert.match(document, /其余 19 个在完整旧版主包和全部业务分包中只有路径定义、无调用点/);
+  const withCalls = apiEntries.filter(entry => entry.coverage.status === 'blocked' && entry.calls.length);
+  assert.deepEqual(withCalls.map(entry => entry.id).sort(), ['CLEAN_OSS_CDN_CACHE', 'COMMUNICATE_SEND_MSG', 'PUBLIC_GET_MQTT_TOKEN']);
+  const counts = apiEntries.reduce((result, entry) => {
+    result[entry.coverage.status] = (result[entry.coverage.status] || 0) + 1;
+    return result;
+  }, {});
+  assert.deepEqual(counts, { implemented: 280, covered: 22, blocked: 22 });
 });
 
 test('paper scanner image registration coverage requires the guarded per-image flow', () => {
