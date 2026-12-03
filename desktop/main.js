@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+'use strict';
+const { app, BrowserWindow, dialog, ipcMain, safeStorage, screen, shell, session } = require('electron');
+const { randomUUID } = require('node:crypto');
+const { join } = require('node:path');
+const { mkdir, rm } = require('node:fs/promises');
+const { createWebServer } = require('../web/server');
+const { preferences } = require('./preferences');
+const { saveCourseware } = require('./courseware');
+const { openNative, monitorOffice, internalPdf } = require('./office');
+const dir = __dirname;
+const token = randomUUID();
+let server, origin, root, overlay, activeJob, latest, monitorStop, collapsed = false, slide = null, cache, profile;
+const webPrefs = partition => ({ partition, preload: join(dir,'preload.js'), nodeIntegration: false, contextIsolation: true, sandbox: true });
+const emit = state => { if (root && !root.isDestroyed()) root.webContents.send('courseware:progress', state); };
+const sendExperience = type => { if (root && !root.isDestroyed()) root.webContents.send('classroom:experience', type); };
+const trusted = event => [root?.webContents,overlay?.webContents].includes(event.sender) && new URL(event.senderFrame.url).origin === origin;
+const requireTrusted = event => { if (!trusted(event)) throw new Error('当前窗口不能执行本机操作'); };
+
+function restrict(win) {
+  win.webContents.on('will-navigate',(event,url) => { if (new URL(url).origin !== origin) { event.preventDefault(); external(url); } });
+  win.webContents.setWindowOpenHandler(({url}) => { external(url); return {action:'deny'}; });
+}
+function external(raw) {
+  try { const url = new URL(raw); if (['https:','http:'].includes(url.protocol) && url.origin !== origin && !url.username && !url.password) void shell.openExternal(url.href).catch(() => {}); } catch {}
+}
+function displayFor(windowInfo) {
+  if (typeof screen.screenToDipPoint === 'function') return screen.getDisplayNearestPoint(screen.screenToDipPoint({ x:windowInfo.x + windowInfo.width/2, y:windowInfo.y + windowInfo.height/2 }));
+  return screen.getDisplayNearestPoint({ x:windowInfo.x + windowInfo.width/2, y:windowInfo.y + windowInfo.height/2 });
+}
+function toolbar(windowInfo) {
+  slide = windowInfo.active ? windowInfo : null;
+  if (!slide) { if (overlay && !overlay.isDestroyed()) overlay.hide(); return; }
+  if (!overlay || overlay.isDestroyed()) {
+    overlay = new BrowserWindow({ width:900, height:150, show:false, frame:false, alwaysOnTop:true, skipTaskbar:true, hasShadow:false, resizable:false, movable:false, fullscreenable:false, backgroundColor:'#20273a', webPreferences:webPrefs(profile) });
+    restrict(overlay);
+    overlay.setMenu(null);
+    overlay.webContents.on('before-input-event',(e,input) => { if (input.key === 'Escape') { e.preventDefault(); collapsed = true; toolbar(slide || {active:false}); } });
+    void overlay.loadURL(origin + '/?desktop=toolbar').catch(() => {});
+  }
+  const d = displayFor(slide).bounds;
+  const width = Math.min(d.width - 24, 1250), height = Math.min(Math.round(d.height * .53), 525);
+  overlay.setBounds({ x: d.x + Math.floor((d.width - width) / 2), y: d.y + d.height - (collapsed ? 58 : height) - 8, width, height: collapsed ? 58 : height });
+  overlay.setAlwaysOnTop(true,'screen-saver'); overlay.showInactive();
+  if (collapsed) overlay.blur();
+}
+function clearMonitor() { monitorStop?.(); monitorStop = null; toolbar({active:false}); }
+async function openAsset(asset, pref) {
+  clearMonitor();
+  if (await openNative(shell, asset, pref)) {
+    if (process.platform === 'win32') {
+      const handle = root.getNativeWindowHandle();
+      const hwnd = handle.length >= 8 ? handle.readBigUInt64LE() : BigInt(handle.readUInt32LE());
+      const script = join(dir,'watch-slideshow.ps1').replace('app.asar','app.asar.unpacked');
+      monitorStop = monitorOffice(script, asset, toolbar, () => emit({stage:'office', name:asset.name, message:'无法监测放映窗口，你仍可切换应用内放映。'}), hwnd);
+    }
+    emit({stage:'office',name:asset.name,message:'课件已交给本地应用。请在 Office 中开始放映。'});
+    return { name:asset.name };
+  }
+  return openInternal();
+}
+async function openInternal() {
+  if (!latest) throw new Error('请先下载课件');
+  clearMonitor();
+  const bytes = await internalPdf(latest);
+  sendExperience({ internal:true, file:latest.name });
+  emit({stage:'internal',name:latest.name,message:'可在应用内全屏放映。'});
+  return { name:latest.name, bytes };
+}
+async function requestSession() {
+  const response = await root.webContents.session.fetch(origin + '/api/session', { credentials:'include', headers:{ 'X-Fiveg-Desktop': token } });
+  if (!response.ok) throw new Error('请先登录');
+  const data = await response.json();
+  if (!data.account || !data.lesson) throw new Error('请先打开课堂');
+  return data;
+}
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance',() => { if (root?.isMinimized()) root.restore(); root?.focus(); });
+app.on('window-all-closed',() => app.quit());
+app.on('before-quit',() => { activeJob?.abort(); clearMonitor(); server?.close(); });
+app.whenReady().then(async () => {
+  await mkdir(app.getPath('userData'),{recursive:true});
+  cache = join(app.getPath('userData'),'courseware');
+  const accounts = preferences({ file:join(app.getPath('userData'),'teacher-vault.bin'), encryption:safeStorage });
+  try { await accounts.load(); } catch { dialog.showErrorBox('无法读取已保存账号','可通过扫码登录恢复账号列表。'); }
+  server = createWebServer({ origin:null, desktop:{ token, accounts } });
+  await new Promise((resolve,reject) => { server.once('error',reject); server.listen(0,'127.0.0.1',resolve); });
+  origin = 'http://127.0.0.1:' + server.address().port;
+  profile = 'fiveg-classroom';
+  const local = session.fromPartition(profile);
+  local.webRequest.onBeforeSendHeaders({urls:[origin + '/*']}, (details,cb) => cb({requestHeaders:{...details.requestHeaders, 'X-Fiveg-Desktop': token}}));
+  local.setPermissionRequestHandler((_wc,_permission,done) => done(false));
+  const d = screen.getPrimaryDisplay().workArea;
+  root = new BrowserWindow({ width:Math.min(1500,d.width), height:Math.min(980,d.height), minWidth:640,minHeight:520,show:false, webPreferences:webPrefs(profile) });
+  restrict(root); root.setMenu(null); root.maximize(); root.once('ready-to-show',() => root.show());
+  root.on('closed',() => { overlay?.destroy(); overlay = null; app.quit(); });
+  ipcMain.handle('classroom:fullscreen',event => { requireTrusted(event); if (event.sender === root.webContents) root.setFullScreen(!root.isFullScreen()); });
+  ipcMain.handle('classroom:collapse',event => { requireTrusted(event); if (!slide) return; collapsed = !collapsed; toolbar(slide); });
+  ipcMain.handle('courseware:cancel',event => { requireTrusted(event); if (event.sender === root.webContents) activeJob?.abort(); });
+  ipcMain.handle('courseware:internal', async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('请在课堂工作台打开放映'); const state = await requestSession(); if (state.account.id !== latest?.account) throw new Error('请下载当前账号的课件'); return openInternal(); });
+  ipcMain.handle('courseware:download', async(event,input) => {
+    requireTrusted(event);
+    if (event.sender !== root.webContents || activeJob) throw new Error('当前已有下载任务');
+    const object = Number(input?.handout), key = Number(input?.key);
+    if (!Number.isSafeInteger(object) || object <= 0 || !Number.isSafeInteger(key) || key < 0) throw new Error('请选择当前讲义的课件');
+    const abort = activeJob = new AbortController();
+    try {
+      const state = await requestSession();
+      if (state.lesson.handout?.id !== object || !state.lesson.handout.materials.some(m => m.key === key && m.downloadable)) throw new Error('课件已改变，请重新选择');
+      const response = await local.fetch(origin + '/api/courseware/' + object + '/' + key, { signal:abort.signal, credentials:'include', headers:{'X-Fiveg-Desktop':token} });
+      latest = { ...await saveCourseware({ response, directory:cache, signal:abort.signal, progress:emit }), account:state.account.id };
+      if ((await requestSession()).account.id !== latest.account) throw new Error('课堂账号已变化');
+      try { return await openAsset(latest, state.desktop.prefs.office); }
+      catch (error) { emit({stage:'ready',name:latest.name,message:error.message}); return { name:latest.name }; }
+    } catch (error) { emit({stage:abort.signal.aborted ? 'cancelled' : 'error', message:abort.signal.aborted ? '下载已取消' : error.message}); return {error:true}; }
+    finally { if (activeJob === abort) activeJob = null; }
+  });
+  await root.loadURL(origin + '/?desktop=1');
+}).catch(error => { dialog.showErrorBox('Windows 客户端无法启动',error.message); app.quit(); });

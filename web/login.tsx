@@ -1,0 +1,102 @@
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { Client, asRow, describe, list, str } from './client';
+import type { DesktopData, Row, Session } from './client';
+
+const modes = [['password', '密码'], ['scan', 'APP 扫码'], ['link', '入口链接'], ['session', '业务会话'], ['recovery', '找回密码'], ['register', '注册']];
+export function Login({ client, onSession, onBack, desktop }: { client: Client; onSession: (s: Session) => void; onBack?: () => void; desktop?: DesktopData | null }) {
+  const [mode, setMode] = useState(desktop ? 'scan' : 'password');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [codeUntil, setCodeUntil] = useState(0);
+  const [clock, setClock] = useState(Date.now);
+  const [scan, setScan] = useState<{ image: string; expires: number } | null>(null);
+  const [registration, setRegistration] = useState<Row[]>([]);
+  const [saved, setSaved] = useState(desktop?.saved || []);
+  const initialScan = useState(() => Boolean(desktop))[0];
+  useEffect(() => {
+    if (!initialScan) return;
+    let live = true;
+    void client.request<{ image: string; expires: number }>('auth/scan', {}, { confirmed: true }).then(s => { if (live) setScan(s); }).catch(e => { if (live) setMessage(describe(e)); });
+    return () => { live = false; };
+  }, [client, initialScan]);
+  useEffect(() => {
+    if (mode === 'register') void client.request('auth/registration-options', {}).then(r => setRegistration(list(r))).catch(e => setMessage(describe(e)));
+  }, [mode, client]);
+  useEffect(() => {
+    if (!scan && codeUntil <= Date.now()) return;
+    const interval = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [scan, codeUntil]);
+  useEffect(() => {
+    if (!scan || mode !== 'scan') return;
+    let current = true; let timer: ReturnType<typeof setTimeout>;
+    const abort = new AbortController();
+    const poll = async () => {
+      if (!current || Date.now() >= scan.expires) return;
+      try {
+        const result = await client.request<Session | { pending: true }>('auth/scan-poll', {}, { signal: abort.signal });
+        if (current && 'accounts' in result) { onSession(result); return; }
+        if (current) timer = setTimeout(poll, 2000);
+      } catch (error) { if (current) setMessage(describe(error)); }
+    };
+    timer = setTimeout(poll, 2000);
+    return () => { current = false; abort.abort(); clearTimeout(timer); };
+  }, [scan, mode, client, onSession]);
+  const choose = async (next: string) => {
+    if (busy || next === mode) return;
+    if (scan) { setScan(null); await client.request('auth/scan-cancel', {}).catch(() => {}); }
+    setMessage(''); setMode(next);
+  };
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
+    const input: Row = Object.fromEntries(data);
+    if (mode === 'scan' && !confirm('教师 APP 扫码登录可能影响其他设备会话，继续？')) return;
+    if (['password', 'link'].includes(mode) && !confirm('此操作可能影响其他设备会话，确认登录？')) return;
+    if (['recovery', 'register'].includes(mode) && !confirm(input.action === 'code' ? '确认发送短信验证码？' : mode === 'register' ? '确认注册教师账号？' : '确认重置账号密码？')) return;
+    setBusy(true); setMessage('');
+    try {
+      if (mode === 'scan') { setScan(await client.request('auth/scan', {}, { confirmed: true })); return; }
+      if (mode === 'recovery' || mode === 'register') {
+        if (input.option) { const [subjectId, gradeId] = str(input.option).split(':'); Object.assign(input, { subjectId, gradeId }); }
+        const result = asRow(await client.request('auth/' + mode, input, { confirmed: true }));
+        if (result.cooldown) { setCodeUntil(Date.now() + Number(result.cooldown) * 1000); setClock(Date.now()); setMessage('验证码已发送。'); }
+        else { setMode('password'); setMessage(mode === 'register' ? '注册成功，请登录。' : '密码已重置，请登录。'); }
+        return;
+      }
+      onSession(await client.request('auth/login', { ...input, mode }, { confirmed: true }));
+    } catch (error) { setMessage(describe(error)); }
+    finally { setBusy(false); }
+  };
+  const remaining = Math.max(0, Math.ceil((codeUntil - clock) / 1000));
+  const savedAction = async (id: string, forget = false) => {
+    if (busy || forget && !confirm('从这台电脑移除账号？')) return;
+    setBusy(true); setMessage('');
+    try {
+      const result = await client.request<Session>(forget ? 'auth/forget-saved' : 'auth/saved', { id }, { confirmed: forget });
+      if (forget) setSaved(result.desktop?.saved || []); else onSession(result);
+    } catch (e) { setMessage(forget ? describe(e) : '无法使用保存的会话。请重新扫码或登录。' ); }
+    finally { setBusy(false); }
+  };
+  return <main className={'login-screen' + (desktop ? ' desktop-login' : '')}>
+    <div className="login-brand"><div className="logo">5G</div><p className="eyebrow">教师工作台</p><h1>高效课堂</h1>{desktop ? <section className="saved-accounts" aria-label="已保存账号"><h2>已保存账号</h2>{!saved.length && <p>还没有保存的账号。完成登录后，账号会出现在这里。</p>}<ul className="tile-list">{saved.map(a => <li key={a.id} className="item"><button disabled={busy} onClick={() => void savedAction(a.id)}>{a.name}</button><button className="quiet" disabled={busy} aria-label={'移除 ' + a.name} onClick={() => void savedAction(a.id,true)}>移除</button></li>)}</ul></section> : <p>从备课、课中互动，到课后分析。</p>}</div>
+    <section className="panel login-panel"><h2>{onBack ? '添加账号' : '登录教师账号'}</h2>
+      <div className="tabs" aria-label="登录方式">{modes.map(([key, label]) => <button type="button" key={key} disabled={busy} className={key === mode ? 'selected' : ''} onClick={() => void choose(key)}>{label}</button>)}</div>
+      <form key={mode} onSubmit={submit} className="stack">
+        {mode === 'password' && <><label>手机号<input name="username" type="tel" autoComplete="username" required /></label><label>密码<input name="password" type="password" autoComplete="current-password" required /></label></>}
+        {mode === 'link' && <label>教师端入口链接<input name="link" type="password" autoComplete="off" required /></label>}
+        {mode === 'session' && <><label>教师 UID<input name="uid" required /></label><label>业务会话<input name="sessionid" type="password" autoComplete="off" required /></label></>}
+        {mode === 'scan' && <div className="scan">{scan && scan.expires > clock ? <><img alt="教师 APP 授权二维码" src={scan.image} width="240" height="240" /><p>扫码后在教师 APP 确认 · {Math.max(0, Math.ceil((scan.expires - clock) / 1000))} 秒</p></> : <p>{scan ? '二维码已过期，请刷新。' : '使用教师 APP 扫码授权。'}</p>}</div>}
+        {(mode === 'recovery' || mode === 'register') && <>
+          {mode === 'register' && <><label>姓名<input name="name" maxLength={5} required /></label><label>学科与年级<select name="option" required><option value="">选择学科与年级</option>{registration.map(r => <option key={str(r.subjectId) + ':' + str(r.gradeId)} value={str(r.subjectId) + ':' + str(r.gradeId)}>{str(r.subjectName)} · {str(r.gradeName)}</option>)}</select></label></>}
+          <label>手机号<input name="phone" type="tel" required /></label>
+          <button type="submit" name="action" value="code" formNoValidate disabled={busy || remaining > 0}>{remaining ? '等待 ' + remaining + ' 秒' : '发送验证码'}</button>
+          <label>短信验证码<input name="code" inputMode="numeric" required /></label><label>新密码<input name="password" type="password" autoComplete="new-password" minLength={6} maxLength={16} required /></label>
+        </>}
+        <button className="primary" type="submit" name="action" value="submit" disabled={busy}>{busy ? '正在处理…' : mode === 'scan' ? scan ? '刷新二维码' : '生成二维码' : mode === 'recovery' ? '重置密码' : mode === 'register' ? '注册账号' : '登录'}</button>
+      </form>
+      {message && <p role="status" className="message">{message}</p>}{onBack && <button onClick={onBack} className="quiet">返回工作台</button>}
+    </section>
+  </main>;
+}

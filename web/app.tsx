@@ -1,0 +1,41 @@
+import { useCallback, useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Client, describe } from './client';
+import type { Session } from './client';
+import { Login } from './login';
+import { ClassroomView } from './classroom-view';
+import { Workbench, sections } from './workbench';
+import { DesktopSettings } from './desktop-ui';
+import { PresentationToolbar } from './presentation-toolbar';
+
+const client = new Client();
+const toolbarWindow = new URLSearchParams(location.search).get('desktop') === 'toolbar' && Boolean(window.fivegDesktop);
+function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [adding, setAdding] = useState(false), [page, setPage] = useState('classroom'), [err, setErr] = useState('');
+  const accept = useCallback((s: Session, fromLogin = false) => {
+    setSession(client.accept(s)); setAdding(false); setErr('');
+    if (!fromLogin || !s.desktop || !s.account) return;
+    setPage('classroom');
+    const {autoStart,classId,subjectId} = s.desktop.prefs;
+    if (autoStart && (!s.lesson || s.lesson.closed)) {
+      void client.request<NonNullable<Session['lesson']>>('classroom/start', { classId, subjectId }, {confirmed:true}).then(lesson => setSession(prior => prior?.account?.id === s.account?.id ? {...prior!,lesson} : prior)).catch(e=>setErr('自动开课未完成：' + describe(e)));
+    }
+  }, []);
+  const acceptLogin = useCallback((s: Session) => accept(s,true), [accept]);
+  const refresh = useCallback(async () => {
+    const s = client.accept(await client.request<Session>('session'));
+    setSession(s); return s.lesson;
+  }, []);
+  const onExpired = useCallback(() => { void refresh().catch(e => setErr(describe(e))); }, [refresh]);
+  useEffect(() => { void refresh().catch(e => setErr(describe(e))); }, [refresh]);
+  if (!session) return <main className="loading"><p role={err ? 'alert' : 'status'}>{err || '正在加载教师工作台…'}</p>{err && <button onClick={onExpired}>重试</button>}</main>;
+  if (!session.account || adding) return <Login client={client} onSession={acceptLogin} desktop={session.desktop} onBack={adding && session.account ? () => setAdding(false) : undefined} />;
+  const account = session.account;
+  const doAuth = async (action: string, data: Record<string, unknown>, confirmed = false) => {
+    try { accept(await client.request<Session>('auth/' + action, data, { confirmed })); } catch (e) { setErr(describe(e)); }
+  };
+  return <div className={'layout' + (session.desktop ? ' desktop-layout' : '')}><aside className="sidebar"><a className="brand" href="/" aria-label="高效课堂首页"><span className="logo">5G</span><span><strong>高效课堂</strong><small>教师工作台</small></span></a><nav aria-label="工作台"><button className={page === 'classroom' ? 'current' : ''} onClick={() => setPage('classroom')}>上课工作台</button>{sections.map(([key, name]) => <button key={key} className={page === key ? 'current' : ''} onClick={() => setPage(key)}>{name}</button>)}</nav></aside><main className="main"><header className="topbar"><span>{session.desktop ? '大屏课堂' : '教师空间'}</span>{session.desktop && <button onClick={() => void window.fivegDesktop?.toggleFullscreen()}>切换全屏</button>}<details className="account"><summary>{account.name}</summary><div className="account-pop panel"><label>切换账号<select value={account.id} onChange={e => void doAuth('select', { id: e.target.value })}>{session.accounts.map(a => <option key={a.id} value={a.id} disabled={a.expired}>{a.name}{a.expired ? '（已失效）' : ''}</option>)}</select></label><button onClick={() => setAdding(true)}>添加账号</button>{session.accounts.filter(a => a.id !== account.id).map(a => <button key={a.id} onClick={() => confirm('从浏览器移除 ' + a.name + '？') && void doAuth('remove', { id: a.id }, true)}>移除 {a.name}</button>)}<button onClick={() => void doAuth('leave', {})}>退出本工作台</button><button className="danger" onClick={() => confirm('服务端注销可能影响同账号其他设备，继续？') && void doAuth('leave', { remote: true }, true)}>注销服务端会话</button></div></details></header><div className="content">{err && <p role="alert" className="message error">{err}</p>}{session.uncertain.length > 0 && <p className="message error" role="status">有操作的提交结果未知。请到学校原系统核对实际状态；本工作台已暂停相关写入。</p>}{session.desktop?.storageError && <p role="status" className="message">{session.desktop.storageError}</p>}{page === 'settings' && session.desktop && <DesktopSettings client={client} initial={session.desktop.prefs} classes={session.classes} onSave={accept} />}{page === 'classroom' ? <ClassroomView key={account.id} client={client} initial={session.lesson} defaults={session.desktop?.prefs} classes={session.classes} onRefresh={refresh} onExpired={onExpired} /> : <Workbench key={account.id + '/' + page} page={page} client={client} classes={session.classes} onExpired={onExpired} onRefresh={onExpired} />}</div></main></div>;
+}
+const root = document.getElementById('app');
+if (root) createRoot(root).render(toolbarWindow ? <PresentationToolbar client={client} separate /> : <App />);

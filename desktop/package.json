@@ -1,0 +1,8 @@
+{
+  "name": "fiveg-classroom-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.js",
+  "scripts": { "start": "electron .", "pack:win": "node pack.js" },
+  "devDependencies": { "electron": "^40.0.0", "@electron/packager": "^19.0.0" }
+}

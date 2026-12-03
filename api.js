@@ -211,10 +211,10 @@ class RealStore {
     return this.groups;
   }
 
-  async detail(className, subject, student) {
+  async detail(className, subject, student, { group = false } = {}) {
     this.records = [];
     this.historyTitle = student.name;
-    const data = await this.client.request('/tea/test/common/rank/detail/', { params: { ...this.context(className, subject), obj_id: student.id, type: 1, ...(this.scoreDateRange || dates()) } });
+    const data = await this.client.request('/tea/test/common/rank/detail/', { params: { ...this.context(className, subject), obj_id: student.id, type: group ? 2 : 1, ...(this.scoreDateRange || dates()) } });
     if (!data || typeof data !== 'object') throw new ApiError('评分明细响应格式不符合预期');
     for (const [date, entries] of Object.entries(data)) {
       if (!Array.isArray(entries)) throw new ApiError('评分明细日期分组格式不符合预期');

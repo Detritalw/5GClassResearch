@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+'use strict';
+const { ApiError, catalogTreatment } = require('../api');
+const { id, items } = require('./classroom');
+const { parseSafeExternalUrl } = require('../safe-url');
+const { entries } = require('../api-catalog.json');
+const { mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+const { join } = require('node:path');
+const { tmpdir } = require('node:os');
+
+async function tempFile(name, run) {
+  const dir = await mkdtemp(join(tmpdir(), 'fiveg-web-'));
+  try { return await run(join(dir, name)); } finally { await rm(dir, { recursive: true, force: true }); }
+}
+const page = value => Math.max(1, Math.min(1000, Math.trunc(Number(value) || 1)));
+const word = (value, length = 100) => typeof value === 'string' ? value.trim().slice(0, length) : '';
+const read = run => ({ run });
+const write = (lock, run) => ({ write: true, lock, run });
+const rows = (list, meta) => ({ rows: list, meta });
+const canDeleteRecording = r => [0, 3, 4].includes(Number(r.upload_status)) || Number(r.upload_status) === 2 && (Number(r.transcode_status) === 4 || Number(r.transcode_status) === 3 && Number(r.is_reviewed) !== 1);
+
+async function recordingRows(a, b) {
+  return a.features.loadRecordedCourses({ scope: b.scope === 'mine' ? 'mine' : 'public', page: page(b.page), keyword: word(b.keyword), teachingTag: word(b.tag), gradeId: Number(b.gradeId) || 0, subjectId: Number(b.subjectId) || 0, courseType: Number(b.courseType) || 0, isReviewed: word(b.isReviewed), transcodeStatus: word(b.transcodeStatus) });
+}
+
+async function scoreContext(a, b) {
+  const classKey = [...a.store.metadata].find(([, cls]) => Number(cls.id) === id(b.classId))?.[0];
+  if (!classKey) throw new ApiError('请选择当前账号的班级');
+  await a.store.loadSubjects(classKey);
+  const subject = a.store.metadata.get(classKey).subjects.find(s => Number(s.id) === id(b.subjectId))?.name;
+  if (!subject) throw new ApiError('请选择有效学科');
+  const start_date = word(b.startDate), end_date = word(b.endDate);
+  const validDate = value => /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) && new Date(value).toJSON()?.slice(0, 10) === value;
+  if ((start_date || end_date) && (!validDate(start_date) || !validDate(end_date) || start_date > end_date)) throw new ApiError('请选择有效的日期区间');
+  a.store.scoreDateRange = start_date ? { start_date, end_date } : null;
+  return { classKey, subject };
+}
+async function scoreRows(a, b, ctx) {
+  await a.store.load(ctx.classKey, ctx.subject);
+  if (b.type === 'group') return await a.store.loadGroupsForScore(ctx.classKey, ctx.subject);
+  return a.store.classes.get(ctx.classKey).map(s => ({ id: s.id, name: s.name, score: s.scores[ctx.subject] }));
+}
+const modules = {
+  'score-list': read(async (a, b) => scoreRows(a, b, await scoreContext(a, b))),
+  'score-history': read(async (a, b) => {
+    const ctx = await scoreContext(a, b), row = (await scoreRows(a, b, ctx)).find(s => Number(s.id) === id(b.id));
+    if (!row) throw new ApiError('请选择当前名单中的对象');
+    await a.store.detail(ctx.classKey, ctx.subject, row, { group: b.type === 'group' });
+    return a.store.records;
+  }),
+  'score-add': write('score', async (a, b) => {
+    const ctx = await scoreContext(a, b), selected = [...new Set(items(b.selected).map(id))];
+    const list = await scoreRows(a, b, ctx);
+    if (!selected.length || selected.some(key => !list.some(s => Number(s.id) === key))) throw new ApiError('请选择当前名单中的评分对象');
+    if (b.type === 'group') {
+      if (selected.length !== 1) throw new ApiError('每次选择一个小组');
+      await a.store.applyGroup(ctx.classKey, ctx.subject, selected[0], Number(b.delta));
+    } else await a.store.apply(ctx.classKey, ctx.subject, new Set(list.filter(s => selected.includes(Number(s.id))).map(s => s.id)), Number(b.delta));
+    return { saved: true };
+  }),
+  roster: read((a, b) => a.features.loadStudents(id(b.classId))),
+  'school-roster': read((a, b) => a.features.loadSchoolClasses({ gradeId: Number(b.gradeId) || 0, classType: Number(b.classType) || 0 })),
+  'roster-add': write('roster', (a, b) => a.features.addStudent({ classId: id(b.classId), name: word(b.name), username: word(b.username) })),
+  evaluation: read((a, b) => a.features.loadEvaluation({ classId: id(b.classId), subjectId: Number(b.subjectId) || 0, keyword: word(b.keyword), sort: b.sort || 'score_desc', startDate: word(b.startDate), endDate: word(b.endDate) })),
+  'evaluation-detail': read(async (a, b) => {
+    const report = await modules.evaluation.run(a, b), row = items(report[(b.type === 'group' ? 'group' : 'student') + '_list']).find(s => Number(s.id) === id(b.id));
+    return a.features.loadEvaluationDetail(b.type, row);
+  }),
+  'evaluation-export': read(async (a, b) => {
+    await modules.evaluation.run(a, b);
+    if (b.mode === 'detail') await modules['evaluation-detail'].run(a, b);
+    return tempFile('evaluation.xlsx', async filePath => {
+      await a.features.exportEvaluation({ mode: b.mode, type: b.type, row: b.id ? { id: id(b.id) } : null, filePath });
+      return { bytes: await readFile(filePath), name: 'evaluation.xlsx', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+    });
+  }),
+  moral: read(async (a, b) => a.features.loadMoralEvaluations({ type: Number(b.type) || 0, curPage: page(b.page), beginTime: word(b.startDate), endTime: word(b.endDate) })),
+  'moral-detail': read((a, b) => a.features.loadMoralEvaluateDetail(id(b.id))),
+  'moral-templates': read((a, b) => a.features.loadMoralTemplates({ name: word(b.keyword), curPage: page(b.page) })),
+  'moral-praise': read((a, b) => a.features.loadMoralPraiseWarn({ clsId: Number(b.classId) || 0, curPage: page(b.page) })),
+  handouts: read(async (a, b) => rows(await a.features.loadHandouts({ curPage: page(b.page), status: Number(b.status ?? 2), catalogId: b.catalogId ? id(b.catalogId) : undefined }), a.features.handoutMeta)),
+  'handout-detail': read((a, b) => a.features.loadHandoutDetail(id(b.id))),
+  'handout-save': write('handouts', async (a, b) => {
+    const f = a.features, handoutId = Number(b.id) || 0;
+    const source = handoutId ? await f.loadHandoutDetail(id(handoutId)) : null;
+    const catalog = source || await f.loadCurrentCatalog();
+    return f.saveHandout({ id: handoutId, catalogId: Number(b.catalogId || catalog.catalog_id), oldCatalogId: Number(source?.catalog_id) || 0, name: word(b.name, 40), shareType: Number(b.shareType ?? source?.share_type ?? 0), clsIds: items(b.classIds).map(id), startTime: word(b.startTime, 32), resources: source && b.keepResources ? items(source.resource_list) : items(b.resources) });
+  }),
+  'handout-delete': write('handouts', (a, b) => a.features.deleteHandout(id(b.id))),
+  'handout-recall': write('handouts', (a, b) => a.features.recallHandout(id(b.id))),
+  'handout-results': read((a, b) => b.classId ? a.features.loadHandoutResults({ teaHandoutsId: id(b.id), classId: id(b.classId) }) : a.features.loadHandoutResultClasses(id(b.id))),
+  'resource-plaza': read(async (a, b) => rows(await a.features.loadHandoutResources({ resourceType: Number(b.type) || 2, curPage: page(b.page), keyword: word(b.keyword), fromPlatform: Number(b.platform) || 2 }), a.features.handoutResourceMeta)),
+  'resource-external': read((a, b) => a.features.loadExternalResources({ resourceType: Number(b.type) || 1, curPage: page(b.page), keyword: word(b.keyword) })),
+  tasks: read(async (a, b) => rows(await a.features.loadTasks({ curPage: page(b.page), publishStatus: Number(b.status ?? 3) }), a.features.taskMeta)),
+  exams: read(async (a, b) => rows(await a.features.loadExams({ curPage: page(b.page), keyword: word(b.keyword), classIds: b.classId ? [id(b.classId)] : [] }), a.features.examMeta)),
+  'current-exams': read(async (a, b) => { const result = await a.features.loadCurrentExamList({ page: page(b.page) }); a.examRows = result.rows; return result; }),
+  'current-exam-subjects': read(async (a, b) => {
+    const result = await a.features.loadCurrentExamList({ page: page(b.page) });
+    const exam = items(result.rows).find(row => Number(row.id) === id(b.id));
+    if (!exam) throw new ApiError('考试列表已变化，请重新查询');
+    return a.features.loadCurrentExamSubjects(exam);
+  }),
+  'current-exam-papers': read((a, b) => a.features.loadCurrentExamMyPapers(page(b.page))),
+  'current-exam-marking': read(a => a.features.loadCurrentExamMarkingTasks()),
+  'current-exam-venues': read((a, b) => a.features.loadCurrentExamVenuePlans(page(b.page))),
+  lessons: read((a, b) => a.features.loadLessonAnalyses({ clsId: Number(b.classId) || 0, subjectId: Number(b.subjectId) || 0, startDate: word(b.startDate), endDate: word(b.endDate), curPage: page(b.page) })),
+  'lesson-detail': read((a, b) => a.features.loadLessonAnalysisDetail(id(b.id))),
+  'study-options': read(a => a.features.loadStudyHistoryOptions()),
+  'study-classes': read(a => a.features.loadStudyClasses()),
+  'study-wrong': read((a, b) => a.features.loadLegacyStudyWrong({ subjectId: id(b.subjectId), classId: id(b.classId), beginDate: word(b.startDate), endDate: word(b.endDate), curPage: page(b.page) })),
+  'push-history': read((a, b) => a.features.loadPushHistory({ beginTime: word(b.startDate), endTime: word(b.endDate), objectType: Number(b.type) || 0, curPage: page(b.page) })),
+  'push-result': read((a, b) => a.features.loadPushRecordResults({ objectId: id(b.id), objectType: Number(b.type) || 6, classId: Number(b.classId) || 0 })),
+  assistants: read(async a => (await a.features.loadAssistantGroups()).flatMap(group => group.assistant_list.map(item => ({ ...item, id: item.assistant_id, name: item.assistant_name, group: group.group_name, link: parseSafeExternalUrl(item.link)?.href || '' })))),
+  'assistant-history': read(async (a, b) => {
+    const rows = await a.features.loadAssistantHistory({ assistantId: id(b.id), cursor: Number(b.cursor) || 0, title: word(b.keyword) });
+    return { rows, more: a.features.assistantHistoryHasMore };
+  }),
+  'assistant-messages': read((a, b) => a.features.loadAssistantHistoryMessages(id(b.id))),
+  'assistant-rename': write('assistant', (a, b) => a.features.renameAssistantChat({ chatId: id(b.id), title: word(b.title) })),
+  'assistant-delete': write('assistant', (a, b) => a.features.deleteAssistantChat(id(b.id))),
+  'assistant-save': write('assistant', async (a, b) => {
+    const draft = a.assistantDrafts?.get(String(b.draft));
+    if (!draft || draft.expires < Date.now()) throw new ApiError('没有可保存的完整回复');
+    try {
+      const msgId = await a.features.saveAssistantCompletion(draft);
+      a.assistantDrafts.delete(String(b.draft));
+      return { msgId };
+    } catch (error) {
+      if (a.features.assistantCompletionSaveUncertain) throw new ApiError(error.message, error.code, true);
+      throw error;
+    }
+  }),
+  plans: read(a => a.features.loadTeachingPlanTemplates()),
+  notices: read(async (a, b) => {
+    await a.features.loadMsgUnread();
+    return { rows: await a.features.loadMsgList({ msgType: b.type === 2 ? 2 : 1, curPage: page(b.page) }), meta: a.features.msgMeta, unread: a.features.msgUnreadTotal };
+  }),
+  'notice-read': write('notices', (a, b) => a.features.markMsgRead({ id: b.all ? 0 : id(b.id), isAll: b.all === true, msgType: b.type === 2 ? 2 : 1 })),
+  recordings: read(async (a, b) => rows((await recordingRows(a, b)).map(r => ({ ...r, canDelete: b.scope === 'mine' && canDeleteRecording(r), video_url: Number(r.transcode_status) === 3 ? parseSafeExternalUrl(r.video_url)?.href || '' : '' })), a.features.recordedMeta)),
+  'recording-view': read(async (a, b) => {
+    const key = id(b.id);
+    const row = (await recordingRows(a, b)).find(r => Number(r.id) === key);
+    if (!row || Number(row.transcode_status) !== 3) throw new ApiError('该录播尚未可播放');
+    const url = parseSafeExternalUrl(row.video_url)?.href;
+    if (!url) throw new ApiError('录播播放地址不可用');
+    const seen = a.viewedRecordings ||= new Set();
+    if (!seen.has(key)) {
+      seen.add(key);
+      await a.features.countRecordedView(key);
+    }
+    return { url };
+  }),
+  'recording-delete': write('recordings', async (a, b) => {
+    const row = (await recordingRows(a, { ...b, scope: 'mine' })).find(r => Number(r.id) === id(b.id));
+    if (!row || !canDeleteRecording(row)) throw new ApiError('不能删除该录播');
+    return a.features.deleteRecordedCourse(row.id);
+  }),
+  'recording-options': read(a => a.features.loadRecordedOptions()),
+  'paper-tasks': read((a, b) => a.features.loadPaperTasks({ fileName: word(b.keyword), startDate: word(b.startDate), endDate: word(b.endDate), page: page(b.page) })),
+  permissions: read(a => a.features.loadSchoolPermissions()),
+  'profile-name': write('profile', async (a, b) => { a.store.user = await a.features.changeTeacherName(b.name); return { name: a.store.user }; }),
+  'profile-password': write('profile', (a, b) => a.features.changeTeacherPassword(b.password)),
+  'profile-avatar': { ...write('avatar', async (a, b) => {
+    const ext = b.image.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? 'png' : 'jpg';
+    if (ext === 'jpg' && !(b.image[0] === 255 && b.image[1] === 216)) throw new ApiError('请选择有效的 PNG 或 JPEG');
+    let url;
+    try { url = await tempFile('head.' + ext, async path => { await writeFile(path, b.image, { mode: 0o600 }); return a.features.uploadTeacherHead(path); }); }
+    catch (e) { throw new ApiError(e.message, undefined, /未知/.test(e.message)); }
+    return { head: await a.features.registerTeacherHead(url) };
+  }), binary: true, limit: 1024 * 1024 },
+  'profile-cancel': write('profile', async (a, b) => {
+    if (b.phrase !== '注销账号') throw new ApiError('请输入“注销账号”再次确认');
+    await a.features.cancelTeacherAccount(); a.client.expired = true; return { done: true };
+  }),
+  catalog: read(() => entries.map(e => ({ id: e.id, url: e.template, methods: e.methods, ...catalogTreatment(e) }))),
+  'catalog-read': read((a, b) => {
+    const entry = entries.find(e => e.id === b.id);
+    if (!entry || !catalogTreatment(entry).executable) throw new ApiError('接口不在已核验的只读清单');
+    return a.client.catalogRequest(entry, { params: b.id === 'GET_SYS_CODE' ? { key: 'AI_SET_QUESTION_YY_YD' } : {} });
+  }),
+};
+module.exports = { modules };

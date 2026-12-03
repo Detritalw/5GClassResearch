@@ -723,12 +723,12 @@ class FeatureStore {
 
   async createRollCall(lessonId, studentId) {
     if (!lessonId || !studentId || this.classroomClosed) throw new ApiError('点名缺少有效课堂或学生');
-    return this.client.request('/tea/test/inlesson/random/roll/call/create/', { params: { lesson_id: lessonId, stu_id: studentId } });
+    return this.client.request('/tea/test/inlesson/random/roll/call/create/', { params: { lesson_id: lessonId, stu_id: studentId }, writeIntent: true });
   }
 
   async createRace(lessonId) {
     if (!lessonId || this.classroomClosed) throw new ApiError('当前课堂已结束，无法发起抢答');
-    return this.client.request('/tea/test/inlesson/all/race/create/', { params: { lesson_id: lessonId } });
+    return this.client.request('/tea/test/inlesson/all/race/create/', { params: { lesson_id: lessonId }, writeIntent: true });
   }
 
   async pollRace(objectId) {
@@ -781,7 +781,7 @@ class FeatureStore {
     if (!this.classroomWorkspace || this.classroomClosed || !task || task.kind !== 'photo' || Number(task.objectId) !== id || !Number.isSafeInteger(lessonId) || lessonId <= 0 || ![1, 2, 3].includes(type) || ![1, 2].includes(mode)) throw new ApiError('批改操作与当前课堂互动不匹配');
     if (this.classroomCorrectionUncertain.has(key)) throw new ApiError('上次批改操作结果未知，请到网页核对后再继续');
     try {
-      const result = await this.client.request(`/tea/test/v2/inlesson/correct/${active ? 'begin' : 'end'}/`, { params: active ? { lesson_id: lessonId, type, obj_id: id, correct_type: mode } : { lesson_id: lessonId } });
+      const result = await this.client.request(`/tea/test/v2/inlesson/correct/${active ? 'begin' : 'end'}/`, { params: active ? { lesson_id: lessonId, type, obj_id: id, correct_type: mode } : { lesson_id: lessonId }, writeIntent: true });
       task.correcting = Boolean(active);
       return result;
     } catch (error) {
@@ -792,7 +792,7 @@ class FeatureStore {
 
   async endClassroomTool(objectId, objectType) {
     if (!objectId || ![5, 6, 7, 8].includes(Number(objectType))) throw new ApiError('课堂工具结束参数无效');
-    return this.client.request('/tea/test/inlesson/tool/end/', { params: { object_id: objectId, object_type: Number(objectType) } });
+    return this.client.request('/tea/test/inlesson/tool/end/', { params: { object_id: objectId, object_type: Number(objectType) }, writeIntent: true });
   }
 
   async submitClassroomScore({ lessonId, studentIds, score, objectId = 0, objectType = 8 }) {
@@ -832,7 +832,7 @@ class FeatureStore {
 
   async setClassroomAssistant(lessonId, active) {
     if (!lessonId || this.classroomClosed) throw new ApiError('当前课堂不可操作吉仔助手');
-    const data = await this.client.request(`/tea/test/AI/${active ? 'ai_begin' : 'ai_end'}/`, { params: { lesson_id: lessonId } });
+    const data = await this.client.request(`/tea/test/AI/${active ? 'ai_begin' : 'ai_end'}/`, { params: { lesson_id: lessonId }, writeIntent: true });
     this.classroomLive.aiActive = Boolean(active);
     return data;
   }
@@ -1287,7 +1287,7 @@ class FeatureStore {
     if (this.classroomMaterialEndPending.has(key)) throw new ApiError('该讲义收尾请求正在处理，请勿重复提交');
     this.classroomMaterialEndPending.add(key);
     try {
-      return await this.client.request('/tea/test/classroom/handouts/send_material/end/', { params: { object_id: objectId, lesson_id: lessonId, file_type: fileType } });
+      return await this.client.request('/tea/test/classroom/handouts/send_material/end/', { params: { object_id: objectId, lesson_id: lessonId, file_type: fileType }, writeIntent: true });
     } catch (error) {
       if (error?.uncertain) this.classroomMaterialEndUncertain.add(key);
       throw error;
@@ -1305,7 +1305,7 @@ class FeatureStore {
     if (this.classroomEndRequested.has(id)) throw new ApiError('该课堂已请求结束，请勿重复提交');
     this.classroomEndPending = true;
     try {
-      const result = await this.client.request('/tea/test/inlesson/down/', { params: { lesson_id: id, user_id: userId ?? 0 } });
+      const result = await this.client.request('/tea/test/inlesson/down/', { params: { lesson_id: id, user_id: userId ?? 0 }, writeIntent: true });
       this.classroomEndRequested.add(id);
       return result;
     } catch (error) {
@@ -5985,6 +5985,7 @@ class FeatureStore {
     const stage = stageId ?? await this.loadStage();
     const result = await this.client.request('/msg/read/', {
       params: { id: Number(id) || 0, is_all: isAll ? 1 : 0, msg_type: msgType, stage_id: stage },
+      writeIntent: true,
     });
     await this.loadMsgUnread({ stageId: stage });
     return result;

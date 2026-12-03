@@ -8,17 +8,26 @@
   },
   "scripts": {
     "start": "node tui.js",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "web:build": "tsc -p web/tsconfig.json && node web/build.js",
+    "web:start": "node web/server.js",
+    "web": "npm run web:build && npm run web:start"
   },
   "dependencies": {
     "ali-oss": "^6.23.0",
+    "exceljs": "4.4.0",
+    "jszip": "^3.10.2",
     "pdfjs-dist": "^4.10.38",
     "qrcode": "1.5.4",
-    "ws": "^8.23.1",
-    "exceljs": "4.4.0",
-    "jszip": "^3.10.2"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
-    "acorn": "8.15.0"
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "acorn": "8.15.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
   }
 }
