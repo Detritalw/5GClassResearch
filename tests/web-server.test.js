@@ -738,3 +738,58 @@ test('assistant attachment chunks require the current account, same origin and c
   const removed = await request(base, '/api/workbench/assistant-attachment-remove', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Revision': listed.response.headers.get('x-classroom-revision') }, body: { uploadId } });
   assert.equal(removed.response.status, 200, JSON.stringify(removed.data));
 });
+
+test('two teachers cannot reuse each other web tokens or upload sessions', async t => {
+  const f = upstream();
+  const fetchImpl = async (url, options = {}) => {
+    if (url.pathname === '/base/account/auth/') {
+      const input = JSON.parse(options.body || '{}');
+      const uid = input.username === '13800000002' ? 72 : 71;
+      return { ok: true, json: async () => ({ response: 'ok', data: { uid, sessionid: 'session-' + uid } }) };
+    }
+    return f.fetchImpl(url, options);
+  };
+  const base = await listen(t, { fetchImpl });
+  const first = await login(base);
+  const second = await login(base, {}, { username: '13800000002', password: 'test-only' });
+  assert.notEqual(first.session.account.id, second.session.account.id);
+  const accountA = { 'X-Classroom-Account': first.session.account.id }, accountB = { 'X-Classroom-Account': second.session.account.id };
+  const listed = await request(base, '/api/exam/current-exam-paper-list', { method: 'POST', cookie: first.cookie, headers: accountA, body: { page: 1 } });
+  assert.equal(listed.response.status, 200, JSON.stringify(listed.data));
+  const token = listed.data.rows[0].token;
+  const stolen = await request(base, '/api/exam/current-exam-paper-editor-load', { method: 'POST', cookie: second.cookie, headers: accountB, body: { token } });
+  assert.equal(stolen.response.status, 422);
+  assert.match(stolen.data.error, /失效/);
+  const own = await request(base, '/api/exam/current-exam-paper-editor-load', { method: 'POST', cookie: first.cookie, headers: accountA, body: { token } });
+  assert.equal(own.response.status, 200, JSON.stringify(own.data));
+
+  const prepared = await request(base, '/api/workbench/assistant-attachment-prepare', { method: 'POST', cookie: first.cookie, headers: { ...accountA, 'X-Classroom-Confirm': 'yes', 'X-Classroom-Revision': String(first.session.revision) }, body: { fileName: '课件.pdf', size: 8 } });
+  assert.equal(prepared.response.status, 200, JSON.stringify(prepared.data));
+  const uploadId = prepared.data.uploadId;
+  const putA = (session, account) => fetch(base + '/api/upload/assistant/' + uploadId + '/0', { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', Origin: base, Cookie: session.cookie, ...account, 'X-Classroom-Confirm': 'yes' }, body: Buffer.alloc(8) });
+  const foreign = await putA(second, accountB);
+  assert.equal(foreign.status, 422);
+  assert.match((await foreign.json()).error, /会话已失效/);
+  const accepted = await putA(first, accountA);
+  assert.equal(accepted.status, 200, await accepted.text());
+});
+
+test('malformed upstream responses become generic 422 errors without echoing the payload', async t => {
+  const f = upstream();
+  const fetchImpl = async (url, options = {}) => {
+    if (url.pathname === '/tea/test/v2/get_handout_cls/') return { ok: true, json: async () => ({ response: 'ok', data: { cls_info: 'broken' } }) };
+    if (url.pathname === '/tea/test/v2/push/list/') return { ok: true, json: async () => ({ response: 'ok', data: null }) };
+    return f.fetchImpl(url, options);
+  };
+  const base = await listen(t, { fetchImpl });
+  const { cookie, session } = await login(base);
+  const account = { 'X-Classroom-Account': session.account.id };
+  const read = (name, body) => request(base, '/api/workbench/' + name, { method: 'POST', cookie, headers: account, body });
+  const classes = await read('handout-result-classes', { id: 55 });
+  assert.equal(classes.response.status, 422);
+  assert.equal(classes.data.error, '讲义班级响应格式不符合预期');
+  assert.ok(!JSON.stringify(classes.data).includes('broken'), 'upstream payload must not be echoed');
+  const history = await read('push-history', { startDate: '2026-11-01', endDate: '2026-11-30', page: 1 });
+  assert.equal(history.response.status, 422);
+  assert.equal(history.data.error, '推送历史响应格式不符合预期');
+});
