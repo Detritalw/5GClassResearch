@@ -28,6 +28,21 @@ function unpack(value: unknown, type?: string) {
 }
 const isLink = (x: string) => { try { const u = new URL(x); return ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password; } catch { return false; } };
 const scalar = (r: Row, key: string) => typeof r[key] === 'boolean' ? r[key] ? '是' : '否' : field(r, key);
+const objectId = (r: Row) => Number(r.object_id ?? r.tea_task_id ?? r.tea_exam_id ?? r.task_id ?? r.exam_id ?? r.id);
+const classIdOf = (r: Row) => Number(r.class_id ?? r.cls_id ?? list(r.cls_list)[0]?.id ?? list(r.classList)[0]?.id) || 0;
+const objectNumber = (value: unknown, key: string) => Number(asRow(value)[key]) || 0;
+type TeacherOption = { id: number; name: string };
+type ChapterOption = { id: number; name: string; children?: ChapterOption[] };
+function teacherChoices(value: unknown): TeacherOption[] {
+  return list(value).flatMap(grade => list(grade.teachers).map(teacher => ({ id: Number(teacher.id), name: str(teacher.name) }))).filter(teacher => teacher.id > 0);
+}
+function chapterChoices(value: unknown, depth = 0): (ChapterOption & { label: string })[] {
+  return list(value).flatMap(row => {
+    const chapter = { id: Number(row.id), name: str(row.name), children: list(row.children) as ChapterOption[] };
+    const current = chapter.id > 0 ? [{ ...chapter, label: '—'.repeat(depth) + ' ' + chapter.name }] : [];
+    return [...current, ...chapterChoices(chapter.children, depth + 1)];
+  });
+}
 function Sheet({ rows, render, select }: { rows: Row[]; render?: (r: Row) => ReactNode; select?: (r: Row) => ReactNode }) {
   if (!rows.length) return <p className="empty">暂无符合条件的记录。</p>;
   return <ul className="tile-list">{rows.map((r,i) => <li className="item" key={i}><div>{select?.(r)}{!select && <strong>{name(r) || '记录 ' + (i + 1)}</strong>}<div className="muted">{['status','score','update_time','date','class_name','tea_name','subject_name'].filter(k => scalar(r,k) && scalar(r,k) !== name(r)).map(k => scalar(r,k)).join(' · ')}</div></div><div className="actions">{render?.(r)}</div></li>)}</ul>;
@@ -42,8 +57,11 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [notice, setNotice] = useState('');
   const [data, setData] = useState<unknown>(null), [detail, setDetail] = useState<unknown>(null), [detailRow, setDetailRow] = useState<Row | null>(null);
   const [selected, setSelected] = useState<number[]>([]), [delta, setDelta] = useState(1);
-  const [edit, setEdit] = useState<'student'|'handout'|null>(null);
+  const [edit, setEdit] = useState<'student'|'handout'|'share'|'send'|'move'|'publish'|'print'|null>(null);
   const [form, setForm] = useState<Row>({});
+  const [teachers, setTeachers] = useState<TeacherOption[]>([]), [chapters, setChapters] = useState<(ChapterOption & { label: string })[]>([]);
+  const [sendTargets, setSendTargets] = useState<Row[]>([]), [targetClass, setTargetClass] = useState(''), [targetType, setTargetType] = useState(1);
+  const [paperTask, setPaperTask] = useState(0), [paperStatus, setPaperStatus] = useState<Row | null>(null);
   const params: Row = { classId, subjectId, startDate, endDate, keyword: tab === 'catalog' ? '' : keyword, type: page === 'score' || tab === 'evaluation' ? type : tab === 'notices' ? kind : tab === 'resource-plaza' ? (kind === 1 ? 2 : 1) : undefined, scope, page: pageNo };
   const request = async <T,>(endpoint: string, input: Row | Blob = {}, write = ''): Promise<T | undefined> => {
     if (write && !confirm(write)) return;
@@ -64,11 +82,11 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
   const meta = asRow(asRow(data).meta);
   const limit = Number(meta.numPages ?? asRow(data).totalPage ?? meta.num_pages ?? 0);
   const showDetail = async (r: Row) => {
-    const endpoint = ({ 'score-list':'score-history', evaluation:'evaluation-detail', moral:'moral-detail', handouts:'handout-detail', 'current-exams':'current-exam-subjects', lessons:'lesson-detail', 'push-history':'push-result' } as Record<string,string>)[tab];
+    const endpoint = ({ 'score-list':'score-history', evaluation:'evaluation-detail', moral:'moral-detail', handouts:'handout-detail', 'resource-plaza':'resource-detail', tasks:'task-detail', exams:'exam-detail', 'current-exams':'current-exam-subjects', lessons:'lesson-detail', 'push-history':'push-result' } as Record<string,string>)[tab];
     setEdit(null); setDetailRow(r); setDetail(null);
-    const selectedId = tab === 'handouts' ? Number(r.tea_handouts_id ?? r.id) : rowId(r);
+    const selectedId = tab === 'handouts' ? Number(r.tea_handouts_id ?? r.id) : ['tasks','exams'].includes(tab) ? objectId(r) : tab === 'resource-plaza' ? Number(r.resource_id) : rowId(r);
     if (!endpoint || !selectedId) { setDetail(r); return; }
-    const value = await request(endpoint, { ...params, id: selectedId });
+    const value = await request(endpoint, { ...params, id: selectedId, type: tab === 'resource-plaza' ? (kind === 1 ? 2 : 1) : params.type, classId: ['tasks','exams'].includes(tab) ? classIdOf(r) : classId });
     if (value !== undefined) setDetail(value);
   };
   const save = async (e: FormEvent<HTMLFormElement>) => {
@@ -76,6 +94,44 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
     const f = Object.fromEntries(new FormData(e.currentTarget));
     const result = edit === 'student' ? await request('roster-add', { ...f, classId }, '确认添加该学生？') : await request('handout-save', { ...f, id: form.id, catalogId: form.catalog_id, classIds: new FormData(e.currentTarget).getAll('classIds').map(Number), keepResources: Boolean(form.id), resources: [] }, '确认保存讲义？');
     if (result !== undefined) await load(pageNo);
+  };
+  const openTeachers = async (row: Row, next: 'share' | 'move' | 'publish') => {
+    setForm(row); setEdit(next); setErr('');
+    if (next !== 'share') return;
+    if (!teachers.length) {
+      const value = await request('share-teachers', {});
+      if (value !== undefined) setTeachers(teacherChoices(value));
+    }
+  };
+  const openSend = async (row: Row) => {
+    setForm(row); setEdit('send'); setTargetClass(''); setTargetType(1); setErr('');
+    const value = await request<Row[]>('handout-send-targets', {});
+    if (value !== undefined) setSendTargets(list(value));
+  };
+  const openMove = async (row: Row) => {
+    setForm(row); setEdit('move'); setErr(''); setChapters([]);
+    const books = await request<Row[]>('catalog-books', {});
+    const first = list(books)[0];
+    if (!first) return;
+    const catalog = await request('catalog-chapters', { bookId: Number(first.id ?? first.book_id) });
+    if (catalog !== undefined) setChapters(chapterChoices(catalog));
+  };
+  const moveHandout = async (e: FormEvent<HTMLFormElement>, mode: number) => {
+    e.preventDefault();
+    const catalogId = Number(new FormData(e.currentTarget).get('catalogId'));
+    const result = await request('handout-copy', { id: Number(form.tea_handouts_id ?? form.id), copyMode: mode, catalogId }, mode === 2 ? '确认复制该讲义？' : '确认移动该讲义？');
+    if (result !== undefined) { setEdit(null); setNotice(mode === 2 ? '讲义已复制。' : '讲义已移动。'); await load(pageNo); }
+  };
+  const downloadPdf = async (taskId: number, filename = 'paper.pdf') => {
+    setBusy(true); setErr('');
+    try {
+      const blob = await client.request<Blob>('workbench/paper-pdf-download', { taskId }, { binary: true });
+      const url = URL.createObjectURL(blob), link = document.createElement('a'); link.href = url; link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (e) { setErr(describe(e)); } finally { setBusy(false); }
+  };
+  const runObject = async (row: Row, endpoint: string, input: Row, message: string, done: string) => {
+    const value = await request(endpoint, input, message);
+    if (value !== undefined) { setNotice(done); await load(pageNo); }
   };
   const submitScore = async () => {
     const names = rows.filter(r => selected.includes(rowId(r))).map(name);
@@ -90,6 +146,10 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
     } catch (e) { setErr(describe(e)); } finally { setBusy(false); }
   };
   const rowActions = (r: Row) => <><button disabled={busy} onClick={() => void showDetail(r)}>{tab === 'score-list' ? '明细' : '查看'}</button>
+    {tab === 'handouts' && Number(r.paper_id) > 0 && <button disabled={busy} onClick={() => { setForm({ ...r, paperId: r.paper_id }); setEdit('print'); }}>打印</button>}
+    {tab === 'resource-plaza' && <><button disabled={busy} title={str(r.preview)} onClick={() => void runObject(r, 'resource-collect', { id: r.resource_id, type: kind === 1 ? 2 : 1 }, Number(r.is_collection) === 1 ? '确认取消收藏该资源？' : '确认收藏该资源？', '收藏状态已更新。')}>{Number(r.is_collection) === 1 ? '取消收藏' : '收藏'}</button><button disabled={busy} onClick={() => void openTeachers(r, 'share')}>分享</button>{r.opt_type && <button className="danger" disabled={busy} onClick={() => void request('resource-remove', { id: r.resource_id, type: kind === 1 ? 2 : 1 }, '确认移除该资源？此操作会改变所有引用处。').then(v => {if(v!==undefined){setNotice('资源已移除。');void load(pageNo);}})}>移除</button>}</>}
+    {['tasks','exams'].includes(tab) && <><button disabled={busy} onClick={() => void openTeachers(r, 'publish')}>发布</button><button disabled={busy} onClick={() => void openMove(r)}>移动</button><button disabled={busy} onClick={() => void openTeachers(r, 'share')}>分享</button><button className="danger" disabled={busy} onClick={() => void request('object-delete', { id: objectId(r), objectType: tab === 'tasks' ? 1 : 2, classId: classIdOf(r), clsIds: list(r.cls_list).map(x => Number(x.id)) }, '确认删除该' + (tab === 'tasks' ? '作业' : '考试') + '？').then(v => {if(v!==undefined){setNotice('已删除。');void load(pageNo);}})}>删除</button></>}
+    {tab === 'tasks' && Number(r.send_status) === 1 && (objectNumber(r.complete_info, 'complete_num') || Number(r.stu_num) || 0) < (objectNumber(r.complete_info, 'all_num') || Number(r.total_num) || 0) && <button disabled={busy} onClick={() => void runObject(r, 'task-urge', { id: objectId(r), classId: classIdOf(r), name: name(r), taskType: Number(r.task_type) || 1 }, '确认提醒未交学生？', '已发送催交提醒。')}>催交</button>}
     {tab === 'notices' && rowId(r) > 0 && <button disabled={busy} onClick={() => void request('notice-read', { id: rowId(r), type: kind }, '标为已读？').then(v => { if (v !== undefined) void load(pageNo); })}>标为已读</button>}
     {tab === 'catalog' && r.executable === true && <button disabled={busy} onClick={() => { setDetailRow(r); void request('catalog-read', { id: r.id }).then(setDetail); }}>执行已核验查询</button>}
     {tab === 'recordings' && isLink(str(r.video_url)) && <a className="button" href={str(r.video_url)} target="_blank" rel="noopener noreferrer" onClick={() => void request('recording-view', { ...params, id: rowId(r) })}>播放</a>}
@@ -116,8 +176,22 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
     {loaded && (rows.length || Array.isArray(data) || childLists.some(k => k in asRow(data)) ? <Sheet rows={visible} render={rowActions} select={tab === 'score-list' ? r => <label className="check"><input type={type === 'group' ? 'radio' : 'checkbox'} name={type === 'group' ? 'score-group' : undefined} checked={selected.includes(rowId(r))} onChange={e => setSelected(type === 'group' ? [rowId(r)] : e.target.checked ? [...selected, rowId(r)] : selected.filter(x => x !== rowId(r)))} />{name(r)}</label> : undefined} /> : <Data data={data} />)}
     {loaded && !bare && tab !== 'score-list' && <div className="actions"><button disabled={busy || pageNo <= 1} onClick={() => void load(pageNo-1)}>上一页</button><span>第 {pageNo} 页{limit > 0 ? ' / ' + limit : ''}</span><button disabled={busy || !rows.length || (limit > 0 && pageNo >= limit)} onClick={() => void load(pageNo+1)}>下一页</button></div>}
     {!loaded && !busy && <p className="empty">选择条件后查询。</p>}</section>
-    {edit && <section className="panel"><div className="between"><h2>{edit === 'student' ? '添加学生' : form.id ? '编辑讲义' : '新建讲义'}</h2><button onClick={() => setEdit(null)}>关闭表单</button></div><form className="stack" onSubmit={save}><label>名称<input name="name" defaultValue={str(form.name)} required /></label>{edit === 'student' ? <label>学生账号<input name="username" required /></label> : <><label>上课时间<input type="date" name="startTime" defaultValue={str(form.start_time).slice(0,10)} required /></label><label>共享范围<select name="shareType" defaultValue={str(form.share_type) || '0'}><option value="0">不共享</option><option value="1">共享</option></select></label><div>适用班级{classes.map(c => <label className="check" key={c.id}><input type="checkbox" name="classIds" value={c.id} defaultChecked={list(form.class_list).some(r => Number(r.id) === c.id && Boolean(r.is_select))} />{c.name}</label>)}</div></>}<button className="primary" disabled={busy}>保存</button></form></section>}
-    {detailRow && <section className="panel"><div className="between"><h2>{name(detailRow) || '记录详情'}</h2><button onClick={() => { setDetailRow(null); setDetail(null); }}>关闭详情</button></div>{tab === 'handouts' && detail != null && <div className="actions"><button onClick={() => { setForm({ ...asRow(detail), id: detailRow.tea_handouts_id ?? detailRow.id }); setEdit('handout'); }}>编辑</button><button disabled={busy} onClick={() => void request('handout-results',{id: detailRow.tea_handouts_id ?? detailRow.id}).then(setDetail)}>查看结果班级</button>{[['handout-recall','撤回讲义'],['handout-delete','删除讲义']].map(([endpoint,label]) => <button key={endpoint} className="danger" disabled={busy} onClick={() => void request(endpoint, {id: detailRow.tea_handouts_id ?? detailRow.id}, '确认' + label + '？').then(v => {if(v!==undefined)void load(pageNo);})}>{label}</button>)}</div>}
+    {edit && (edit === 'student' || edit === 'handout') && <section className="panel"><div className="between"><h2>{edit === 'student' ? '添加学生' : form.id ? '编辑讲义' : '新建讲义'}</h2><button onClick={() => setEdit(null)}>关闭表单</button></div><form className="stack" onSubmit={save}><label>名称<input name="name" defaultValue={str(form.name)} required /></label>{edit === 'student' ? <label>学生账号<input name="username" required /></label> : <><label>上课时间<input type="date" name="startTime" defaultValue={str(form.start_time).slice(0,10)} required /></label><label>共享范围<select name="shareType" defaultValue={str(form.share_type) || '0'}><option value="0">不共享</option><option value="1">共享</option></select></label><div>适用班级{classes.map(c => <label className="check" key={c.id}><input type="checkbox" name="classIds" value={c.id} defaultChecked={list(form.class_list).some(r => Number(r.id) === c.id && Boolean(r.is_select))} />{c.name}</label>)}</div></>}<button className="primary" disabled={busy}>保存</button></form></section>}
+    {edit && ['share','move','publish','send','print'].includes(edit) && <section className="panel"><div className="between"><h2>{name(form) || '资源操作'}</h2><button onClick={() => setEdit(null)}>关闭</button></div>
+      {edit === 'print' && <div className="stack"><p>PDF 由学校原系统生成。生成请求发出后，请在当前面板手动查询状态，再下载文件。</p><div className="actions"><label>包含答案<select id="paper-answer"><option value="0">否</option><option value="1">是</option></select></label><button className="primary" disabled={busy} onClick={async () => {
+        const answer = Number((document.getElementById('paper-answer') as HTMLSelectElement | null)?.value);
+        const preview = await request<Row>('paper-preview', { paperId: form.paperId });
+        if (!preview) return;
+        const result = await request<{ taskId: number }>('paper-pdf-create', { paperId: form.paperId, paperName: field(preview,'name') || name(form), answer }, '确认生成打印 PDF？');
+        if (result) setPaperTask(Number(result.taskId));
+      }}>生成 PDF</button><button disabled={busy || !paperTask} onClick={async () => { const result = await request<Row>('paper-pdf-status', { taskId: paperTask }); if (result) setPaperStatus(result); }}>查询生成状态</button><button disabled={busy || !paperTask || Number(paperStatus?.status) !== 1} onClick={() => void downloadPdf(paperTask, 'handout-print.pdf')}>下载 PDF</button></div>{paperTask > 0 && <p>生成任务 {paperTask} · {field(paperStatus || {}, 'status') === '0' ? '生成中' : field(paperStatus || {}, 'status') === '1' ? '可下载' : field(paperStatus || {}, 'status') === '2' ? '生成失败' : '待查询'}</p>}</div>}
+      {edit === 'share' && <form className="stack" onSubmit={e => { e.preventDefault(); const teacherIds = new FormData(e.currentTarget).getAll('teacherIds').map(Number); const isResource = tab === 'resource-plaza'; void request(isResource ? 'resource-share' : tab === 'handouts' ? 'handout-share' : 'object-share', { id: isResource ? form.resource_id : Number(form.tea_handouts_id ?? objectId(form)), type: isResource ? kind === 1 ? 2 : 1 : undefined, objectType: tab === 'tasks' ? 4 : tab === 'exams' ? 5 : undefined, teacherIds }, '确认分享给选中的老师？').then(v => {if(v!==undefined){setEdit(null);setNotice('分享已提交。');void load(pageNo);}}); }}><p>选择分享对象</p>{!teachers.length && <p className="empty">暂无可用教师。</p>}{teachers.map(t => <label className="check" key={t.id}><input type="checkbox" name="teacherIds" value={t.id}/>{t.name}</label>)}<button className="primary" disabled={busy || !teachers.length}>确认分享</button></form>}
+      {edit === 'publish' && <form className="stack" onSubmit={e => { e.preventDefault(); const sendType = Number(new FormData(e.currentTarget).get('sendType')); void request('object-publish', { id: objectId(form), objectType: tab === 'tasks' ? 1 : 2, sendType }, sendType === 2 ? '确认立即发布？' : '确认发布？').then(v => {if(v!==undefined){setEdit(null);setNotice('发布请求已提交。');void load(pageNo);}}); }}><label>发布方式<select name="sendType"><option value="2">立即发布</option><option value="1">按已设置时间发布</option></select></label><button className="primary" disabled={busy}>发布</button></form>}
+      {edit === 'move' && <form className="stack" onSubmit={e => tab === 'handouts' ? void moveHandout(e, Number(new FormData(e.currentTarget).get('copyMode'))) : (e.preventDefault(), void request('object-move', { id: objectId(form), objectType: tab === 'tasks' ? 2 : 3, catalogIds: [Number(new FormData(e.currentTarget).get('catalogId'))] }, '确认移动所选' + (tab === 'tasks' ? '作业' : '考试') + '？').then(v => {if(v!==undefined){setEdit(null);setNotice('移动请求已提交。');void load(pageNo);}}))}><label>目标章节<select name="catalogId" required defaultValue=""><option value="">请选择章节</option>{chapters.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}</select></label>{tab === 'handouts' && <label>操作<select name="copyMode" defaultValue="1"><option value="1">移动到这里</option><option value="2">复制到这里</option></select></label>}<button className="primary" disabled={busy || !chapters.length}>{tab === 'handouts' ? '执行' : '移动到章节'}</button></form>}
+      {edit === 'send' && <form className="stack" onSubmit={e => { e.preventDefault(); const values = new FormData(e.currentTarget); const target = sendTargets.find(c => str(c.id) === targetClass); if (!target) return; const ids = values.getAll('targetIds').map(Number); const groupList = targetType === 2 ? list(target.groups).filter(v => ids.includes(Number(v.id))) : []; const stuList = targetType === 3 ? list(target.students).filter(v => ids.includes(Number(v.id))) : []; if (targetType !== 1 && !ids.length) { setErr('请选择至少一个发送对象'); return; } const classList = [{ ...target, group_list: groupList, stu_list: stuList }]; void request('handout-send', { id: Number(form.tea_handouts_id ?? form.id), sendType: targetType, classList }, '确认向目标学生下发该讲义？').then(v => {if(v!==undefined){setEdit(null);setNotice('讲义已下发。');void load(pageNo);}}); }}><label>发送范围<select value={targetType} onChange={e => {setTargetType(Number(e.target.value));setTargetClass('');}}><option value="1">整个班级</option><option value="2">指定小组</option><option value="3">指定学生</option></select></label><label>接收班级<select value={targetClass} onChange={e => setTargetClass(e.target.value)} required><option value="">请选择班级</option>{sendTargets.map(c => <option key={str(c.id)} value={str(c.id)}>{field(c,'name')}</option>)}</select></label>{targetType !== 1 && list(sendTargets.find(c => str(c.id) === targetClass)?.[targetType === 2 ? 'groups' : 'students']).map((v,i) => <label className="check" key={i}><input type="checkbox" name="targetIds" value={str(v.id)} defaultChecked/>{field(v,'name')}</label>)}<button className="primary" disabled={busy || !targetClass}>确认下发</button></form>}
+    </section>}
+    {detailRow && <section className="panel"><div className="between"><h2>{name(detailRow) || '记录详情'}</h2><button onClick={() => { setDetailRow(null); setDetail(null); }}>关闭详情</button></div>{tab === 'handouts' && detail != null && <div className="actions"><button onClick={() => { setForm({ ...asRow(detail), id: detailRow.tea_handouts_id ?? detailRow.id }); setEdit('handout'); }}>编辑</button><button disabled={busy} onClick={() => void request('handout-results',{id: detailRow.tea_handouts_id ?? detailRow.id}).then(setDetail)}>查看结果班级</button><button disabled={busy} onClick={() => void openSend(detailRow)}>下发</button><button disabled={busy} onClick={() => void openMove(detailRow)}>复制/移动</button><button disabled={busy} onClick={() => void openTeachers(detailRow,'share')}>分享</button>{[['handout-recall','撤回讲义'],['handout-delete','删除讲义']].map(([endpoint,label]) => <button key={endpoint} className="danger" disabled={busy} onClick={() => void request(endpoint, {id: detailRow.tea_handouts_id ?? detailRow.id}, '确认' + label + '？').then(v => {if(v!==undefined)void load(pageNo);})}>{label}</button>)}</div>}
+    {tab === 'resource-plaza' && detail != null && isLink(str(asRow(asRow(detail).row).preview)) && <div className="actions"><a className="button" href={str(asRow(asRow(detail).row).preview)} target="_blank" rel="noopener noreferrer">打开原文件</a></div>}
     {tab === 'evaluation' && <button disabled={busy || !detail} onClick={() => void exportEvaluation('detail')}>导出明细</button>}
     {tab === 'assistants' ? <AssistantView key={str(detailRow.id)} client={client} assistant={detailRow} onExpired={onExpired} /> : <Data data={detail} />}</section>}
   </>;

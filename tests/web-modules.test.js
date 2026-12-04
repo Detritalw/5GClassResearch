@@ -1,0 +1,104 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { modules } = require('../web/modules');
+
+function fixture() {
+  const calls = [];
+  const features = {
+    handoutResourceMeta: { count: 1, curPage: 1, numPages: 1 },
+    resourceRows: [{ resource_id: 81, resource_type: 2, name: '资源样本', origin_file_url: 'https://file.example.invalid/a.pptx?signature=private#page=2', is_collection: 0, opt_type: 2 }],
+    async loadHandoutResources(input) { calls.push(['resources', input]); return this.resourceRows; },
+    async loadResourcePlazaDetail(row) { calls.push(['detail', row]); return [{ name: '资源样本' }]; },
+    async loadResourceSource(id, type) { calls.push(['source', id, type]); return [{ type: 'school' }]; },
+    async toggleResourceCollection(row) { calls.push(['collect', row]); return { ok: true }; },
+    async removeResource(row) { calls.push(['remove', row]); return { ok: true }; },
+    async shareHandout(input) { calls.push(['share', input]); return { ok: true }; },
+    async loadShareTeachers() { return [{ id: 2, name: '高二', teachers: [{ id: 11, name: '张老师' }] }]; },
+    async loadHandoutSendTargets() { return [{ id: 20, name: '一班', groups: [], students: [] }]; },
+    async sendHandout(input) { calls.push(['send', input]); return { ok: true }; },
+    async copyHandout(input) { calls.push(['copy', input]); return { ok: true }; },
+    async loadBooks() { return [{ id: 3, name: '教材' }]; },
+    async loadBookCatalog(bookId) { calls.push(['chapters', bookId]); return [{ id: 7, name: '第一章' }]; },
+    async loadTasks() { return [{ id: 42, name: '作业' }]; },
+    async loadExams() { return [{ id: 43, name: '考试' }]; },
+    taskMeta: { numPages: 1 }, examMeta: { numPages: 1 },
+    async loadTaskDetail(input) { calls.push(['task-detail', input]); return { id: 42 }; },
+    async loadExamDetail(value) { calls.push(['exam-detail', value]); return { id: 43 }; },
+    async loadExamPublishInfo(value) { calls.push(['exam-publish-info', value]); return { name: '考试' }; },
+    async publishObject(input) { calls.push(['publish', input]); return { ok: true }; },
+    async urgeTask(input) { calls.push(['urge', input]); return { ok: true }; },
+    async deleteTask(input) { calls.push(['delete-task', input]); return { ok: true }; },
+    async deleteExam(input) { calls.push(['delete-exam', input]); return { ok: true }; },
+    async moveObject(input) { calls.push(['move', input]); return { ok: true }; },
+    async loadObjectResultClasses(input) { calls.push(['result-classes', input]); return [{ id: 20 }]; },
+    async loadPrintablePaper(paperId) { calls.push(['paper-preview', paperId]); return { paperId, name: '打印讲义', groups: [] }; },
+    async createPrintablePaperPdf(input) { calls.push(['paper-create', input]); return 991; },
+    async loadPrintablePaperPdfStatusByTask(taskId) { calls.push(['paper-status', taskId]); return { taskId, status: 1, downloadUrl: 'https://file.5gzhike.com/papers/991.pdf' }; },
+    async loadPrintablePaperPdfStatus(taskId) { calls.push(['paper-status-raw', taskId]); return { taskId, status: 1, downloadUrl: 'https://file.5gzhike.com/papers/991.pdf' }; },
+    async downloadTaskPaperPdf(url, filePath) { calls.push(['paper-download', url]); require('node:fs').writeFileSync(filePath, '%PDF-test'); return { filePath }; },
+  };
+  return { account: { features }, calls, features };
+}
+
+test('resource web workflows bind selected row to verified actions and strip signed download queries', async () => {
+  const f = fixture();
+  const list = await modules['resource-plaza'].run(f.account, { type: 2, page: 1 });
+  assert.equal(list.rows[0].preview, 'https://file.example.invalid/a.pptx');
+  const detail = await modules['resource-detail'].run(f.account, { id: 81, type: 2, startDate: '', endDate: '', keyword: '' });
+  assert.deepEqual(detail.source, [{ type: 'school' }]);
+  await modules['resource-collect'].run(f.account, { id: 81, type: 2, startDate: '', endDate: '', keyword: '' });
+  await modules['resource-remove'].run(f.account, { id: 81, type: 2, startDate: '', endDate: '', keyword: '' });
+  await modules['resource-share'].run(f.account, { id: 81, type: 2, teacherIds: [11], startDate: '', endDate: '', keyword: '' });
+  assert.deepEqual(f.calls.filter(c => c[0] === 'share'), [['share', { resourceId: 81, objectType: 2, teacherIds: [11], allowResourceType: true }]]);
+  assert.equal(f.calls.some(c => c[0] === 'collect'), true);
+  assert.equal(f.calls.some(c => c[0] === 'remove'), true);
+  await assert.rejects(modules['resource-detail'].run(f.account, { id: 999, type: 2 }), /列表已变化/);
+  f.features.resourceRows = [];
+  await assert.rejects(modules['resource-detail'].run(f.account, { id: 81, type: 2 }), /列表已变化/);
+});
+
+test('handout delivery, copy, sharing, and catalog workflows use id-only payloads', async () => {
+  const f = fixture();
+  assert.equal((await modules['share-teachers'].run(f.account, {})).length, 1);
+  assert.equal((await modules['handout-send-targets'].run(f.account, {})).length, 1);
+  await modules['handout-send'].run(f.account, { id: 55, sendType: 3, classList: [{ id: 20, stu_list: [{ id: 1 }] }] });
+  await modules['handout-copy'].run(f.account, { id: 55, copyMode: 2, catalogId: 7 });
+  await modules['handout-share'].run(f.account, { id: 55, teacherIds: [11] });
+  assert.deepEqual(f.calls.find(c => c[0] === 'send')[1], { teaHandoutsId: 55, sendType: 3, classList: [{ id: 20, stu_list: [{ id: 1 }] }] });
+  assert.deepEqual(f.calls.find(c => c[0] === 'copy')[1], { teaHandoutsId: 55, catalogId: 7, type: 2 });
+  assert.deepEqual(f.calls.find(c => c[0] === 'share')[1], { resourceId: 55, objectType: 3, teacherIds: [11] });
+  assert.deepEqual(await modules['catalog-books'].run(f.account, {}), [{ id: 3, name: '教材' }]);
+  assert.deepEqual(await modules['catalog-chapters'].run(f.account, { bookId: 3 }), [{ id: 7, name: '第一章' }]);
+});
+
+test('task and exam detail and mutations use their separate object type mapping', async () => {
+  const f = fixture();
+  assert.deepEqual(await modules['task-detail'].run(f.account, { id: 42, classId: 20 }), { id: 42 });
+  assert.deepEqual(await modules['exam-detail'].run(f.account, { id: 43 }), { id: 43 });
+  assert.deepEqual(await modules['exam-publish-info'].run(f.account, { id: 43 }), { name: '考试' });
+  await modules['object-publish'].run(f.account, { id: 42, objectType: 1, sendType: 2 });
+  await modules['object-publish'].run(f.account, { id: 43, objectType: 2, sendType: 1 });
+  await modules['task-urge'].run(f.account, { id: 42, classId: 20, name: '作业', taskType: 1 });
+  await modules['object-delete'].run(f.account, { id: 42, objectType: 1, classId: 20, clsIds: [20] });
+  await modules['object-delete'].run(f.account, { id: 43, objectType: 2, classId: 0 });
+  await modules['object-move'].run(f.account, { id: 42, objectType: 2, catalogIds: [7] });
+  await modules['object-share'].run(f.account, { id: 43, objectType: 5, teacherIds: [11] });
+  await modules['object-result-classes'].run(f.account, { id: 42, objectType: 1 });
+  assert.deepEqual(f.calls.filter(c => c[0] === 'publish').map(c => c[1]), [
+    { objectId: 42, objectType: 1, sendType: 2 }, { objectId: 43, objectType: 2, sendType: 1 },
+  ]);
+  assert.deepEqual(f.calls.find(c => c[0] === 'delete-exam')[1], { examId: 43, classId: 0 });
+  assert.deepEqual(f.calls.find(c => c[0] === 'share' && c[1].objectType === 5)[1], { resourceId: 43, objectType: 5, teacherIds: [11] });
+});
+
+test('printable paper PDF workflow exposes preview, confirmed create, status and download', async () => {
+  const f = fixture();
+  assert.deepEqual(await modules['paper-preview'].run(f.account, { paperId: 880 }), { paperId: 880, name: '打印讲义', groups: [] });
+  assert.deepEqual(await modules['paper-pdf-create'].run(f.account, { paperId: 880, paperName: '打印讲义', answer: 1 }), { taskId: 991 });
+  assert.deepEqual(await modules['paper-pdf-status'].run(f.account, { taskId: 991 }), { taskId: 991, status: 1, downloadUrl: 'https://file.5gzhike.com/papers/991.pdf' });
+  const download = await modules['paper-pdf-download'].run(f.account, { taskId: 991 });
+  assert.equal(download.name, 'paper.pdf');
+  assert.equal(Buffer.from(download.bytes).toString(), '%PDF-test');
+  assert.deepEqual(f.calls.find(c => c[0] === 'paper-create')[1], { paperId: 880, paperName: '打印讲义', answer: 1 });
+});

@@ -17,6 +17,13 @@ const word = (value, length = 100) => typeof value === 'string' ? value.trim().s
 const read = run => ({ run });
 const write = (lock, run) => ({ write: true, lock, run });
 const rows = (list, meta) => ({ rows: list, meta });
+const safeResourceLink = value => {
+  const url = parseSafeExternalUrl(value);
+  if (!url || url.username || url.password) return '';
+  url.search = '';
+  url.hash = '';
+  return url.href;
+};
 const canDeleteRecording = r => [0, 3, 4].includes(Number(r.upload_status)) || Number(r.upload_status) === 2 && (Number(r.transcode_status) === 4 || Number(r.transcode_status) === 3 && Number(r.is_reviewed) !== 1);
 
 async function recordingRows(a, b) {
@@ -89,10 +96,71 @@ const modules = {
   'handout-delete': write('handouts', (a, b) => a.features.deleteHandout(id(b.id))),
   'handout-recall': write('handouts', (a, b) => a.features.recallHandout(id(b.id))),
   'handout-results': read((a, b) => b.classId ? a.features.loadHandoutResults({ teaHandoutsId: id(b.id), classId: id(b.classId) }) : a.features.loadHandoutResultClasses(id(b.id))),
-  'resource-plaza': read(async (a, b) => rows(await a.features.loadHandoutResources({ resourceType: Number(b.type) || 2, curPage: page(b.page), keyword: word(b.keyword), fromPlatform: Number(b.platform) || 2 }), a.features.handoutResourceMeta)),
+  'handout-send-targets': read(a => a.features.loadHandoutSendTargets()),
+  'handout-send': write('handouts', (a, b) => a.features.sendHandout({ teaHandoutsId: id(b.id), sendType: Number(b.sendType), classList: items(b.classList) })),
+  'handout-copy': write('handouts', (a, b) => a.features.copyHandout({ teaHandoutsId: id(b.id), catalogId: id(b.catalogId), type: Number(b.copyMode) })),
+  'handout-share': write('handouts', (a, b) => a.features.shareHandout({ resourceId: id(b.id), objectType: 3, teacherIds: items(b.teacherIds).map(id) })),
+  'paper-preview': read((a, b) => a.features.loadPrintablePaper(id(b.paperId))),
+  'paper-pdf-create': write('paper-pdf', async (a, b) => {
+    const taskId = await a.features.createPrintablePaperPdf({ paperId: id(b.paperId), paperName: word(b.paperName, 80), answer: Number(b.answer) });
+    return { taskId };
+  }),
+  'paper-pdf-status': read((a, b) => a.features.loadPrintablePaperPdfStatusByTask(id(b.taskId))),
+  'paper-pdf-download': read(async (a, b) => {
+    const status = await a.features.loadPrintablePaperPdfStatus(id(b.taskId));
+    if (status.status !== 1) throw new ApiError(status.status === 0 ? 'PDF 正在生成，请稍后查询' : 'PDF 生成失败');
+    return tempFile('paper.pdf', async filePath => {
+      await a.features.downloadTaskPaperPdf(status.downloadUrl, filePath);
+      return { bytes: await readFile(filePath), name: 'paper.pdf', type: 'application/pdf' };
+    });
+  }),
+  'resource-plaza': read(async (a, b) => rows((await a.features.loadHandoutResources({ resourceType: Number(b.type) || 2, curPage: page(b.page), keyword: word(b.keyword), fromPlatform: Number(b.platform) || 2 })).map(r => ({ ...r, preview: safeResourceLink(r.origin_file_url || r.file_url || r.preview_url) })), a.features.handoutResourceMeta)),
+  'resource-detail': read(async (a, b) => {
+    const result = await modules['resource-plaza'].run(a, b);
+    const row = result.rows.find(r => Number(r.resource_id) === id(b.id) && Number(r.resource_type) === (Number(b.type) || 2));
+    if (!row) throw new ApiError('资源列表已变化，请重新查询');
+    const [detail, source] = await Promise.allSettled([
+      a.features.loadResourcePlazaDetail(row),
+      a.features.loadResourceSource(row.resource_id, row.resource_type),
+    ]);
+    if (detail.status === 'rejected') throw detail.reason;
+    return { row, detail: detail.value, source: source.status === 'fulfilled' ? source.value : [] };
+  }),
+  'resource-collect': write('resources', async (a, b) => {
+    const result = await modules['resource-plaza'].run(a, b);
+    const row = result.rows.find(r => Number(r.resource_id) === id(b.id) && Number(r.resource_type) === (Number(b.type) || 2));
+    if (!row) throw new ApiError('资源列表已变化，请重新查询');
+    return a.features.toggleResourceCollection(row);
+  }),
+  'resource-remove': write('resources', async (a, b) => {
+    const result = await modules['resource-plaza'].run(a, b);
+    const row = result.rows.find(r => Number(r.resource_id) === id(b.id) && Number(r.resource_type) === (Number(b.type) || 2));
+    if (!row) throw new ApiError('资源列表已变化，请重新查询');
+    return a.features.removeResource(row);
+  }),
+  'resource-share': write('resources', async (a, b) => {
+    const result = await modules['resource-plaza'].run(a, b);
+    const row = result.rows.find(r => Number(r.resource_id) === id(b.id) && Number(r.resource_type) === (Number(b.type) || 2));
+    if (!row) throw new ApiError('资源列表已变化，请重新查询');
+    return a.features.shareHandout({ resourceId: row.resource_id, objectType: row.resource_type, teacherIds: items(b.teacherIds).map(id), allowResourceType: true });
+  }),
+  'share-teachers': read(a => a.features.loadShareTeachers()),
   'resource-external': read((a, b) => a.features.loadExternalResources({ resourceType: Number(b.type) || 1, curPage: page(b.page), keyword: word(b.keyword) })),
   tasks: read(async (a, b) => rows(await a.features.loadTasks({ curPage: page(b.page), publishStatus: Number(b.status ?? 3) }), a.features.taskMeta)),
   exams: read(async (a, b) => rows(await a.features.loadExams({ curPage: page(b.page), keyword: word(b.keyword), classIds: b.classId ? [id(b.classId)] : [] }), a.features.examMeta)),
+  'task-detail': read((a, b) => a.features.loadTaskDetail({ taskId: id(b.id), classId: Number(b.classId) || 0 })),
+  'exam-detail': read((a, b) => a.features.loadExamDetail(id(b.id))),
+  'exam-publish-info': read((a, b) => a.features.loadExamPublishInfo(id(b.id))),
+  'object-publish': write('objects', (a, b) => a.features.publishObject({ objectId: id(b.id), objectType: Number(b.objectType), sendType: Number(b.sendType) })),
+  'task-urge': write('objects', (a, b) => a.features.urgeTask({ taskId: id(b.id), classId: id(b.classId), taskName: word(b.name, 100), taskType: Number(b.taskType) || 1 })),
+  'object-delete': write('objects', (a, b) => Number(b.objectType) === 1
+    ? a.features.deleteTask({ taskId: id(b.id), classId: Number(b.classId) || 0, clsIds: items(b.clsIds).map(id) })
+    : a.features.deleteExam({ examId: id(b.id), classId: Number(b.classId) || 0 })),
+  'object-move': write('objects', (a, b) => a.features.moveObject({ objectId: id(b.id), objectType: Number(b.objectType), catalogIds: items(b.catalogIds).map(id) })),
+  'object-share': write('objects', (a, b) => a.features.shareHandout({ resourceId: id(b.id), objectType: Number(b.objectType), teacherIds: items(b.teacherIds).map(id) })),
+  'object-result-classes': read((a, b) => a.features.loadObjectResultClasses({ objectId: id(b.id), objectType: Number(b.objectType) })),
+  'catalog-books': read(a => a.features.loadBooks()),
+  'catalog-chapters': read((a, b) => a.features.loadBookCatalog(id(b.bookId))),
   'current-exams': read(async (a, b) => { const result = await a.features.loadCurrentExamList({ page: page(b.page) }); a.examRows = result.rows; return result; }),
   'current-exam-subjects': read(async (a, b) => {
     const result = await a.features.loadCurrentExamList({ page: page(b.page) });
