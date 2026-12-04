@@ -146,9 +146,12 @@ test('recorded upload validates the file, streams slices and completes through t
   assert.deepEqual(createCall, { title: '公开课', gradeId: 7, subjectId: 3, courseType: 2, teachingConcept: '思路', originalFilename: 'lesson.mp4', originalFileSize: 132, duration: 125, fileLastModified: 1700000000000 });
   assert.equal(oss.filter(item => item.method === 'PUT').length, 2);
   assert.ok(calls.some(call => call.path === '/tea/recorded-course/video/upload/status/' && call.body.status === 2));
+  const accountDir = path.join(baseDir, fs.readdirSync(baseDir)[0]);
+  // 完成事件的临时目录清理是异步的，轮询等待而不是立即断言。
+  await until(() => fs.existsSync(path.join(accountDir, prepared.uploadId)), value => value === false, 'temporary video removal');
+  assert.equal(fs.readdirSync(accountDir).includes(prepared.uploadId), false, 'temporary video directory is removed');
   assert.equal(fs.existsSync(path.join(baseDir, prepared.uploadId)), false, 'temporary video is removed after completion');
   assert.equal(fs.readdirSync(baseDir).length, 1, 'persisted task file remains until explicit cleanup; no temp files remain');
-  assert.equal(fs.readdirSync(path.join(baseDir, fs.readdirSync(baseDir)[0])).includes(prepared.uploadId), false, 'temporary video directory is removed');
 });
 
 test('recorded upload pauses, survives a restart and resumes from the checkpoint, then cancels cleanly', async t => {
