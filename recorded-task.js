@@ -51,6 +51,8 @@ class RecordedUploadTask {
     this.lastStatusSync = 0;
     this.statusSyncPromise = Promise.resolve();
     this.cancelPromise = null;
+    this.persistQueue = null;
+    this.persistSeq = 0;
   }
 
   async load() {
@@ -78,12 +80,24 @@ class RecordedUploadTask {
   async persist() {
     const task = this.task;
     if (!task || !RESUMABLE.includes(Number(task.status))) { await this.clear(); return; }
-    await fs.mkdir(path.dirname(this.stateFile), { recursive: true, mode: 0o700 });
-    await fs.writeFile(this.stateFile, `${JSON.stringify(task, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    const snapshot = `${JSON.stringify(task, null, 2)}\n`;
+    // 串行写入，并用唯一临时文件做原子替换：读者不会看到半截 JSON，崩溃时保留上一份完整断点。
+    const write = async () => {
+      await fs.mkdir(path.dirname(this.stateFile), { recursive: true, mode: 0o700 });
+      const temp = `${this.stateFile}.${process.pid}.${++this.persistSeq}.tmp`;
+      await fs.writeFile(temp, snapshot, { encoding: 'utf8', mode: 0o600 });
+      await fs.rename(temp, this.stateFile);
+    };
+    const queued = (this.persistQueue || Promise.resolve()).then(write);
+    this.persistQueue = queued.catch(() => {});
+    return queued;
   }
 
   async clear() {
-    try { await fs.rm(this.stateFile, { force: true }); } catch { /* 清理失败不影响上传结果 */ }
+    // 与持久化共用队列，避免已排队的写入在清理之后重新创建状态文件。
+    const queued = (this.persistQueue || Promise.resolve()).then(() => fs.rm(this.stateFile, { force: true })).catch(() => {});
+    this.persistQueue = queued;
+    return queued;
   }
 
   subscribe(listener) {
