@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [ 20, 22 ]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - name: Web build
+        run: npm run web:build
+      - name: Syntax checks
+        run: node --check features.js && node --check tui.js && node --check web/server.js && node --check web/current-exam.js && node --check web/handout-results.js && node --check web/push.js && node --check web/uploads.js && node --check web/ai.js
+      - name: Full test suite
+        run: npm test
