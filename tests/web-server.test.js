@@ -72,6 +72,7 @@ function upstream({ existingSheet = null, mutateSheet = null } = {}) {
       case '/tea/test/v2/handout/result/knowledge/detail/': data = { k_list: [{ k_name: '知识点', right_percent: 70, q_list: [{ q_no: 1, right_percent: 80 }] }] }; break;
       case '/tea/test/v2/handout/graph/area/': data = { rate_list: [{ name: '0-60', num: 2, rate: 50 }, { name: '60-100', num: 2, rate: 50 }] }; break;
       case '/tea/test/teaching/user/current/catalog/': data = { id: 91, book_id: 91, book_name: '数学七年级上册', subject_id: 2, grade_id: 7 }; break;
+      case '/public/get_oss_token/': data = {}; break;
       case '/rs/get_book_knowledge_score/': data = { k_list: [
         { id: 11, name: '第一单元', level: 1, type: 0, score_list: [{ class_id: 20, score: 82 }, { class_id: 21, score: '' }, { score: 82 }] },
         { id: 111, name: '有理数', level: 2, type: 1, score_list: [{ class_id: 20, score: 95 }, { class_id: 21, score: '' }, { score: 95 }] },
@@ -689,4 +690,42 @@ test('recorded upload streams slices through an authenticated chunk route and co
   assert.deepEqual(fs.readdirSync(uploadDir).length, 1, 'only the persisted task directory remains');
   const anonymous = await fetch(base + '/api/upload/recorded/' + uploadId + '/0', { method: 'PUT', headers: { Origin: base }, body: Buffer.alloc(1) });
   assert.equal(anonymous.status, 401);
+});
+
+test('assistant attachment chunks require the current account, same origin and confirmation', async t => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fiveg-web-server-ai-'));
+  t.after(() => fs.rmSync(uploadDir, { recursive: true, force: true }));
+  const f = upstream();
+  const base = await listen(t, { fetchImpl: f.fetchImpl, uploadDir });
+  const { cookie, session } = await login(base);
+  const account = { 'X-Classroom-Account': session.account.id };
+  const headers = { ...account, 'X-Classroom-Confirm': 'yes', 'X-Classroom-Revision': String(session.revision) };
+  const prepared = await request(base, '/api/workbench/assistant-attachment-prepare', { method: 'POST', cookie, headers, body: { fileName: '课件.pdf', size: 8 } });
+  assert.equal(prepared.response.status, 200, JSON.stringify(prepared.data));
+  const uploadId = prepared.data.uploadId;
+  const put = (extra = {}, bytes = Buffer.alloc(8)) => fetch(base + '/api/upload/assistant/' + uploadId + '/0', {
+    method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', Origin: base, Cookie: cookie, ...headers, ...extra }, body: bytes,
+  });
+  const anonymous = await fetch(base + '/api/upload/assistant/' + uploadId + '/0', { method: 'PUT', headers: { Origin: base }, body: Buffer.alloc(8) });
+  assert.equal(anonymous.status, 401);
+  const crossSite = await put({ Origin: 'https://attacker.invalid' });
+  assert.equal(crossSite.status, 403);
+  const unconfirmed = await put({ 'X-Classroom-Confirm': '' });
+  assert.equal(unconfirmed.status, 409);
+  const staleAccount = await put({ 'X-Classroom-Account': '99:99' });
+  assert.equal(staleAccount.status, 409);
+  const accepted = await put();
+  assert.equal(accepted.status, 200, await accepted.text());
+  let listed;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    listed = await request(base, '/api/workbench/assistant-attachment-status', { method: 'POST', cookie, headers: account, body: {} });
+    if (listed.data.attachments[0]?.state !== 'uploading' && listed.data.attachments[0]?.state !== 'receiving') break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal(listed.data.attachments.length, 1);
+  assert.equal(listed.data.attachments[0].name, '课件.pdf');
+  assert.equal(['uncertain', 'failed'].includes(listed.data.attachments[0].state), true, JSON.stringify(listed.data));
+  const removed = await request(base, '/api/workbench/assistant-attachment-remove', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Revision': listed.response.headers.get('x-classroom-revision') }, body: { uploadId } });
+  assert.equal(removed.response.status, 200, JSON.stringify(removed.data));
 });

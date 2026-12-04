@@ -14,9 +14,12 @@ async function beginAssistant(a, input) {
   const chatId = input.chatId ? id(input.chatId) : 0;
   const history = chatId ? await a.features.loadAssistantHistoryMessages(chatId) : [];
   const previous = [...history].reverse().find(h => h.previous_response_id);
-  const bookInfo = BOOK_ASSISTANT_IDS.has(assistantId) ? [...history].reverse().find(h => h.extra_info?.book_info)?.extra_info.book_info : null;
-  if (BOOK_ASSISTANT_IDS.has(assistantId) && !bookInfo) throw new ApiError('此教辅助手需要教材上下文，请选择已有教材会话');
-  return { assistantId, bookInfo, chatId, previousResponseId: previous?.previous_response_id || '', content: input.content.trim(), deep: input.deep === true, webSearch: input.webSearch === true };
+  let resources = [], attachedBook = null;
+  if (a.aiAttachments) ({ resources, bookInfo: attachedBook } = a.aiAttachments(input.resourceIds, input.contextToken));
+  const historyBook = BOOK_ASSISTANT_IDS.has(assistantId) ? [...history].reverse().find(h => h.extra_info?.book_info)?.extra_info.book_info : null;
+  const bookInfo = attachedBook || historyBook || null;
+  if (BOOK_ASSISTANT_IDS.has(assistantId) && !bookInfo) throw new ApiError('此教辅助手需要教材上下文，请选择教材章节或已有教材会话');
+  return { assistantId, bookInfo, resources, chatId, previousResponseId: previous?.previous_response_id || '', content: input.content.trim(), deep: input.deep === true, webSearch: input.webSearch === true };
 }
 
 async function streamAssistant(a, input, res) {

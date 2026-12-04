@@ -6,7 +6,7 @@ const TABS = {
   resources: [['handouts','讲义'],['resource-plaza','资源广场'],['resource-external','外部资源'],['paper-tasks','试卷解析']],
   exams: [['tasks','作业'],['exams','考试'],['current-exams','新版考务'],['current-exam-papers','组卷任务'],['current-exam-marking','阅卷任务'],['current-exam-venues','考场方案']],
   analysis: [['lessons','课堂分析'],['study-wrong','错题管理'],['study-options','历年学情选项'],['study-classes','学情班级']],
-  push: [['push-create','创建推送'],['push-history','推送记录']], ai: [['assistants','助手目录'],['plans','教案模板']], notices: [['notices','站内通知']], recorded: [['recordings','课堂录播']], settings: [['permissions','学校权限']], catalog: [['catalog','接口处置目录']],
+  push: [['push-create','创建推送'],['push-history','推送记录']], ai: [['assistants','助手目录'],['ai-plans','教案模板'],['ai-reports','学情报告']], notices: [['notices','站内通知']], recorded: [['recordings','课堂录播']], settings: [['permissions','学校权限']], catalog: [['catalog','接口处置目录']],
 };
 
 function tabsForPage(page) {

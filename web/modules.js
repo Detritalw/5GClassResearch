@@ -3,6 +3,7 @@
 const { ApiError, catalogTreatment } = require('../api');
 const { id, items } = require('./classroom');
 const { parseSafeExternalUrl } = require('../safe-url');
+const { BOOK_ASSISTANT_IDS } = require('../ai-stream');
 const { entries } = require('../api-catalog.json');
 const { mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
 const { join } = require('node:path');
@@ -377,7 +378,7 @@ const modules = {
   'study-options': read(a => a.features.loadStudyHistoryOptions()),
   'study-classes': read(a => a.features.loadStudyClasses()),
   'study-wrong': read((a, b) => a.features.loadLegacyStudyWrong({ subjectId: id(b.subjectId), classId: id(b.classId), beginDate: word(b.startDate), endDate: word(b.endDate), curPage: page(b.page) })),
-  assistants: read(async a => (await a.features.loadAssistantGroups()).flatMap(group => group.assistant_list.map(item => ({ ...item, id: item.assistant_id, name: item.assistant_name, group: group.group_name, link: parseSafeExternalUrl(item.link)?.href || '' })))),
+  assistants: read(async a => (await a.features.loadAssistantGroups()).flatMap(group => group.assistant_list.map(item => ({ ...item, id: item.assistant_id, name: item.assistant_name, group: group.group_name, link: parseSafeExternalUrl(item.link)?.href || '', bookContext: BOOK_ASSISTANT_IDS.has(Number(item.assistant_id)) })))),
   'assistant-history': read(async (a, b) => {
     const rows = await a.features.loadAssistantHistory({ assistantId: id(b.id), cursor: Number(b.cursor) || 0, title: word(b.keyword) });
     return { rows, more: a.features.assistantHistoryHasMore };

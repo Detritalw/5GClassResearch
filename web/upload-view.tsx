@@ -7,7 +7,7 @@ const MATERIAL_TYPES: [number, string][] = [[1, '微课'], [2, '影音'], [3, '�
 const megabytes = (bytes: number) => (bytes / 1024 / 1024).toFixed(1) + ' MB';
 
 // Sends the file in slices; only a transport interruption is retried, and only for the slice that failed.
-async function sendFile(client: Client, path: (offset: number) => string, file: File, onProgress: (percent: number) => void) {
+export async function sendFile(client: Client, path: (offset: number) => string, file: File, onProgress: (percent: number) => void) {
   for (let offset = 0; offset < file.size; offset += CHUNK) {
     const length = Math.min(CHUNK, file.size - offset);
     for (let attempt = 0; ; attempt += 1) {

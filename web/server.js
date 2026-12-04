@@ -17,6 +17,7 @@ const { currentExamModules } = require('./current-exam');
 const { handoutResultModules, answerAttachmentUrl } = require('./handout-results');
 const { pushModules } = require('./push');
 const { uploadManager } = require('./uploads');
+const { aiModules } = require('./ai');
 const { beginAssistant, streamAssistant } = require('./assistant');
 
 const assets = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8', true]], ['/app.css', ['app.css', 'text/css; charset=utf-8']], ['/blora.css', ['blora.css', 'text/css; charset=utf-8']], ['/pdf.worker.mjs', ['pdf.worker.mjs', 'text/javascript; charset=utf-8', true]]]);
@@ -105,8 +106,10 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
   const browsers = new Map(), teachers = new Map(), sms = new Map();
   const exams = currentExamModules();
   const push = pushModules();
-  const uploads = uploadManager({ baseDir: uploadDir || process.env.FIVEG_UPLOAD_DIR || join(tmpdir(), 'fiveg-web-uploads') });
-  const workbench = { ...modules, ...handoutResultModules, ...push.modules, ...uploads.modules };
+  const uploadDirResolved = uploadDir || process.env.FIVEG_UPLOAD_DIR || join(tmpdir(), 'fiveg-web-uploads');
+  const uploads = uploadManager({ baseDir: uploadDirResolved });
+  const ai = aiModules({ baseDir: uploadDirResolved, chunkBytes: 8 * 1024 * 1024 });
+  const workbench = { ...modules, ...handoutResultModules, ...push.modules, ...uploads.modules, ...ai.modules };
   const ttl = 12 * 60 * 60 * 1000;
   const sweep = setInterval(() => {
     const now = Date.now();
@@ -235,12 +238,14 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
             exams.clear(input.id);
             push.clear(input.id);
             if (removed) await uploads.clear(removed);
+            if (removed) await ai.clear(removed);
           }
           else if (action === 'leave') {
             const a = s.accounts.get(s.active);
             if (input.remote === true && a && !a.client.expired) { confirm(req, input); await enqueue(a, () => a.features.logoutTeacherSession()); a.client.expired = true; if (desktop) await desktop.accounts.forget(a.key); }
             if (a) exams.clear(a.key);
             if (a) await uploads.clear(a);
+            if (a) await ai.clear(a);
             if (a) push.clear(a.key);
             s.accounts.delete(s.active); s.active = null;
             if (s.desktop) s.desktop.data = { saved: desktop.accounts.list(), prefs: null, storageError: s.storageError || '' };
@@ -267,6 +272,7 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
         if (a.streaming) throw fail(409, '当前账号已有生成中的回复');
         a.streaming = true;
         try {
+          a.aiAttachments = (resourceIds, contextToken) => ai.resolveStreamInput(a, resourceIds, contextToken);
           const prepared = await enqueue(a, () => beginAssistant(a, input));
           if (!res.destroyed && s.accounts.get(s.active) === a && !a.client.expired) await streamAssistant(a, prepared, res);
           else if (!res.destroyed) throw fail(401, '登录已变化，请刷新');
@@ -274,9 +280,10 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
         return;
       }
       if (req.method === 'GET' && /^\/api\/courseware\/[0-9]+\/[0-9]+$/.test(route)) { await download(req, res, a, url); return; }
-      if (req.method === 'PUT' && /^\/api\/upload\/(recorded|material)\/[0-9a-f-]{36}\/\d+(\/\d+)?$/.test(route)) {
+      if (req.method === 'PUT' && /^\/api\/upload\/(recorded|material|assistant)\/[0-9a-f-]{36}\/\d+(\/\d+)?$/.test(route)) {
         if (req.headers['x-classroom-confirm'] !== 'yes') throw fail(409, '请确认后再提交');
         const [, , , kind, uploadId, first, second] = route.split('/');
+        if (kind === 'assistant') return json(res, await ai.receive(req, a, uploadId, first));
         return json(res, await uploads.receive(a, req, kind, uploadId, first, second));
       }
       if (req.method === 'GET' && /^\/api\/handout-answer\/[0-9]+\/[0-9]+\/[0-9]+\/[0-9]+\/[0-9]+$/.test(route)) { await handoutAnswer(req, res, a, url); return; }
