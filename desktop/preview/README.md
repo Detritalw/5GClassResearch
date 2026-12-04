@@ -36,7 +36,7 @@
 | `themes/skins/liquid/liquid.css` | `e0a0213e5d4549782521348963df883d6eb4be6234ad3684be97886e5ae79e89` |
 | `themes/skins/liquid/liquid.js` | 行为层（壁纸 / lens / 水滴）迁移参照 |
 
-> 档案真实路径为 `/data/CrewRouter/BloraDesign3-ARCHIVE`；仓库根已建符号链接 `BloraDesign3-ARCHIVE` 指向它，方便按接手提示词引用。
+> 设计档案 `BloraDesign3-ARCHIVE` 不随本仓库分发；本仓库只保留迁移后的 `web/blora.css`、`web/liquid.ts` 与预览页。
 > 真实客户端侧：`web/blora.css`（令牌）+ `web/app.css`（映射既有 class）+ `web/liquid.ts`（行为）+
 > `web/appearance.tsx`（外观控件），登录页与工作台、放映浮条均已套用晶液；`web/server.js` 的 CSP
 > `style-src` 增加 `'unsafe-inline'` 以支持动态 lens/壁纸内联样式（`script-src` 仍为 `'self'`）。

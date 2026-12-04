@@ -2,7 +2,7 @@
 
 本原型的终端布局、侧栏选中标记、圆角弹窗样式和 Coral 深浅配色，移植自 Blora Agent 自有 TUI，使用 JavaScript 重新实现。
 
-- 原项目：Blora Agent，本地参考路径 `/data/Blora-Agent`。
+- 原项目：Blora Agent（上游档案未包含在本仓库中）。
 - 原作者：Copyright (C) 2026 Blora Agent contributors。
 - 许可证：GNU General Public License v3.0 or later（`GPL-3.0-or-later`）。许可全文见 [LICENSE](LICENSE)。
 - 参考文件：`crates/blora-tui/src/theme.rs`、`crates/blora-tui/src/view.rs`。
