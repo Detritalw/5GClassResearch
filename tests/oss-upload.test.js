@@ -215,7 +215,9 @@ test('material files follow the verified extension mapping, size cap, key layout
     now: 1700000000000,
     clientFactory(options) { calls.push({ options }); return { async multipartUpload(key, buffer, opts) { calls.push({ key, buffer, opts }); return { name: key, res: { statusCode: 200 } }; } }; },
   });
-  assert.equal(calls[1].key, 'teacher/material/2023/11/15/word/1700000000000_My_handout.pdf');
+  // key 的日期段按本机时区生成（与网页一致），测试按同一规则推导，避免 CI 时区差异。
+  const materialDate = new Date(1700000000000).toLocaleDateString('zh-CN');
+  assert.equal(calls[1].key, `teacher/material/${materialDate}/word/1700000000000_My_handout.pdf`);
   assert.equal(item.material_type, 4);
   assert.equal(item.file_url, calls[1].key);
   assert.equal(item.size, 0);
