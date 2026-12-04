@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "main": "main.js",
-  "scripts": { "start": "electron .", "pack:win": "node pack.js" },
-  "devDependencies": { "electron": "^40.0.0", "@electron/packager": "^19.0.0" }
+  "scripts": {
+    "start": "electron .",
+    "pack:win": "node pack.js",
+    "installer": "node installer.js"
+  },
+  "devDependencies": {
+    "@electron/packager": "^19.0.0",
+    "electron": "^40.0.0",
+    "electron-builder": "^26.18.0"
+  }
 }

@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+'use strict';
+// 由 pack.js 的便携目录生成 Windows 安装包（NSIS）和便携 ZIP。
+// 在 Windows 上原生运行；在 Linux 上也能产出，但需要 electron-builder 的 NSIS 工具链。
+const { existsSync, readdirSync } = require('node:fs');
+const { join, resolve } = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const root = resolve(__dirname, '..');
+
+function findApp() {
+  const out = join(__dirname, 'out');
+  if (!existsSync(out)) return null;
+  const name = readdirSync(out).filter(entry => entry.startsWith('5G Classroom-')).sort().at(-1);
+  return name ? join(out, name) : null;
+}
+
+async function main() {
+  let appDir = findApp();
+  if (!appDir) {
+    process.stdout.write('未找到便携目录，先运行 pack.js…\n');
+    execFileSync(process.execPath, [join(__dirname, 'pack.js')], { stdio: 'inherit', cwd: __dirname });
+    appDir = findApp();
+  }
+  if (!appDir) throw new Error('找不到已打包的应用目录，请先运行 npm run pack:win');
+  const { build, Platform, Arch } = require('electron-builder');
+  const pkg = require(join(root, 'package.json'));
+  const artifacts = await build({
+    prepackaged: appDir,
+    projectDir: __dirname,
+    targets: Platform.WINDOWS.createTarget(['nsis', 'zip'], Arch.x64),
+    config: {
+      appId: 'cn.bloret.fivegclassroom',
+      productName: '5G Classroom',
+      copyright: 'Copyright (C) 2026 Detritalw',
+      directories: { output: join(__dirname, 'installer') },
+      win: { signAndEditExecutable: false, icon: join(__dirname, 'icon.ico') },
+      nsis: {
+        oneClick: false,
+        perMachine: false,
+        allowToChangeInstallationDirectory: true,
+        createDesktopShortcut: true,
+        createStartMenuShortcut: true,
+        shortcutName: '5G 高效课堂',
+        installerIcon: join(__dirname, 'icon.ico'),
+        uninstallerIcon: join(__dirname, 'icon.ico'),
+        artifactName: '5G-Classroom-Setup-${version}-${arch}.${ext}',
+      },
+      artifactName: '5G-Classroom-${version}-${arch}.${ext}',
+    },
+  });
+  process.stdout.write(artifacts.join('\n') + '\n');
+}
+
+main().catch(error => { console.error(error && error.message ? error.message : error); process.exitCode = 1; });
