@@ -26,6 +26,9 @@ jobs:
       - name: Package portable app
         run: npm --prefix desktop run pack:win
       - name: Build NSIS installer and portable zip
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: npm --prefix desktop run installer
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
