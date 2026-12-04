@@ -20,7 +20,7 @@ const { uploadManager } = require('./uploads');
 const { aiModules } = require('./ai');
 const { beginAssistant, streamAssistant } = require('./assistant');
 
-const assets = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8', true]], ['/app.css', ['app.css', 'text/css; charset=utf-8']], ['/blora.css', ['blora.css', 'text/css; charset=utf-8']], ['/pdf.worker.mjs', ['pdf.worker.mjs', 'text/javascript; charset=utf-8', true]]]);
+const assets = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8', true]], ['/app.css', ['app.css', 'text/css; charset=utf-8']], ['/blora.css', ['blora.css', 'text/css; charset=utf-8']], ['/icon.png', ['icon.png', 'image/png']], ['/pdf.worker.mjs', ['pdf.worker.mjs', 'text/javascript; charset=utf-8', true]]]);
 const sameOrigin = (req, origin) => req.headers.origin === origin && req.headers['sec-fetch-site'] !== 'cross-site';
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const confirm = (req, b) => { if (req.headers['x-classroom-confirm'] !== 'yes' && b.confirmed !== true) throw fail(409, '请确认后再提交'); };
