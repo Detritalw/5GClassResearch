@@ -6,6 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { readFile, stat } = require('node:fs/promises');
 const { createReadStream } = require('node:fs');
 const { join } = require('node:path');
+const { tmpdir } = require('node:os');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { ApiError } = require('../api');
@@ -15,6 +16,7 @@ const { modules } = require('./modules');
 const { currentExamModules } = require('./current-exam');
 const { handoutResultModules, answerAttachmentUrl } = require('./handout-results');
 const { pushModules } = require('./push');
+const { uploadManager } = require('./uploads');
 const { beginAssistant, streamAssistant } = require('./assistant');
 
 const assets = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8', true]], ['/app.css', ['app.css', 'text/css; charset=utf-8']], ['/blora.css', ['blora.css', 'text/css; charset=utf-8']], ['/pdf.worker.mjs', ['pdf.worker.mjs', 'text/javascript; charset=utf-8', true]]]);
@@ -97,13 +99,14 @@ async function handoutAnswer(req, res, a, url) {
   await pipeline(Readable.fromWeb(upstream.body), res);
 }
 
-function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fetch, assetDir = join(__dirname, 'dist'), log = console.error, desktop = null } = {}) {
+function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fetch, assetDir = join(__dirname, 'dist'), uploadDir, log = console.error, desktop = null } = {}) {
   const configuredOrigin = origin ? new URL(origin).origin : null;
   const secure = configuredOrigin?.startsWith('https:');
   const browsers = new Map(), teachers = new Map(), sms = new Map();
   const exams = currentExamModules();
   const push = pushModules();
-  const workbench = { ...modules, ...handoutResultModules, ...push.modules };
+  const uploads = uploadManager({ baseDir: uploadDir || process.env.FIVEG_UPLOAD_DIR || join(tmpdir(), 'fiveg-web-uploads') });
+  const workbench = { ...modules, ...handoutResultModules, ...push.modules, ...uploads.modules };
   const ttl = 12 * 60 * 60 * 1000;
   const sweep = setInterval(() => {
     const now = Date.now();
@@ -166,7 +169,7 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
         if (s.desktop && !s.desktop.accounts) s.desktop.accounts = desktop.accounts;
         return json(res, overview(s));
       }
-      if (req.method === 'POST' && !sameOrigin(req, origin)) throw fail(403, '请求必须来自当前网站');
+      if ((req.method === 'POST' || req.method === 'PUT') && !sameOrigin(req, origin)) throw fail(403, '请求必须来自当前网站');
       if (req.method === 'POST' && route.startsWith('/api/auth/')) {
         if (!s) s = newBrowser(res);
         if (s.desktop && !s.desktop.accounts) s.desktop.accounts = desktop.accounts;
@@ -227,14 +230,17 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
           } else if (action === 'remove') {
             confirm(req, input);
             if (input.id === s.active) throw fail(409, '请先切换账号');
+            const removed = s.accounts.get(input.id);
             s.accounts.delete(input.id);
             exams.clear(input.id);
             push.clear(input.id);
+            if (removed) await uploads.clear(removed);
           }
           else if (action === 'leave') {
             const a = s.accounts.get(s.active);
             if (input.remote === true && a && !a.client.expired) { confirm(req, input); await enqueue(a, () => a.features.logoutTeacherSession()); a.client.expired = true; if (desktop) await desktop.accounts.forget(a.key); }
             if (a) exams.clear(a.key);
+            if (a) await uploads.clear(a);
             if (a) push.clear(a.key);
             s.accounts.delete(s.active); s.active = null;
             if (s.desktop) s.desktop.data = { saved: desktop.accounts.list(), prefs: null, storageError: s.storageError || '' };
@@ -253,7 +259,7 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
       }
       const a = s?.accounts.get(s.active);
       if (!a || a.client.expired) throw fail(401, '登录已失效，请重新登录');
-      if (req.headers['x-classroom-account'] !== a.key && req.method === 'POST') throw fail(409, '当前账号已在其他页面切换，请刷新');
+      if (req.headers['x-classroom-account'] !== a.key && (req.method === 'POST' || req.method === 'PUT')) throw fail(409, '当前账号已在其他页面切换，请刷新');
       a.touched = Date.now();
       if (route === '/api/workbench/assistant-stream' && req.method === 'POST') {
         const input = await body(req);
@@ -268,6 +274,11 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
         return;
       }
       if (req.method === 'GET' && /^\/api\/courseware\/[0-9]+\/[0-9]+$/.test(route)) { await download(req, res, a, url); return; }
+      if (req.method === 'PUT' && /^\/api\/upload\/(recorded|material)\/[0-9a-f-]{36}\/\d+(\/\d+)?$/.test(route)) {
+        if (req.headers['x-classroom-confirm'] !== 'yes') throw fail(409, '请确认后再提交');
+        const [, , , kind, uploadId, first, second] = route.split('/');
+        return json(res, await uploads.receive(a, req, kind, uploadId, first, second));
+      }
       if (req.method === 'GET' && /^\/api\/handout-answer\/[0-9]+\/[0-9]+\/[0-9]+\/[0-9]+\/[0-9]+$/.test(route)) { await handoutAnswer(req, res, a, url); return; }
       const [, , area, name] = route.split('/');
       const group = area === 'classroom' ? classroom : area === 'workbench' ? workbench : area === 'exam' ? exams.modules : null;

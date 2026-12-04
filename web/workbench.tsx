@@ -12,6 +12,7 @@ import { TaskEditor } from './task-editor';
 import { CurrentExamPanel } from './current-exam-view';
 import { HandoutResults } from './handout-results-view';
 import { PushPanel } from './push-view';
+import { MaterialUploadPanel, RecordedUploadPanel } from './upload-view';
 import { detailMatches, pageHash, selectedTab, tabFromHash, tabsForPage } from './navigation';
 
 export const sections = [['score','学生与小组评分'],['roster','班级与学生'],['evaluation','综合评价与德育'],['resources','教学资源'],['exams','作业与考务'],['analysis','学情与课堂分析'],['push','智能推送'],['ai','AI 助手'],['notices','站内通知'],['recorded','课堂录播'],['settings','个人设置'],['catalog','接口工作台']];
@@ -205,6 +206,8 @@ export function Workbench({ page, initialTab, client, classes, onExpired, onRefr
     {loaded && !bare && tab !== 'score-list' && <div className="actions"><button disabled={busy || pageNo <= 1} onClick={() => void load(pageNo-1)}>上一页</button><span>第 {pageNo} 页{limit > 0 ? ' / ' + limit : ''}</span><button disabled={busy || !rows.length || (limit > 0 && pageNo >= limit)} onClick={() => void load(pageNo+1)}>下一页</button></div>}
     {!loaded && !busy && <p className="empty">选择条件后查询。</p>}</section>
     {tab === 'handouts' && resultsFor && <HandoutResults client={client} handout={resultsFor} onClose={() => setResultsFor(null)} onExpired={onExpired} />}
+    {tab === 'recordings' && <RecordedUploadPanel client={client} onExpired={onExpired} onDone={() => void load(pageNo)} />}
+    {tab === 'resource-plaza' && <MaterialUploadPanel client={client} onExpired={onExpired} onDone={() => void load(pageNo)} />}
     {tab === 'roster' && classId > 0 && <section className="panel"><div className="between"><h2>{classes.find(row => row.id === classId)?.name || '班级名单'}管理</h2><span className="muted">所有写入会先显示目标，再提交并重新读取名单。</span></div><RosterPanel key={classId} client={client} classId={classId} rows={rows} onReload={() => load(pageNo)} onExpired={onExpired} /></section>}
     {edit === 'handout' && <section className="panel"><div className="between"><h2>{form.id ? '编辑讲义' : '新建讲义'}</h2><button onClick={() => setEdit(null)}>关闭表单</button></div><form className="stack" onSubmit={save}><label>名称<input name="name" defaultValue={str(form.name)} required /></label><label>上课时间<input type="date" name="startTime" defaultValue={str(form.start_time).slice(0,10)} required /></label><label>共享范围<select name="shareType" defaultValue={str(form.share_type) || '0'}><option value="0">不共享</option><option value="1">共享</option></select></label><div>适用班级{classes.map(c => <label className="check" key={c.id}><input type="checkbox" name="classIds" value={c.id} defaultChecked={list(form.class_list).some(r => Number(r.id) === c.id && Boolean(r.is_select))} />{c.name}</label>)}</div><button className="primary" disabled={busy}>保存</button></form></section>}
     {tab === 'moral' && <section className="panel"><div className="between"><h2>德育考评录入</h2><span className="muted">网格只提交已有或修改过的单元格。</span></div><MoralEvaluatePanel client={client} rows={rows} onReload={() => load(pageNo)} onExpired={onExpired} /></section>}

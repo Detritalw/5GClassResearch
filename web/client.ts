@@ -22,6 +22,24 @@ export class Client {
   revision = 0;
   account = '';
   accept(session: Session) { this.account = session.account?.id || ''; this.revision = session.revision; return session; }
+  // Sends one slice of a local file at a declared offset; the server appends it and checks the offset.
+  upload(path: string, file: Blob, offset: number, length: number): Promise<Row> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', '/api/' + path);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.setRequestHeader('X-Classroom-Account', this.account);
+      xhr.setRequestHeader('X-Classroom-Confirm', 'yes');
+      xhr.onload = () => {
+        let data: Row = {};
+        try { data = JSON.parse(xhr.responseText) as Row; } catch { /* 非 JSON 响应按状态码处理 */ }
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(new ClientError(str(data.error) || '上传失败', xhr.status, Number(data.code), data.uncertain === true));
+      };
+      xhr.onerror = () => reject(new ClientError('分片传输中断', 0));
+      xhr.send(file.slice(offset, offset + length));
+    });
+  }
   async request<T>(path: string, input?: Row | Blob, options: { confirmed?: boolean; signal?: AbortSignal; binary?: boolean } = {}): Promise<T> {
     const headers = new Headers();
     if (input) {

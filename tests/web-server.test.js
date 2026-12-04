@@ -11,7 +11,15 @@ function upstream({ existingSheet = null, mutateSheet = null } = {}) {
   let savedSheet = existingSheet ? JSON.parse(JSON.stringify(existingSheet)) : null;
   let gradedPush = false, deletedPush = 0;
   const fetchImpl = async (url, options = {}) => {
+    if (!(url instanceof URL)) url = new URL(String(url));
     const path = url.pathname;
+    if (url.host.endsWith('.aliyuncs.com')) {
+      if (options.method === 'POST' && url.searchParams.has('uploads')) return { ok: true, text: async () => '<InitiateMultipartUploadResult><UploadId>UP-LOAD-1</UploadId></InitiateMultipartUploadResult>' };
+      if (options.method === 'PUT') return { ok: true, headers: { get: () => '"0123456789abcdef0123456789abcdef"' } };
+      if (options.method === 'POST') return { ok: true, text: async () => '<CompleteMultipartUploadResult><ETag>x</ETag></CompleteMultipartUploadResult>' };
+      if (options.method === 'DELETE') return { ok: true, text: async () => '' };
+      return { ok: false };
+    }
     requests.push({ url, options });
     let data;
     switch (path) {
@@ -64,7 +72,6 @@ function upstream({ existingSheet = null, mutateSheet = null } = {}) {
       case '/tea/test/v2/handout/result/knowledge/detail/': data = { k_list: [{ k_name: '知识点', right_percent: 70, q_list: [{ q_no: 1, right_percent: 80 }] }] }; break;
       case '/tea/test/v2/handout/graph/area/': data = { rate_list: [{ name: '0-60', num: 2, rate: 50 }, { name: '60-100', num: 2, rate: 50 }] }; break;
       case '/tea/test/teaching/user/current/catalog/': data = { id: 91, book_id: 91, book_name: '数学七年级上册', subject_id: 2, grade_id: 7 }; break;
-      case '/tea/test/teaching/book_all/': data = [{ id: 91, stage_id: 2, subject_id: 2, subject_name: '数学', grade_id: 7, grade_name: '七年级', press_id: 3, press_name: '人教版', volume_id: 4, volume_name: '上册', book_name: '数学七年级上册' }]; break;
       case '/rs/get_book_knowledge_score/': data = { k_list: [
         { id: 11, name: '第一单元', level: 1, type: 0, score_list: [{ class_id: 20, score: 82 }, { class_id: 21, score: '' }, { score: 82 }] },
         { id: 111, name: '有理数', level: 2, type: 1, score_list: [{ class_id: 20, score: 95 }, { class_id: 21, score: '' }, { score: 95 }] },
@@ -82,6 +89,18 @@ function upstream({ existingSheet = null, mutateSheet = null } = {}) {
       case '/tea/test/v2/push/correct/submit/': gradedPush = true; data = {}; break;
       case '/tea/test/personalise_reminder/': data = {}; break;
       case '/tea/test/v2/del/personalise/': deletedPush = Number(url.searchParams.get('per_id')); data = {}; break;
+      case '/tea/test/common/school/grade/list/': data = { grade_list: [{ id: 7, name: '七年级', stage_id: 2 }] }; break;
+      case '/tea/test/common/school/subject/list/': data = { subject_list: [{ stage_id: 2, subject_list: [{ id: 3, name: '数学' }] }] }; break;
+      case '/tea/recorded-course/video/list/': data = { video_list: [], total: 0, my_video_count: 0, my_transcoding_count: 0 }; break;
+      case '/tea/recorded-course/video/create/':
+        data = { video_id: 9100, task_id: 6100, object_key: 'recorded/9100/lesson.mp4', part_size: 64, status: 0, progress: 0, checkpoint: null };
+        break;
+      case '/tea/recorded-course/video/oss/credentials/':
+        data = { endpoint: 'oss-cn-beijing.aliyuncs.com', bucket: 'gxketang', accessKeyId: 'AK', accessKeySecret: 'SK', stsToken: 'TOKEN', object_key: 'recorded/9100/lesson.mp4', video_id: 9100, part_size: 64, progress: 0, status: 0, checkpoint: null };
+        break;
+      case '/tea/recorded-course/video/upload/status/': data = ''; break;
+      case '/tea/recorded-course/video/delete/': data = ''; break;
+      case '/tea/test/teaching/book_all/': data = [{ id: 91, stage_id: 2, subject_id: 2, subject_name: '数学', grade_id: 7, grade_name: '七年级', press_id: 3, press_name: '人教版', volume_id: 4, volume_name: '上册', book_name: '数学七年级上册' }]; break;
       case '/private/answer.png': return new Response(Buffer.from('89504e470d0a1a0a', 'hex'), { headers: { 'content-type': 'image/png' } });
       case '/private/page.html': return new Response('<b>x</b>', { headers: { 'content-type': 'text/html' } });
       default: throw new Error('unexpected upstream request ' + path);
@@ -108,8 +127,8 @@ function memoryDesktop() {
   };
 }
 
-async function listen(t, { desktop = null, fetchImpl = upstream().fetchImpl, assetDir } = {}) {
-  const server = createWebServer({ origin: null, desktop, fetchImpl, assetDir, log: () => {} });
+async function listen(t, { desktop = null, fetchImpl = upstream().fetchImpl, assetDir, uploadDir } = {}) {
+  const server = createWebServer({ origin: null, desktop, fetchImpl, assetDir, uploadDir, log: () => {} });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   t.after(() => new Promise(resolve => server.close(resolve)));
   return 'http://127.0.0.1:' + server.address().port;
@@ -628,4 +647,46 @@ test('smart push creation, completion, correction and deletion run through confi
   assert.deepEqual(deleted.data, { deleted: true, readback: true, message: '' });
   const after = await read('push-history', { ...scope, page: 1 });
   assert.deepEqual(after.data.rows.map(row => row.id), [9001]);
+});
+
+test('recorded upload streams slices through an authenticated chunk route and completes with readback', async t => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fiveg-web-server-upload-'));
+  t.after(() => fs.rmSync(uploadDir, { recursive: true, force: true }));
+  const f = upstream();
+  const base = await listen(t, { fetchImpl: f.fetchImpl, uploadDir });
+  const { cookie, session } = await login(base);
+  const account = { 'X-Classroom-Account': session.account.id };
+  const headers = { ...account, 'X-Classroom-Confirm': 'yes', 'X-Classroom-Revision': String(session.revision) };
+  const prepared = await request(base, '/api/workbench/recorded-upload-prepare', { method: 'POST', cookie, headers, body: { fileName: 'lesson.mp4', fileSize: 132, title: '公开课', gradeId: 7, subjectId: 3, courseType: 1 } });
+  assert.equal(prepared.response.status, 200, JSON.stringify(prepared.data));
+  const uploadId = prepared.data.uploadId;
+  const put = (offset, bytes, extra = {}) => fetch(base + '/api/upload/recorded/' + uploadId + '/' + offset, {
+    method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', Origin: base, Cookie: cookie, ...headers, ...extra }, body: bytes,
+  });
+  const crossSite = await put(0, Buffer.alloc(132), { Origin: 'https://attacker.invalid' });
+  assert.equal(crossSite.status, 403);
+  const unconfirmed = await put(0, Buffer.alloc(132), { 'X-Classroom-Confirm': '' });
+  assert.equal(unconfirmed.status, 409);
+  const wrongOffset = await put(5, Buffer.alloc(127));
+  assert.equal(wrongOffset.status, 422);
+  const last = await put(0, Buffer.alloc(132));
+  const lastBody = await last.text();
+  assert.equal(last.status, 200, lastBody);
+  assert.deepEqual(JSON.parse(lastBody), { received: true, resuming: false });
+  const replayed = await put(0, Buffer.alloc(132));
+  assert.equal(replayed.status, 422);
+  let completed;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    completed = await request(base, '/api/workbench/recorded-upload-status', { method: 'POST', cookie, headers: account, body: {} });
+    if (completed.data.task === null) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal(completed.response.status, 200);
+  assert.equal(completed.data.task, null);
+  assert.equal(f.requests.some(call => call.url.pathname === '/tea/recorded-course/video/create/'), true);
+  assert.equal(f.requests.filter(call => call.url.pathname === '/tea/recorded-course/video/upload/status/' && JSON.parse(call.options.body).status === 2).length, 1);
+  assert.deepEqual(fs.readdirSync(uploadDir).length, 1, 'only the persisted task directory remains');
+  const anonymous = await fetch(base + '/api/upload/recorded/' + uploadId + '/0', { method: 'PUT', headers: { Origin: base }, body: Buffer.alloc(1) });
+  assert.equal(anonymous.status, 401);
 });
