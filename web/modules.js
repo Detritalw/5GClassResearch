@@ -207,7 +207,6 @@ const modules = {
   }),
   'handout-delete': write('handouts', (a, b) => a.features.deleteHandout(id(b.id))),
   'handout-recall': write('handouts', (a, b) => a.features.recallHandout(id(b.id))),
-  'handout-results': read((a, b) => b.classId ? a.features.loadHandoutResults({ teaHandoutsId: id(b.id), classId: id(b.classId) }) : a.features.loadHandoutResultClasses(id(b.id))),
   'handout-send-targets': read(a => a.features.loadHandoutSendTargets()),
   'handout-send': write('handouts', (a, b) => a.features.sendHandout({ teaHandoutsId: id(b.id), sendType: Number(b.sendType), classList: items(b.classList) })),
   'handout-copy': write('handouts', (a, b) => a.features.copyHandout({ teaHandoutsId: id(b.id), catalogId: id(b.catalogId), type: Number(b.copyMode) })),

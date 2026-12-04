@@ -55,6 +55,15 @@ function upstream({ existingSheet = null, mutateSheet = null } = {}) {
       case '/exam/my_task/q_list/': data = [{ q_id: 7, q_no: 2, q_type_name: '填空题', need_num: 1, finished_num: 0, q_info: { q_id: 7, score: 5, content: '计算', ask_list: [{ ask_id: 8, score: 5, content: '结果' }] } }]; break;
       case '/exam/my_task/detail/': data = [{ paper_id: 52, q_id: 7, response_id: 91, stu_id: 95, ask_scores: [null], answer_img: 'marks/a.png' }]; break;
       case '/exam/my_task/submit_batch/': data = { success_num: 1, changed_num: 1, fail_list: [] }; break;
+      case '/tea/test/v2/get_handout_cls/': data = { cls_info: [{ id: 20, name: '一班', grade_name: '七年级' }, { id: 21, name: '七年级二班', grade_name: '七年级' }] }; break;
+      case '/tea/test/v2/handout/result/get_handout_lesson/': data = [{ lesson_id: 11, title: '第 1 课', date: '2026-12-01' }, { lesson_id: 12, title: '第 2 课', date: '2026-12-03' }]; break;
+      case '/tea/test/v2/handout/result/stu/': data = { stu_list: [{ stu_id: 100, stu_name: '测试学生', score: 80, q_all_num: 5, wrong_num: 1 }, { stu_id: 101, stu_name: '未答学生', score: 0, q_all_num: 0, wrong_num: 0 }], summary: { average_score: 40 } }; break;
+      case '/tea/test/v2/handout/result/stu/detail/': data = { q_list: [{ q_no: 1, content: '<p>题干</p>', score: 3, ask_list: [{ ask_no: 1, content: '小问', answer: 'A', score: 3, ask_score: 3, answer_img: 'https://file.5gzhike.com/private/answer.png?signature=secret', other_url: 'http://127.0.0.1/internal', page_url: 'https://file.5gzhike.com/private/page.html' }] }] }; break;
+      case '/tea/test/v2/handout/result/question/list/': data = { q_list: [{ q_no: 1, content: '题干', right_percent: 80 }, { q_no: 2, content: '题干二', right_percent: 60 }] }; break;
+      case '/tea/test/v2/handout/result/knowledge/detail/': data = { k_list: [{ k_name: '知识点', right_percent: 70, q_list: [{ q_no: 1, right_percent: 80 }] }] }; break;
+      case '/tea/test/v2/handout/graph/area/': data = { rate_list: [{ name: '0-60', num: 2, rate: 50 }, { name: '60-100', num: 2, rate: 50 }] }; break;
+      case '/private/answer.png': return new Response(Buffer.from('89504e470d0a1a0a', 'hex'), { headers: { 'content-type': 'image/png' } });
+      case '/private/page.html': return new Response('<b>x</b>', { headers: { 'content-type': 'text/html' } });
       default: throw new Error('unexpected upstream request ' + path);
     }
     return { ok: true, json: async () => ({ response: 'ok', data }) };
@@ -484,4 +493,61 @@ test('current exam paper finish and marking use opaque task and response scopes'
   const marked = await request(base, '/api/exam/current-exam-marking-submit', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Revision': stale.response.headers.get('x-classroom-revision') }, body: { questionToken, scores: [{ responseToken, values: ['4.5'] }] } });
   assert.equal(marked.response.status, 200, JSON.stringify(marked.data));
   assert.deepEqual(JSON.parse(f.requests.find(call => call.url.pathname === '/exam/my_task/submit_batch/').options.body), { paper_id: 52, q_id: 7, items: [{ response_id: 91, stu_score: [4.5] }] });
+});
+
+test('handout results drill from class and lesson to student, question, knowledge and rate views', async t => {
+  const f = upstream();
+  const base = await listen(t, { fetchImpl: f.fetchImpl });
+  const { cookie, session } = await login(base);
+  const account = { 'X-Classroom-Account': session.account.id };
+  const read = (name, body) => request(base, '/api/workbench/' + name, { method: 'POST', cookie, headers: account, body });
+  const classes = await read('handout-result-classes', { id: 55 });
+  assert.equal(classes.response.status, 200, JSON.stringify(classes.data));
+  assert.deepEqual(classes.data, [{ id: 20, name: '七年级一班' }, { id: 21, name: '七年级二班' }]);
+  const lessons = await read('handout-result-lessons', { id: 55, classId: 20 });
+  assert.deepEqual(lessons.data.map(row => row.lesson_id), [0, 11, 12]);
+  assert.equal(lessons.data[0].title, '全部');
+  const students = await read('handout-result-students', { id: 55, classId: 20, lessonId: 0 });
+  assert.deepEqual(students.data.summary, { total: 2, done: 1, average: 40 });
+  assert.deepEqual(students.data.students[1], { id: 101, name: '未答学生', score: 0, answered: 0, wrong: 0 });
+  const detail = await read('handout-result-student', { id: 55, studentId: 100, lessonId: 0 });
+  assert.equal(detail.response.status, 200, JSON.stringify(detail.data));
+  const question = detail.data.questions[0];
+  assert.equal(question.stem, '题干');
+  assert.equal(question.asks[0].answer, 'A');
+  assert.deepEqual(question.asks[0].attachments.map(item => item.kind), ['png', 'html']);
+  assert.match(question.asks[0].attachments[0].preview, /^\/api\/handout-answer\/55\/100\/0\/0\/0$/);
+  assert.ok(!JSON.stringify(detail.data).includes('signature=secret'), 'signed upstream URL must not reach the browser');
+  assert.ok(!JSON.stringify(detail.data).includes('127.0.0.1'), 'unsafe URL must not reach the browser');
+  assert.ok(!JSON.stringify(detail.data).includes('file.5gzhike.com'), 'upstream host must not reach the browser');
+  const questions = await read('handout-result-questions', { id: 55, classId: 20, lessonId: 11 });
+  assert.deepEqual(questions.data.columns, ['q_no', 'right_percent']);
+  assert.deepEqual(questions.data.rows[1], { label: '题干二', cells: ['2', '60'], nested: null });
+  const knowledge = await read('handout-result-knowledge', { id: 55, classId: 20, lessonId: 11 });
+  assert.deepEqual(knowledge.data.rows[0].nested, { columns: ['q_no', 'right_percent'], rows: [{ label: '', cells: ['1', '80'], nested: null }] });
+  const rates = await read('handout-result-rates', { id: 55 });
+  assert.deepEqual(rates.data.columns, ['name', 'num', 'rate']);
+  const missing = await read('handout-result-students', { id: 55, classId: 20, lessonId: -1 });
+  assert.equal(missing.response.status, 422);
+});
+
+test('answer attachments are previewed through the current account without exposing upstream links', async t => {
+  const f = upstream();
+  const base = await listen(t, { fetchImpl: f.fetchImpl });
+  const anonymous = await request(base, '/api/handout-answer/55/100/0/0/0');
+  assert.equal(anonymous.response.status, 401);
+  const { cookie } = await login(base);
+  const image = await request(base, '/api/handout-answer/55/100/0/0/0', { cookie });
+  assert.equal(image.response.status, 200);
+  assert.equal(image.response.headers.get('content-type'), 'image/png');
+  assert.equal(image.response.headers.get('content-disposition'), 'inline');
+  assert.equal(image.response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(image.data.length, 8);
+  const upstreamCall = f.requests.find(call => call.url.pathname === '/private/answer.png');
+  assert.equal(upstreamCall.url.searchParams.get('signature'), 'secret');
+  const html = await request(base, '/api/handout-answer/55/100/0/0/1', { cookie });
+  assert.equal(html.response.status, 502);
+  const missing = await request(base, '/api/handout-answer/55/100/0/0/9', { cookie });
+  assert.equal(missing.response.status, 422);
+  assert.equal(f.requests.filter(call => call.url.pathname === '/private/answer.png').length, 1);
 });

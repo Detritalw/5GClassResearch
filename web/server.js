@@ -13,6 +13,7 @@ const auth = require('./auth');
 const { classroom, lessonState } = require('./classroom');
 const { modules } = require('./modules');
 const { currentExamModules } = require('./current-exam');
+const { handoutResultModules, answerAttachmentUrl } = require('./handout-results');
 const { beginAssistant, streamAssistant } = require('./assistant');
 
 const assets = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8', true]], ['/app.css', ['app.css', 'text/css; charset=utf-8']], ['/blora.css', ['blora.css', 'text/css; charset=utf-8']], ['/pdf.worker.mjs', ['pdf.worker.mjs', 'text/javascript; charset=utf-8', true]]]);
@@ -78,11 +79,29 @@ async function download(req, res, a, url) {
   await pipeline(Readable.fromWeb(upstream.body), res);
 }
 
+const ANSWER_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf']);
+async function handoutAnswer(req, res, a, url) {
+  const target = await enqueue(a, async () => {
+    if (a.client.expired) throw fail(401, '登录已变化，请刷新');
+    return answerAttachmentUrl(a, url.pathname.split('/').slice(3));
+  });
+  const abort = new AbortController();
+  res.once('close', () => abort.abort());
+  const upstream = await a.client.fetch(new URL(target), { redirect: 'error', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30000)]) }).catch(() => null);
+  const type = String(upstream?.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (!upstream?.ok || !upstream.body || !ANSWER_TYPES.has(type)) throw fail(502, '答案附件暂时无法预览');
+  const length = Number(upstream.headers.get('content-length'));
+  if (Number.isFinite(length) && length > 20 * 1024 * 1024) throw fail(413, '答案附件过大，无法预览');
+  res.writeHead(200, { 'Content-Type': type, 'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff' });
+  await pipeline(Readable.fromWeb(upstream.body), res);
+}
+
 function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fetch, assetDir = join(__dirname, 'dist'), log = console.error, desktop = null } = {}) {
   const configuredOrigin = origin ? new URL(origin).origin : null;
   const secure = configuredOrigin?.startsWith('https:');
   const browsers = new Map(), teachers = new Map(), sms = new Map();
   const exams = currentExamModules();
+  const workbench = { ...modules, ...handoutResultModules };
   const ttl = 12 * 60 * 60 * 1000;
   const sweep = setInterval(() => {
     const now = Date.now();
@@ -245,8 +264,9 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
         return;
       }
       if (req.method === 'GET' && /^\/api\/courseware\/[0-9]+\/[0-9]+$/.test(route)) { await download(req, res, a, url); return; }
+      if (req.method === 'GET' && /^\/api\/handout-answer\/[0-9]+\/[0-9]+\/[0-9]+\/[0-9]+\/[0-9]+$/.test(route)) { await handoutAnswer(req, res, a, url); return; }
       const [, , area, name] = route.split('/');
-      const group = area === 'classroom' ? classroom : area === 'workbench' ? modules : area === 'exam' ? exams.modules : null;
+      const group = area === 'classroom' ? classroom : area === 'workbench' ? workbench : area === 'exam' ? exams.modules : null;
       const action = group && Object.hasOwn(group, name) ? group[name] : null;
       if (!action || route !== '/api/' + area + '/' + name) throw fail(404, '操作不存在');
       if (req.method === 'GET' && action.write) throw fail(405, '该操作需要提交');
