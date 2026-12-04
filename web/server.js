@@ -14,6 +14,7 @@ const { classroom, lessonState } = require('./classroom');
 const { modules } = require('./modules');
 const { currentExamModules } = require('./current-exam');
 const { handoutResultModules, answerAttachmentUrl } = require('./handout-results');
+const { pushModules } = require('./push');
 const { beginAssistant, streamAssistant } = require('./assistant');
 
 const assets = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8', true]], ['/app.css', ['app.css', 'text/css; charset=utf-8']], ['/blora.css', ['blora.css', 'text/css; charset=utf-8']], ['/pdf.worker.mjs', ['pdf.worker.mjs', 'text/javascript; charset=utf-8', true]]]);
@@ -101,7 +102,8 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
   const secure = configuredOrigin?.startsWith('https:');
   const browsers = new Map(), teachers = new Map(), sms = new Map();
   const exams = currentExamModules();
-  const workbench = { ...modules, ...handoutResultModules };
+  const push = pushModules();
+  const workbench = { ...modules, ...handoutResultModules, ...push.modules };
   const ttl = 12 * 60 * 60 * 1000;
   const sweep = setInterval(() => {
     const now = Date.now();
@@ -227,11 +229,13 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
             if (input.id === s.active) throw fail(409, '请先切换账号');
             s.accounts.delete(input.id);
             exams.clear(input.id);
+            push.clear(input.id);
           }
           else if (action === 'leave') {
             const a = s.accounts.get(s.active);
             if (input.remote === true && a && !a.client.expired) { confirm(req, input); await enqueue(a, () => a.features.logoutTeacherSession()); a.client.expired = true; if (desktop) await desktop.accounts.forget(a.key); }
             if (a) exams.clear(a.key);
+            if (a) push.clear(a.key);
             s.accounts.delete(s.active); s.active = null;
             if (s.desktop) s.desktop.data = { saved: desktop.accounts.list(), prefs: null, storageError: s.storageError || '' };
           } else throw fail(404, '操作不存在');

@@ -9,6 +9,7 @@ function upstream({ existingSheet = null, mutateSheet = null } = {}) {
   const requests = [];
   let workspaceCalls = 0;
   let savedSheet = existingSheet ? JSON.parse(JSON.stringify(existingSheet)) : null;
+  let gradedPush = false, deletedPush = 0;
   const fetchImpl = async (url, options = {}) => {
     const path = url.pathname;
     requests.push({ url, options });
@@ -62,6 +63,25 @@ function upstream({ existingSheet = null, mutateSheet = null } = {}) {
       case '/tea/test/v2/handout/result/question/list/': data = { q_list: [{ q_no: 1, content: '题干', right_percent: 80 }, { q_no: 2, content: '题干二', right_percent: 60 }] }; break;
       case '/tea/test/v2/handout/result/knowledge/detail/': data = { k_list: [{ k_name: '知识点', right_percent: 70, q_list: [{ q_no: 1, right_percent: 80 }] }] }; break;
       case '/tea/test/v2/handout/graph/area/': data = { rate_list: [{ name: '0-60', num: 2, rate: 50 }, { name: '60-100', num: 2, rate: 50 }] }; break;
+      case '/tea/test/teaching/user/current/catalog/': data = { id: 91, book_id: 91, book_name: '数学七年级上册', subject_id: 2, grade_id: 7 }; break;
+      case '/tea/test/teaching/book_all/': data = [{ id: 91, stage_id: 2, subject_id: 2, subject_name: '数学', grade_id: 7, grade_name: '七年级', press_id: 3, press_name: '人教版', volume_id: 4, volume_name: '上册', book_name: '数学七年级上册' }]; break;
+      case '/rs/get_book_knowledge_score/': data = { k_list: [
+        { id: 11, name: '第一单元', level: 1, type: 0, score_list: [{ class_id: 20, score: 82 }, { class_id: 21, score: '' }, { score: 82 }] },
+        { id: 111, name: '有理数', level: 2, type: 1, score_list: [{ class_id: 20, score: 95 }, { class_id: 21, score: '' }, { score: 95 }] },
+      ], cls_list: [{ id: 20, name: '一班', grade_name: '七年级', type: 1 }, { id: 21, name: '虚拟班', grade_name: '七年级', type: 2 }] }; break;
+      case '/rs/intel_push/': data = { push_id: 9001 }; break;
+      case '/tea/test/v2/push/list/': data = { count: 2, num_pages: 1, cur_page: 1, per_page: 5, push_list: [
+        { id: 9001, object_id: 501, obj_name: '第一单元个性练习', push_type: 301, push_time: 1764201600, stu_num: 1, total_num: 2, can_remind: 1, correct_status: 0, push_stu_list: ['七年级一班'] },
+        { id: 9002, object_id: 502, obj_name: '第二单元作业', push_type: 102, push_time: 1764115200, stu_num: 1, total_num: 2, can_remind: null, correct_status: 1, push_stu_list: ['七年级一班'] },
+      ].filter(row => row.id !== deletedPush) }; break;
+      case '/tea/test/teaching/object/class/list/': data = [{ id: 20, name: '一班', grade_name: '七年级', object_id: 700 }]; break;
+      case '/tea/test/teaching/object/result/': data = { name: '第一单元个性练习', average_score: 86, stu_list: [{ stu_id: 100, stu_name: '测试学生', score: 92, q_all_num: 10, wrong_num: 1, half_num: 0, obj_id: 7001 }, { stu_id: 101, stu_name: '未答学生', score: 0, q_all_num: 0, obj_id: 0 }] }; break;
+      case '/tea/test/teaching/object/stu/detail/': data = { q_list: [{ q_no: 1, q_type_name: '单选题', content: '<p>题干</p>', option_list: [{ option: 'A', content: '选项', is_right: 1 }], ask_list: [{ ask_no: 1, answer: ['A'], rightAnswer: ['A'], parse: '解析', result: 1, correction_status: 1, rate: 100 }] }] }; break;
+      case '/tea/test/v2/push/correct/list/': data = { name: '第二单元作业', correct_status: 1, q_list: [{ q_id: 88, q_no: 1, q_type_name: '简答题', ask_list: [{ ask_id: 881, ask_no: 1, correction_status: 0 }] }] }; break;
+      case '/tea/test/v2/push/correct/question/': data = { q_no: 1, q_type_name: '简答题', content: '<p>题干</p>', ask_list: [{ ask_id: 881, ask_no: 1, ask_score: 5, right_answer: ['答案'], stu_list: [{ stu_id: 100, stu_name: '测试学生', correct_status: gradedPush ? 1 : 0, current_status: gradedPush ? 3 : 1, result: gradedPush ? 1 : 0, answer: ['实践'], answer_new: [], test_id: 11, test_detail_id: 12, task_detail_id: 13 }] }] }; break;
+      case '/tea/test/v2/push/correct/submit/': gradedPush = true; data = {}; break;
+      case '/tea/test/personalise_reminder/': data = {}; break;
+      case '/tea/test/v2/del/personalise/': deletedPush = Number(url.searchParams.get('per_id')); data = {}; break;
       case '/private/answer.png': return new Response(Buffer.from('89504e470d0a1a0a', 'hex'), { headers: { 'content-type': 'image/png' } });
       case '/private/page.html': return new Response('<b>x</b>', { headers: { 'content-type': 'text/html' } });
       default: throw new Error('unexpected upstream request ' + path);
@@ -550,4 +570,62 @@ test('answer attachments are previewed through the current account without expos
   const missing = await request(base, '/api/handout-answer/55/100/0/0/9', { cookie });
   assert.equal(missing.response.status, 422);
   assert.equal(f.requests.filter(call => call.url.pathname === '/private/answer.png').length, 1);
+});
+
+test('smart push creation, completion, correction and deletion run through confirmed writes with readback', async t => {
+  const f = upstream();
+  const base = await listen(t, { fetchImpl: f.fetchImpl });
+  const { cookie, session } = await login(base);
+  const account = { 'X-Classroom-Account': session.account.id };
+  const read = (name, body) => request(base, '/api/workbench/' + name, { method: 'POST', cookie, headers: account, body });
+  const scope = { startDate: '2026-11-01', endDate: '2026-11-30' };
+  const options = await read('push-options', {});
+  assert.equal(options.data.currentBookId, 91);
+  const matrix = await read('push-knowledge', { bookId: 91 });
+  assert.deepEqual(matrix.data.knowledge.map(row => [row.id, row.type, row.gradeScore]), [[11, 0, 82], [111, 1, 95]]);
+  assert.deepEqual(matrix.data.classes.map(row => row.selected), [true, false]);
+
+  const create = { bookId: 91, knowledgeIds: [111], classIds: [20] };
+  const denied = await request(base, '/api/workbench/push-create', { method: 'POST', cookie, headers: account, body: create });
+  assert.equal(denied.response.status, 409);
+  const headers = revision => ({ ...account, 'X-Classroom-Confirm': 'yes', 'X-Classroom-Revision': revision });
+  const created = await request(base, '/api/workbench/push-create', { method: 'POST', cookie, headers: headers(String(session.revision)), body: create });
+  assert.equal(created.response.status, 200, JSON.stringify(created.data));
+  assert.deepEqual(created.data, { submitted: true, readback: true, message: '' });
+  assert.deepEqual(JSON.parse(f.requests.find(call => call.url.pathname === '/rs/intel_push/').options.body), { book_id: 91, kids: [111], cls_ids: [20] });
+  const stale = await request(base, '/api/workbench/push-create', { method: 'POST', cookie, headers: headers(String(session.revision)), body: create });
+  assert.equal(stale.response.status, 409);
+  assert.equal(f.requests.filter(call => call.url.pathname === '/rs/intel_push/').length, 1);
+
+  const history = await read('push-history', { ...scope, page: 1 });
+  assert.deepEqual(history.data.rows.map(row => [row.id, row.typeLabel, row.canRemind, row.correctable]), [[9001, '智能推送', true, false], [9002, '作业-老师推送', true, true]]);
+  const classes = await read('push-result-classes', { ...scope, id: 9001 });
+  assert.deepEqual(classes.data.classes, [{ id: 20, objectId: 700, name: '七年级一班' }]);
+  const students = await read('push-result-students', { ...scope, id: 9001, classId: 20 });
+  assert.deepEqual(students.data.summary, { total: 2, done: 1 });
+  const answer = await read('push-student', { ...scope, id: 9001, classId: 20, studentId: 100 });
+  assert.equal(answer.data.questions[0].asks[0].answer, 'A');
+  await assert.equal((await read('push-correction', { ...scope, id: 9001 })).response.status, 422);
+
+  const list = await read('push-correction', { ...scope, id: 9002 });
+  assert.deepEqual(list.data.questions[0].asks, [{ askId: 881, no: 1, status: 0 }]);
+  const question = await read('push-correction-question', { ...scope, id: 9002, qId: 88, askId: 881 });
+  assert.equal(question.data.students[0].graded, false);
+  const grade = { questionToken: question.data.questionToken, studentId: 100, result: 1 };
+  const graded = await request(base, '/api/workbench/push-grade', { method: 'POST', cookie, headers: headers(created.response.headers.get('x-classroom-revision')), body: grade });
+  assert.equal(graded.response.status, 200, JSON.stringify(graded.data));
+  assert.deepEqual(graded.data, { saved: true, readback: true, message: '' });
+  assert.deepEqual(JSON.parse(f.requests.find(call => call.url.pathname === '/tea/test/v2/push/correct/submit/').options.body), { per_id: 9002, test_id: 11, test_detail_id: 12, q_id: 88, ask_id: 881, result: 1, remake: '', image_url: '', task_detail_id: 13, answer_new: [], mark_review: 0, score: 5, origin_score: 5 });
+  const replay = await request(base, '/api/workbench/push-grade', { method: 'POST', cookie, headers: headers(graded.response.headers.get('x-classroom-revision')), body: grade });
+  assert.equal(replay.response.status, 422);
+  assert.equal(f.requests.filter(call => call.url.pathname === '/tea/test/v2/push/correct/submit/').length, 1);
+
+  const reminded = await request(base, '/api/workbench/push-remind', { method: 'POST', cookie, headers: headers(replay.response.headers.get('x-classroom-revision')), body: { ...scope, id: 9001 } });
+  assert.equal(reminded.response.status, 200, JSON.stringify(reminded.data));
+  assert.deepEqual(JSON.parse(f.requests.find(call => call.url.pathname === '/tea/test/personalise_reminder/').options.body), { per_id: 9001 });
+  const deleted = await request(base, '/api/workbench/push-delete', { method: 'POST', cookie, headers: headers(reminded.response.headers.get('x-classroom-revision')), body: { ...scope, id: 9002 } });
+  assert.equal(deleted.response.status, 200, JSON.stringify(deleted.data));
+  assert.deepEqual(deleted.data, { deleted: true, readback: true, message: '' });
+  const after = await read('push-history', { ...scope, page: 1 });
+  assert.deepEqual(after.data.rows.map(row => row.id), [9001]);
 });

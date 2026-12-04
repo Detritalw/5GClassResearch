@@ -377,8 +377,6 @@ const modules = {
   'study-options': read(a => a.features.loadStudyHistoryOptions()),
   'study-classes': read(a => a.features.loadStudyClasses()),
   'study-wrong': read((a, b) => a.features.loadLegacyStudyWrong({ subjectId: id(b.subjectId), classId: id(b.classId), beginDate: word(b.startDate), endDate: word(b.endDate), curPage: page(b.page) })),
-  'push-history': read((a, b) => a.features.loadPushHistory({ beginTime: word(b.startDate), endTime: word(b.endDate), objectType: Number(b.type) || 0, curPage: page(b.page) })),
-  'push-result': read((a, b) => a.features.loadPushRecordResults({ objectId: id(b.id), objectType: Number(b.type) || 6, classId: Number(b.classId) || 0 })),
   assistants: read(async a => (await a.features.loadAssistantGroups()).flatMap(group => group.assistant_list.map(item => ({ ...item, id: item.assistant_id, name: item.assistant_name, group: group.group_name, link: parseSafeExternalUrl(item.link)?.href || '' })))),
   'assistant-history': read(async (a, b) => {
     const rows = await a.features.loadAssistantHistory({ assistantId: id(b.id), cursor: Number(b.cursor) || 0, title: word(b.keyword) });
