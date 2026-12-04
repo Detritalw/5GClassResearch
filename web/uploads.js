@@ -65,7 +65,12 @@ function uploadManager({ baseDir, chunkBytes = CHUNK_BYTES }) {
   }
   function entry(a) {
     const key = keyOf(a);
-    if (!accounts.has(key)) accounts.set(key, create(a, key));
+    if (!accounts.has(key)) {
+      const pending = create(a, key);
+      accounts.set(key, pending);
+      // 初始化失败（例如状态文件不可读）时移除缓存，下一次请求可重新尝试。
+      pending.catch(() => { if (accounts.get(key) === pending) accounts.delete(key); });
+    }
     return accounts.get(key);
   }
 
@@ -245,7 +250,8 @@ function uploadManager({ baseDir, chunkBytes = CHUNK_BYTES }) {
     const pending = accounts.get(key);
     accounts.delete(key);
     if (!pending) return;
-    const value = await pending;
+    const value = await pending.catch(() => null);
+    if (!value) return;
     try { if (value.task.snapshot()?.canCancel) await value.task.cancel(); } catch { /* 退出时尽力取消，临时文件仍会清理 */ }
     await rm(value.dir, { recursive: true, force: true }).catch(() => {});
   }
