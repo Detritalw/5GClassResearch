@@ -175,7 +175,10 @@ test('recorded upload pauses, survives a restart and resumes from the checkpoint
 
   // A restarted server keeps the checkpoint but not the file: the browser must resend the same video.
   const statePath = path.join(baseDir, fs.readdirSync(baseDir)[0], 'recorded-state.json');
-  const saved = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  // 内存快照先于原子写入变成 paused；等状态文件也持久化为 paused 再模拟重启。
+  const saved = await until(() => {
+    try { return JSON.parse(fs.readFileSync(statePath, 'utf8')); } catch { return null; }
+  }, value => Boolean(value) && value.phase === 'paused', 'persisted paused checkpoint');
   const remaining = 3 - (saved.checkpoint?.doneParts?.length || 0);
   const second = account({ baseDir });
   const restored = await second.manager.modules['recorded-upload-status'].run(second.a, {});
