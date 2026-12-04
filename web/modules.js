@@ -159,6 +159,47 @@ const modules = {
   'object-move': write('objects', (a, b) => a.features.moveObject({ objectId: id(b.id), objectType: Number(b.objectType), catalogIds: items(b.catalogIds).map(id) })),
   'object-share': write('objects', (a, b) => a.features.shareHandout({ resourceId: id(b.id), objectType: Number(b.objectType), teacherIds: items(b.teacherIds).map(id) })),
   'object-result-classes': read((a, b) => a.features.loadObjectResultClasses({ objectId: id(b.id), objectType: Number(b.objectType) })),
+  'object-results': read(async (a, b) => {
+    const objectType = Number(b.objectType);
+    if (![1, 2].includes(objectType)) throw new ApiError('请选择作业或考试结果');
+    const objectId = id(b.id), classId = id(b.classId);
+    const details = await a.features.loadObjectResults({ objectId, objectType, classId });
+    let questions;
+    try { questions = await a.features.loadObjectQuestions({ objectId, objectType, classId }); }
+    catch (error) {
+      if (!b.allowQuestionsFailure) throw error;
+      questions = null;
+    }
+    return { ...details, questions };
+  }),
+  'task-correction': read((a, b) => a.features.loadTaskCorrection({ taskId: id(b.id), receiveType: Number(b.receiveType) || 1, classId: Number(b.classId) || 0 })),
+  'exam-correction-classes': read((a, b) => a.features.loadExamCorrectionClasses(id(b.id))),
+  'exam-correction': read(async (a, b) => {
+    const examId = id(b.id), classId = id(b.classId);
+    const classes = await a.features.loadExamCorrectionClasses(examId);
+    if (!classes.some(row => Number(row.id ?? row.class_id) === classId)) throw new ApiError('所选班级不在当前考试范围内');
+    return a.features.loadExamCorrection({ examId, classId });
+  }),
+  'correction-question': read(async (a, b) => {
+    const kind = b.kind === 'exam' ? 'exam' : b.kind === 'task' ? 'task' : '';
+    if (!kind) throw new ApiError('未知批改对象类型');
+    if (!b.question || typeof b.question !== 'object' || !b.ask || typeof b.ask !== 'object' || !id(b.classId)) throw new ApiError('批改作答查询缺少题目、小问或班级');
+    return a.features.loadCorrectionQuestion({
+      kind, taskId: kind === 'task' ? id(b.id) : 0, examId: kind === 'exam' ? id(b.id) : 0,
+      question: b.question, ask: b.ask, classId: id(b.classId), receiveType: Number(b.receiveType) || 1, type: Number(b.answerType) || 0,
+    });
+  }),
+  'correction-submit': write('correction', async (a, b) => {
+    const kind = b.kind === 'exam' ? 'exam' : b.kind === 'task' ? 'task' : '';
+    if (!kind) throw new ApiError('未知批改对象类型');
+    const question = b.question, ask = b.ask, student = b.student;
+    if (!question || !ask || !student || typeof question !== 'object' || typeof ask !== 'object' || typeof student !== 'object') throw new ApiError('批改对象缺少题目、小问或学生');
+    if (!Number(student.task_detail_id)) throw new ApiError('学生作答缺少批改记录 ID');
+    return a.features.submitCorrection({
+      kind, taskId: kind === 'task' ? id(b.id) : 0, examId: kind === 'exam' ? id(b.id) : 0,
+      question, ask, student, result: Number(b.result), score: Number(b.score), remark: word(b.remark, 500), imageUrl: '',
+    });
+  }),
   'catalog-books': read(a => a.features.loadBooks()),
   'catalog-chapters': read((a, b) => a.features.loadBookCatalog(id(b.bookId))),
   'current-exams': read(async (a, b) => { const result = await a.features.loadCurrentExamList({ page: page(b.page) }); a.examRows = result.rows; return result; }),
@@ -171,8 +212,31 @@ const modules = {
   'current-exam-papers': read((a, b) => a.features.loadCurrentExamMyPapers(page(b.page))),
   'current-exam-marking': read(a => a.features.loadCurrentExamMarkingTasks()),
   'current-exam-venues': read((a, b) => a.features.loadCurrentExamVenuePlans(page(b.page))),
-  lessons: read((a, b) => a.features.loadLessonAnalyses({ clsId: Number(b.classId) || 0, subjectId: Number(b.subjectId) || 0, startDate: word(b.startDate), endDate: word(b.endDate), curPage: page(b.page) })),
+  lessons: read(async (a, b) => {
+    const teaId = Number(b.teacherId) || await a.features.loadTeacherId();
+    const list = await a.features.loadLessonAnalyses({
+      clsId: Number(b.classId) || 0,
+      subjectId: Number(b.subjectId) || 0,
+      teaId,
+      startDate: word(b.startDate),
+      endDate: word(b.endDate),
+      curPage: page(b.page),
+    });
+    return rows(list, a.features.lessonAnalysisMeta);
+  }),
   'lesson-detail': read((a, b) => a.features.loadLessonAnalysisDetail(id(b.id))),
+  'lesson-tool-use': read((a, b) => a.features.loadLessonAnalysisToolUse(id(b.id))),
+  'lesson-ranks': read((a, b) => a.features.loadLessonAnalysisRanks({
+    classId: id(b.classId),
+    subjectId: Number(b.subjectId) || 0,
+    lessonId: id(b.lessonId),
+    type: Number(b.type) === 2 ? 2 : 1,
+  })),
+  'lesson-score-detail': read((a, b) => a.features.loadLessonAnalysisScoreDetail({
+    lessonId: id(b.lessonId),
+    objectId: id(b.objectId),
+    type: Number(b.type) === 2 ? 2 : 1,
+  })),
   'study-options': read(a => a.features.loadStudyHistoryOptions()),
   'study-classes': read(a => a.features.loadStudyClasses()),
   'study-wrong': read((a, b) => a.features.loadLegacyStudyWrong({ subjectId: id(b.subjectId), classId: id(b.classId), beginDate: word(b.startDate), endDate: word(b.endDate), curPage: page(b.page) })),

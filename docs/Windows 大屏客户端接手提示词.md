@@ -4,9 +4,34 @@
 
 ## 已有代码与状态
 
-- 根目录的 npm start 仍启动 TUI。npm run web:build 构建 React/TypeScript 和 PDF.js；npm run web 启动浏览器版本。web/ 已有 Node 服务、教师登录与会话、课堂页面、讲义和互动、部分后台模块及 AI SSE。多个后台模块只有查询入口或尚无页面。
+- 根目录的 npm start 仍启动 TUI。npm run web:build 构建 React/TypeScript 和 PDF.js；npm run web 启动浏览器版本。web/ 已有 Node 服务、教师登录与会话、课堂页面、讲义和互动、作业/考试结果与逐题批改、课堂分析、部分后台模块及 AI SSE。多个后台模块仍只有查询入口或尚无页面。
 - desktop/ 已有 Electron 主进程、IPC、Windows DPAPI 账号和偏好存储、课件下载进度和取消、PowerPoint/WPS 启动和 PowerShell 放映窗口检测、底部课堂工具条、LibreOffice 转换加 PDF.js 静态放映。左侧保存账号，右侧默认教师 APP 扫码，另有密码等方式；登录默认进入开课区，可设班级、学科和自动开课。
-- Windows 客户端当前是开发快照。Electron/Packager 下载遇到网络错误，桌面依赖尚无锁文件。没有可用 Windows 发布包，也未验收真实账号、Office、放映双屏或扫描仪。
+- Windows 客户端当前是开发快照，桌面依赖已有 desktop/package-lock.json。没有可用 Windows 发布包，也未验收真实账号、Office、放映双屏或扫描仪。
+
+## 构建与验证
+
+以下命令必须在 Windows 开发机或 Windows CI 上执行，Linux 环境的通过结果不能替代 Windows 发布验收。
+
+```powershell
+npm install
+npm --prefix desktop ci
+npm run web:build
+npm test
+npm --prefix desktop start
+npm --prefix desktop run pack:win
+```
+
+npm test 当前覆盖 631 项，包含网页服务会话隔离、二维码竞态、账号偏好、课堂恢复、写入版本、课件代理、作业/考试批改和课堂分析。发布前还需在本机执行，并在打包后的应用中重复关键流程。
+
+Windows 真机验收清单：
+
+- 使用授权测试账号验证扫码、密码和业务会话登录，重启后账号仍可识别，凭据仅由 DPAPI 加密保存。
+- 验证保存账号、默认班级/学科、自动开课、已有课堂恢复及切换账号不会重复开课。
+- 验证讲义时间排序、下载进度、无总大小、取消、重试、文件完整性、系统关联及显式 PowerPoint/WPS 打开。
+- 在 PowerPoint 和 WPS 的实际放映窗口验证底部工具条，确认编辑窗口不显示、退出放映即隐藏、双屏出现在放映屏幕。
+- 验证 PDF/PPT/PPS 内嵌放映、LibreOffice 转换失败提示、断网播放，以及切换账号后旧课堂数据全部清除。
+- 在 1080p、4K、125% 和 150% 缩放下检查大字号、触控目标、对比度、工具条内容及无窗口遮挡。
+- 验证真实扫码、学校账号、课堂互动写入、Office 自动化和扫描服务。只有完成这些项目才可发布 Windows 首版。
 
 ## P0：完成 Windows 大屏首版
 

@@ -4,6 +4,8 @@ import { asRow, Client, ClientError, describe, field, list, rowId, str } from '.
 import type { Choice, Row } from './client';
 import { ClassSubject, Data } from './classroom-view';
 import { AssistantView } from './assistant-view';
+import { LessonAnalysis } from './analysis-view';
+import { GradingPanel } from './grading';
 
 const configs: Record<string, [string, string, string?][]> = {
   roster: [['roster','我的班级'], ['school-roster','学校班级']],
@@ -177,6 +179,7 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
     {loaded && !bare && tab !== 'score-list' && <div className="actions"><button disabled={busy || pageNo <= 1} onClick={() => void load(pageNo-1)}>上一页</button><span>第 {pageNo} 页{limit > 0 ? ' / ' + limit : ''}</span><button disabled={busy || !rows.length || (limit > 0 && pageNo >= limit)} onClick={() => void load(pageNo+1)}>下一页</button></div>}
     {!loaded && !busy && <p className="empty">选择条件后查询。</p>}</section>
     {edit && (edit === 'student' || edit === 'handout') && <section className="panel"><div className="between"><h2>{edit === 'student' ? '添加学生' : form.id ? '编辑讲义' : '新建讲义'}</h2><button onClick={() => setEdit(null)}>关闭表单</button></div><form className="stack" onSubmit={save}><label>名称<input name="name" defaultValue={str(form.name)} required /></label>{edit === 'student' ? <label>学生账号<input name="username" required /></label> : <><label>上课时间<input type="date" name="startTime" defaultValue={str(form.start_time).slice(0,10)} required /></label><label>共享范围<select name="shareType" defaultValue={str(form.share_type) || '0'}><option value="0">不共享</option><option value="1">共享</option></select></label><div>适用班级{classes.map(c => <label className="check" key={c.id}><input type="checkbox" name="classIds" value={c.id} defaultChecked={list(form.class_list).some(r => Number(r.id) === c.id && Boolean(r.is_select))} />{c.name}</label>)}</div></>}<button className="primary" disabled={busy}>保存</button></form></section>}
+    {tab === 'lessons' && <LessonAnalysis client={client} classes={classes} onExpired={onExpired} />}
     {edit && ['share','move','publish','send','print'].includes(edit) && <section className="panel"><div className="between"><h2>{name(form) || '资源操作'}</h2><button onClick={() => setEdit(null)}>关闭</button></div>
       {edit === 'print' && <div className="stack"><p>PDF 由学校原系统生成。生成请求发出后，请在当前面板手动查询状态，再下载文件。</p><div className="actions"><label>包含答案<select id="paper-answer"><option value="0">否</option><option value="1">是</option></select></label><button className="primary" disabled={busy} onClick={async () => {
         const answer = Number((document.getElementById('paper-answer') as HTMLSelectElement | null)?.value);
@@ -193,6 +196,7 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
     {detailRow && <section className="panel"><div className="between"><h2>{name(detailRow) || '记录详情'}</h2><button onClick={() => { setDetailRow(null); setDetail(null); }}>关闭详情</button></div>{tab === 'handouts' && detail != null && <div className="actions"><button onClick={() => { setForm({ ...asRow(detail), id: detailRow.tea_handouts_id ?? detailRow.id }); setEdit('handout'); }}>编辑</button><button disabled={busy} onClick={() => void request('handout-results',{id: detailRow.tea_handouts_id ?? detailRow.id}).then(setDetail)}>查看结果班级</button><button disabled={busy} onClick={() => void openSend(detailRow)}>下发</button><button disabled={busy} onClick={() => void openMove(detailRow)}>复制/移动</button><button disabled={busy} onClick={() => void openTeachers(detailRow,'share')}>分享</button>{[['handout-recall','撤回讲义'],['handout-delete','删除讲义']].map(([endpoint,label]) => <button key={endpoint} className="danger" disabled={busy} onClick={() => void request(endpoint, {id: detailRow.tea_handouts_id ?? detailRow.id}, '确认' + label + '？').then(v => {if(v!==undefined)void load(pageNo);})}>{label}</button>)}</div>}
     {tab === 'resource-plaza' && detail != null && isLink(str(asRow(asRow(detail).row).preview)) && <div className="actions"><a className="button" href={str(asRow(asRow(detail).row).preview)} target="_blank" rel="noopener noreferrer">打开原文件</a></div>}
     {tab === 'evaluation' && <button disabled={busy || !detail} onClick={() => void exportEvaluation('detail')}>导出明细</button>}
+    {detail != null && (tab === 'tasks' || tab === 'exams') && <GradingPanel key={tab + ':' + objectId(detailRow)} client={client} kind={tab === 'tasks' ? 'task' : 'exam'} row={detailRow} onExpired={onExpired} />}
     {tab === 'assistants' ? <AssistantView key={str(detailRow.id)} client={client} assistant={detailRow} onExpired={onExpired} /> : <Data data={detail} />}</section>}
   </>;
 }
