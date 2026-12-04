@@ -3,12 +3,15 @@
 const { app, BrowserWindow, dialog, ipcMain, safeStorage, screen, shell, session } = require('electron');
 const { randomUUID } = require('node:crypto');
 const { join } = require('node:path');
-const { mkdir, rm } = require('node:fs/promises');
+const { mkdir, rm, readFile } = require('node:fs/promises');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 const { createWebServer } = require('../web/server');
 const { preferences } = require('./preferences');
 const { saveCourseware, verifyCoursewareOwner } = require('./courseware');
 const { openNative, monitorOffice, internalPdf } = require('./office');
 const { toolbarBounds } = require('./toolbar-layout');
+const trust = require('./trust');
 const dir = __dirname;
 const token = randomUUID();
 let server, origin, root, overlay, activeJob, latest, monitorStop, collapsed = false, detailsOpen = false, slide = null, cache, profile;
@@ -16,6 +19,35 @@ const webPrefs = partition => ({ partition, preload: join(dir,'preload.js'), nod
 const emit = state => { if (root && !root.isDestroyed()) root.webContents.send('courseware:progress', state); };
 const trusted = event => [root?.webContents,overlay?.webContents].includes(event.sender) && new URL(event.senderFrame.url).origin === origin;
 const requireTrusted = event => { if (!trusted(event)) throw new Error('当前窗口不能执行本机操作'); };
+const execFileAsync = promisify(execFile);
+const trustScript = () => join(dir, 'trust-cert.ps1').replace('app.asar', 'app.asar.unpacked');
+const trustTemp = () => join(app.getPath('temp'), `fiveg-trust-${randomUUID()}.json`);
+async function readTrustResult(path) {
+  try { return trust.parseResult(await readFile(path, 'utf8')); } catch { return null; }
+}
+async function certificateStatus() {
+  if (!app.isPackaged) return { status: 'ok', signed: false, trusted: false, message: '开发模式不提供证书信任配置' };
+  const resultPath = trustTemp();
+  try {
+    const child = trust.childCommand(trustScript(), { action: 'status', exe: process.execPath, resultPath });
+    await execFileAsync('powershell.exe', ['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand', trust.encodedOf(child)], { windowsHide: true, timeout: 30000 });
+    return await readTrustResult(resultPath) || { status: 'error', message: '未读取到证书状态' };
+  } finally { await rm(resultPath, { force: true }).catch(() => {}); }
+}
+async function certificateAction(action) {
+  if (!app.isPackaged) throw new Error('开发模式不提供证书信任配置');
+  const resultPath = trustTemp();
+  try {
+    const child = trust.childCommand(trustScript(), { action, exe: process.execPath, resultPath });
+    try {
+      await execFileAsync('powershell.exe', ['-NoLogo','-NoProfile','-NonInteractive','-Command', trust.elevatedCommand(child)], { windowsHide: true, timeout: 300000 });
+    } catch (error) {
+      if (/canceled|cancelled|取消|0x800704c7/i.test(String(error && error.message))) return { status: 'cancelled' };
+      throw error;
+    }
+    return await readTrustResult(resultPath) || { status: 'error', message: '提权操作未返回结果' };
+  } finally { await rm(resultPath, { force: true }).catch(() => {}); }
+}
 
 function restrict(win) {
   win.webContents.on('will-navigate',(event,url) => { if (new URL(url).origin !== origin) { event.preventDefault(); external(url); } });
@@ -104,6 +136,9 @@ app.whenReady().then(async () => {
   root = new BrowserWindow({ width:Math.min(1500,d.width), height:Math.min(980,d.height), minWidth:640,minHeight:520,show:false, webPreferences:webPrefs(profile) });
   restrict(root); root.setMenu(null); root.maximize(); root.once('ready-to-show',() => root.show());
   root.on('closed',() => { overlay?.destroy(); overlay = null; app.quit(); });
+  ipcMain.handle('trust:status', async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('请在设置页查看证书状态'); return certificateStatus(); });
+  ipcMain.handle('trust:install', async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('请在设置页配置证书信任'); return certificateAction('install'); });
+  ipcMain.handle('trust:uninstall', async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('请在设置页移除证书信任'); return certificateAction('uninstall'); });
   ipcMain.handle('classroom:fullscreen',event => { requireTrusted(event); if (event.sender === root.webContents) root.setFullScreen(!root.isFullScreen()); });
   ipcMain.handle('classroom:collapse',event => { requireTrusted(event); if (!slide) return; collapsed = !collapsed; if (collapsed) detailsOpen = false; toolbar(slide); });
   ipcMain.handle('classroom:details',(event,open) => { requireTrusted(event); detailsOpen = open === true; if (detailsOpen) collapsed = false; if (slide) toolbar(slide); });

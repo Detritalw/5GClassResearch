@@ -22,7 +22,7 @@ async function main() {
     await writeFile(join(stage,'package.json'),JSON.stringify(manifest,null,2));
     await cp(join(root,'package-lock.json'),join(stage,'package-lock.json'));
     runNpm(['ci','--omit=dev'],{cwd:stage});
-    const output = await packager({ dir:stage, out:join(__dirname,'out'), name:'5G Classroom', executableName:'5GClassroom', platform:'win32', arch:process.env.FIVEG_WINDOWS_ARCH || 'x64', electronVersion, icon:join(__dirname,'icon.ico'), asar:{unpack:'**/watch-slideshow.ps1'}, overwrite:true, prune:false });
+    const output = await packager({ dir:stage, out:join(__dirname,'out'), name:'5G Classroom', executableName:'5GClassroom', platform:'win32', arch:process.env.FIVEG_WINDOWS_ARCH || 'x64', electronVersion, icon:join(__dirname,'icon.ico'), asar:{unpack:'**/*.ps1'}, overwrite:true, prune:false });
     process.stdout.write(output.join(String.fromCharCode(10)) + String.fromCharCode(10));
   } finally { await rm(stage,{recursive:true,force:true}); }
 }

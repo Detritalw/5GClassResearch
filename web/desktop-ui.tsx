@@ -4,9 +4,55 @@ import { Client, describe } from './client';
 import type { ClassroomOption, DesktopPrefs, Session } from './client';
 export type LocalDeck = { name: string; bytes: number[] | Uint8Array | ArrayBuffer };
 export type Download = { stage: string; name?: string; message?: string; received?: number; total?: number; open?: boolean };
-export type DesktopBridge = { saveCourseware: (data: { handout: number; key: number }) => Promise<Partial<LocalDeck>>; cancelCourseware: () => Promise<void>; openInternal: () => Promise<LocalDeck>; onProgress: (cb: (state: Download) => void) => () => void; toggleFullscreen: () => Promise<void>; minimizeToolbar: () => Promise<void>; openToolbarDetails: (open: boolean) => Promise<void>; resetClassroom: () => Promise<void> };
+export type TrustInfo = { status: string; signed?: boolean; trusted?: boolean; subject?: string; thumbprint?: string; notAfter?: string; message?: string; installed?: boolean; removed?: boolean };
+export type DesktopBridge = { saveCourseware: (data: { handout: number; key: number }) => Promise<Partial<LocalDeck>>; cancelCourseware: () => Promise<void>; openInternal: () => Promise<LocalDeck>; onProgress: (cb: (state: Download) => void) => () => void; toggleFullscreen: () => Promise<void>; minimizeToolbar: () => Promise<void>; openToolbarDetails: (open: boolean) => Promise<void>; resetClassroom: () => Promise<void>; certificateTrustStatus: () => Promise<TrustInfo>; trustCertificate: () => Promise<TrustInfo>; untrustCertificate: () => Promise<TrustInfo> };
 declare global { interface Window { fivegDesktop?: DesktopBridge } }
 const emptyPrefs: DesktopPrefs = { autoStart:false, classId:0, subjectId:0, office:'system' };
+export function CertificateTrust() {
+  const bridge = window.fivegDesktop;
+  const [info, setInfo] = useState<TrustInfo | null>(null), [busy, setBusy] = useState(false), [err, setErr] = useState(''), [note, setNote] = useState('');
+  const refresh = async () => {
+    if (!bridge?.certificateTrustStatus) return;
+    setBusy(true); setErr('');
+    try { setInfo(await bridge.certificateTrustStatus()); } catch (e) { setErr(describe(e)); } finally { setBusy(false); }
+  };
+  useEffect(() => { void refresh(); }, []);
+  if (!bridge?.trustCertificate) return null;
+  const install = async () => {
+    if (!info?.signed) return;
+    if (!confirm(`将把本机应用的签名证书安装到 Windows 的“受信任的发布者”和“受信任的根证书颁发机构”，需要管理员权限（会弹出 UAC）。\n\n证书：${info.subject}\n指纹：${info.thumbprint}\n到期：${info.notAfter}\n\n只信任当前应用 exe 的签名证书。继续？`)) return;
+    setBusy(true); setErr(''); setNote('');
+    try {
+      const result = await bridge.trustCertificate();
+      if (result.status === 'cancelled') setNote('已取消管理员授权，未修改本机信任。');
+      else if (result.status === 'error') setErr(result.message || '证书信任失败');
+      else setNote(result.trusted ? '已安装并确认本机信任。' : '已导入证书，但状态回读仍未确认信任。');
+      setInfo(result.status === 'error' || result.status === 'cancelled' ? info : result);
+    } catch (e) { setErr(describe(e)); } finally { setBusy(false); }
+  };
+  const uninstall = async () => {
+    if (!info?.trusted) return;
+    if (!confirm('从本机移除对该签名证书的信任？已安装的应用不会被卸载，但再次运行安装器会恢复“未知发布者”提示。')) return;
+    setBusy(true); setErr(''); setNote('');
+    try {
+      const result = await bridge.untrustCertificate();
+      if (result.status === 'cancelled') setNote('已取消管理员授权，未修改本机信任。');
+      else if (result.status === 'error') setErr(result.message || '移除信任失败');
+      else { setNote(result.trusted ? '证书仍在受信任存储中，请刷新核对。' : '已移除本机信任。'); setInfo({ ...info, ...result }); }
+    } catch (e) { setErr(describe(e)); } finally { setBusy(false); }
+  };
+  return <div className="subpanel"><h3>本机信任证书</h3>
+    <p className="muted">安装器与程序使用内部代码签名证书。把该证书加入本机受信任存储后，UAC 和安装器会显示发布者而不是“未知发布者”。此操作需要管理员权限，只信任当前应用自身的签名证书。</p>
+    {err && <p role="alert" className="message error">{err}</p>}{note && <p role="status" className="message">{note}</p>}
+    {!info ? <p className="muted">{busy ? '正在读取证书状态…' : '无法读取证书状态。'}</p> : info.signed === false ? <p className="message">当前应用未签名，没有可信任的发布者证书。请使用签名后的安装包。</p> : <>
+      <p>证书：{info.subject || '--'}</p>
+      <p className="muted">指纹 {info.thumbprint || '--'} · 到期 {info.notAfter || '--'}</p>
+      <p>本机状态：<strong>{info.trusted ? '已信任' : '未信任'}</strong></p>
+      <div className="actions"><button disabled={busy || info.trusted} onClick={() => void refresh()}>刷新状态</button><button className="primary" disabled={busy || info.trusted} onClick={() => void install()}>一键信任此证书（管理员）</button><button className="danger" disabled={busy || !info.trusted} onClick={() => void uninstall()}>移除信任</button></div>
+    </>}
+  </div>;
+}
+
 export function DesktopSettings({ client, initial, onSave }: { client: Client; initial: DesktopPrefs | null; onSave: (s: Session) => void }) {
   const [prefs, set] = useState(initial || emptyPrefs), [options, setOptions] = useState<ClassroomOption[]>([]), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   useEffect(() => { void client.request<ClassroomOption[]>('desktop/classroom-options').then(setOptions).catch(e => setErr(describe(e))); }, [client]);
@@ -14,7 +60,7 @@ export function DesktopSettings({ client, initial, onSave }: { client: Client; i
     e.preventDefault(); setErr(''); setBusy(true);
     try { onSave(await client.request<Session>('auth/preferences', prefs)); } catch (e) { setErr(describe(e)); } finally { setBusy(false); }
   };
-  return <section className="panel"><h2>大屏与开课设置</h2><form className="stack" onSubmit={save}><label className="check"><input type="checkbox" checked={prefs.autoStart} onChange={e => set(p => ({...p,autoStart:e.target.checked}))}/>登录后自动开课，有进行中的课时恢复</label><label>默认班级与学科<select value={prefs.classId + ':' + prefs.subjectId} onChange={e => { const [classId,subjectId] = e.target.value.split(':').map(Number); set(p => ({...p,classId,subjectId})); }}><option value="0:0">请选择开课班级与学科</option>{options.map(o => <option key={o.classId + ':' + o.subjectId} value={o.classId + ':' + o.subjectId}>{o.className} · {o.subjectName}</option>)}</select></label><label>默认放映方式<select value={prefs.office} onChange={e => set(p => ({...p,office:e.target.value as DesktopPrefs['office']}))}><option value="system">跟随 Windows 系统默认</option><option value="powerpoint">Microsoft PowerPoint</option><option value="wps">WPS 演示</option><option value="internal">应用内放映</option></select></label><button className="primary" disabled={busy || (prefs.autoStart && (!prefs.classId || !prefs.subjectId))}>保存开课设置</button></form>{err && <p role="alert" className="message error">{err}</p>}</section>;
+  return <section className="panel"><h2>大屏与开课设置</h2><form className="stack" onSubmit={save}><label className="check"><input type="checkbox" checked={prefs.autoStart} onChange={e => set(p => ({...p,autoStart:e.target.checked}))}/>登录后自动开课，有进行中的课时恢复</label><label>默认班级与学科<select value={prefs.classId + ':' + prefs.subjectId} onChange={e => { const [classId,subjectId] = e.target.value.split(':').map(Number); set(p => ({...p,classId,subjectId})); }}><option value="0:0">请选择开课班级与学科</option>{options.map(o => <option key={o.classId + ':' + o.subjectId} value={o.classId + ':' + o.subjectId}>{o.className} · {o.subjectName}</option>)}</select></label><label>默认放映方式<select value={prefs.office} onChange={e => set(p => ({...p,office:e.target.value as DesktopPrefs['office']}))}><option value="system">跟随 Windows 系统默认</option><option value="powerpoint">Microsoft PowerPoint</option><option value="wps">WPS 演示</option><option value="internal">应用内放映</option></select></label><button className="primary" disabled={busy || (prefs.autoStart && (!prefs.classId || !prefs.subjectId))}>保存开课设置</button></form>{err && <p role="alert" className="message error">{err}</p>}<CertificateTrust /></section>;
 }
 
 export function useDesktopCourseware() {

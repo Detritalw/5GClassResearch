@@ -10,4 +10,7 @@ contextBridge.exposeInMainWorld('fivegDesktop', {
   minimizeToolbar: () => ipcRenderer.invoke('classroom:collapse'),
   openToolbarDetails: open => ipcRenderer.invoke('classroom:details', open === true),
   resetClassroom: () => ipcRenderer.invoke('classroom:reset'),
+  certificateTrustStatus: () => ipcRenderer.invoke('trust:status'),
+  trustCertificate: () => ipcRenderer.invoke('trust:install'),
+  untrustCertificate: () => ipcRenderer.invoke('trust:uninstall'),
 });
