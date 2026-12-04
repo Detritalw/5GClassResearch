@@ -9,6 +9,17 @@ npm start
 
 建议终端 100 列 × 30 行以上，最低 64 列 × 22 行。达到 100 列时显示 28 列侧栏；按 `t` 切换深浅主题。Windows 推荐 WSL，原生 Windows 尚未验证。
 
+## 下载与发行版
+
+Windows 安装包与便携包发布在 [Releases](https://github.com/Detritalw/5GClassResearch/releases)：
+
+- `5G-Classroom-Setup-0.1.0-x64.exe`：NSIS 安装器（按用户安装，可改安装目录，创建桌面与开始菜单快捷方式）。安装包未做代码签名，首次运行可能出现 SmartScreen 提示。
+- `5G-Classroom-0.1.0-x64.zip`：免安装便携目录，解压后运行 `5GClassroom.exe`。
+
+安装包由 GitHub Actions 的 `windows-latest` 构建（`.github/workflows/release.yml`），每次推送 `v*` 标签都会重新构建并附加到对应 Release。尚未在真实教室电脑验收 Office/WPS 放映、双屏与 DPI，也未做安装包签名。
+
+网页版与 TUI 没有打包产物，按下方源码方式运行。
+
 ## 网页版（教师工作台）
 
 ```bash
