@@ -171,6 +171,15 @@ async function login(base, extras = {}, account = { username:'13800000000', pass
   return { cookie, session: signed.data };
 }
 
+test('health check answers without a session and sets no session cookie', async t => {
+  const base = await listen(t);
+  const health = await request(base, '/api/health');
+  assert.equal(health.response.status, 200);
+  assert.equal(health.data.status, 'ok');
+  assert.match(health.data.time, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(health.response.headers.get('set-cookie'), null);
+});
+
 test('web server creates an isolated anonymous session and requires same-origin confirmation', async t => {
   const base = await listen(t);
   const first = await request(base, '/api/session');

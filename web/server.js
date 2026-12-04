@@ -149,11 +149,12 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://file.5gzhike.com; connect-src 'self'; media-src 'self' https://file.5gzhike.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     let route = '';
     try {
-      if (desktop && req.headers['x-fiveg-desktop'] !== desktop.token) throw fail(403, '请从 Windows 客户端打开');
       const origin = configuredOrigin || 'http://127.0.0.1:' + req.socket.localPort;
       const url = new URL(req.url, origin);
       route = url.pathname;
       if (url.origin !== origin) throw fail(400, '请求地址无效');
+      if (route === '/api/health' && req.method === 'GET') return json(res, { status: 'ok', time: new Date().toISOString() });
+      if (desktop && req.headers['x-fiveg-desktop'] !== desktop.token) throw fail(403, '请从 Windows 客户端打开');
       if (req.method === 'GET' && assets.has(route)) {
         const [file, type, built] = assets.get(route);
         const path = join(built ? assetDir : __dirname, file);
