@@ -14,7 +14,7 @@ const { classroom, lessonState } = require('./classroom');
 const { modules } = require('./modules');
 const { beginAssistant, streamAssistant } = require('./assistant');
 
-const assets = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8', true]], ['/app.css', ['app.css', 'text/css; charset=utf-8']], ['/pdf.worker.mjs', ['pdf.worker.mjs', 'text/javascript; charset=utf-8', true]]]);
+const assets = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8', true]], ['/app.css', ['app.css', 'text/css; charset=utf-8']], ['/blora.css', ['blora.css', 'text/css; charset=utf-8']], ['/pdf.worker.mjs', ['pdf.worker.mjs', 'text/javascript; charset=utf-8', true]]]);
 const sameOrigin = (req, origin) => req.headers.origin === origin && req.headers['sec-fetch-site'] !== 'cross-site';
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const confirm = (req, b) => { if (req.headers['x-classroom-confirm'] !== 'yes' && b.confirmed !== true) throw fail(409, '请确认后再提交'); };
@@ -117,7 +117,7 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://file.5gzhike.com; connect-src 'self'; media-src 'self' https://file.5gzhike.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://file.5gzhike.com; connect-src 'self'; media-src 'self' https://file.5gzhike.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     let route = '';
     try {
       if (desktop && req.headers['x-fiveg-desktop'] !== desktop.token) throw fail(403, '请从 Windows 客户端打开');

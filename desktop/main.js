@@ -28,7 +28,7 @@ function toolbar(windowInfo) {
   slide = windowInfo.active ? windowInfo : null;
   if (!slide) { if (overlay && !overlay.isDestroyed()) overlay.hide(); return; }
   if (!overlay || overlay.isDestroyed()) {
-    overlay = new BrowserWindow({ width:900, height:150, show:false, frame:false, alwaysOnTop:true, skipTaskbar:true, hasShadow:false, resizable:false, movable:false, fullscreenable:false, backgroundColor:'#20273a', webPreferences:webPrefs(profile) });
+    overlay = new BrowserWindow({ width:900, height:150, show:false, frame:false, alwaysOnTop:true, skipTaskbar:true, hasShadow:false, resizable:false, movable:false, fullscreenable:false, backgroundColor:'#21292a', webPreferences:webPrefs(profile) });
     restrict(overlay);
     overlay.setMenu(null);
     overlay.webContents.on('before-input-event',(e,input) => { if (input.key === 'Escape') { e.preventDefault(); collapsed = true; toolbar(slide || {active:false}); } });

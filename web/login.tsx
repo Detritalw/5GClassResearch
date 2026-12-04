@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Client, asRow, describe, list, str } from './client';
 import type { DesktopData, Row, Session } from './client';
+import { AppearanceControls } from './appearance';
 
 const modes = [['password', '密码'], ['scan', 'APP 扫码'], ['link', '入口链接'], ['session', '业务会话'], ['recovery', '找回密码'], ['register', '注册']];
 export function Login({ client, onSession, onBack, desktop }: { client: Client; onSession: (s: Session) => void; onBack?: () => void; desktop?: DesktopData | null }) {
@@ -84,7 +85,7 @@ export function Login({ client, onSession, onBack, desktop }: { client: Client; 
     finally { setBusy(false); }
   };
   return <main className={'login-screen' + (desktop ? ' desktop-login' : '')}>
-    <div className="login-brand"><div className="logo">5G</div><p className="eyebrow">教师工作台</p><h1>高效课堂</h1>{desktop ? <section className="saved-accounts" aria-label="已保存账号"><h2>已保存账号</h2>{!saved.length && <p>还没有保存的账号。完成登录后，账号会出现在这里。</p>}<ul className="tile-list">{saved.map(a => <li key={a.id} className="item"><button disabled={busy} onClick={() => void savedAction(a.id)}>{a.name}</button><button className="quiet" disabled={busy} aria-label={'移除 ' + a.name} onClick={() => void savedAction(a.id,true)}>移除</button></li>)}</ul></section> : <p>从备课、课中互动，到课后分析。</p>}</div>
+    <div className="login-brand"><div className="logo">5G</div><p className="eyebrow">教师工作台</p><h1>高效课堂</h1>{desktop ? <section className="saved-accounts" aria-label="已保存账号"><h2>已保存账号</h2>{!saved.length && <p>还没有保存的账号。完成登录后，账号会出现在这里。</p>}<ul className="tile-list">{saved.map(a => <li key={a.id} className="item"><button disabled={busy} onClick={() => void savedAction(a.id)}>{a.name}</button><button className="quiet" disabled={busy} aria-label={'移除 ' + a.name} onClick={() => void savedAction(a.id,true)}>移除</button></li>)}</ul></section> : <p>从备课、课中互动，到课后分析。</p>}<AppearanceControls compact /></div>
     <section className="panel login-panel"><h2>{onBack ? '添加账号' : '登录教师账号'}</h2>
       <div className="tabs" aria-label="登录方式">{modes.map(([key, label]) => <button type="button" key={key} disabled={busy} className={key === mode ? 'selected' : ''} onClick={() => void choose(key)}>{label}</button>)}</div>
       <form key={mode} onSubmit={submit} className="stack">
