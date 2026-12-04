@@ -31,6 +31,7 @@ function upstream() {
       case '/tea/test/common/rank/list/': data = { rank_list: [{ id: 100, name: '测试学生', score: 1 }] }; break;
       case '/tea/test/common/rank/detail/': data = {}; break;
       case '/tea/test/common/grade/submit/': data = {}; break;
+      case '/tea/test/teaching/create/update/task/info/': data = { tea_task_id: 500001 }; break;
       case '/tea/test/classroom/get/handouts/info/': data = { object_id: 900, name: '下载测试讲义', q_list: [{ resource_type: 2, q_id: 1, file_name: '课堂课件.pptx', file_url: 'https://file.5gzhike.com/private/lesson.pptx' }] }; break;
       default: throw new Error('unexpected upstream request ' + path);
     }
@@ -87,13 +88,13 @@ function cookieFrom(response) {
   return value.split(';')[0];
 }
 
-async function login(base, extras = {}) {
+async function login(base, extras = {}, account = { username:'13800000000', password:'test-only' }) {
   const first = await request(base, '/api/session', { headers: extras });
   const cookie = cookieFrom(first.response);
   const signed = await request(base, '/api/auth/login', {
     method: 'POST', cookie,
     headers: { 'X-Classroom-Confirm': 'yes', ...extras },
-    body: { mode: 'password', username: '13800000000', password: 'test-only' },
+    body: { mode: 'password', ...account },
   });
   assert.equal(signed.response.status, 200, JSON.stringify(signed.data));
   return { cookie, session: signed.data };
@@ -178,6 +179,24 @@ test('start-default restores an existing lesson without opening another classroo
   assert.equal(f.workspaceCalls(), 1);
 });
 
+test('desktop preferences follow the selected account across switches', async t => {
+  const f = upstream(), desktop = memoryDesktop();
+  const base = await listen(t, { desktop, fetchImpl: f.fetchImpl });
+  const { cookie } = await login(base, { 'X-Fiveg-Desktop': 'desktop-test-token' });
+  const headers = { 'X-Fiveg-Desktop': 'desktop-test-token', 'X-Classroom-Confirm': 'yes' };
+  await request(base, '/api/auth/preferences', { method: 'POST', cookie, headers, body: { autoStart: true, classId: 20, subjectId: 3, office: 'wps' } });
+  const { session: second } = await login(base, { 'X-Fiveg-Desktop': 'desktop-test-token' }, { username:'13900000000', password:'test-only' });
+  assert.equal(second.account.id, '10:71');
+  await desktop.accounts.remember({ key:'10:72', store:{ user:'第二教师' }, client:{ uid:72, sessionid:'second', uuid:'second-device', expired:false } });
+  await desktop.accounts.set('10:72', { autoStart:false, classId:0, subjectId:0, office:'internal' });
+  const selected = await request(base, '/api/auth/select', { method: 'POST', cookie, headers, body: { id: '10:71' } });
+  assert.equal(selected.response.status, 200, JSON.stringify(selected.data));
+  assert.equal(selected.data.account.id, '10:71');
+  assert.equal(selected.data.desktop.prefs.office, 'wps');
+  assert.equal(selected.data.lesson.info.id, 1024701);
+  assert.equal(f.workspaceCalls(), 1);
+});
+
 test('POST writes require account and current revision while GET reads do not', async t => {
   const f = upstream();
   const base = await listen(t, { fetchImpl: f.fetchImpl });
@@ -193,6 +212,32 @@ test('POST writes require account and current revision while GET reads do not', 
     body: { classId: 20, subjectId: 3, selected: [100], delta: 1, type: 'student' },
   });
   assert.equal(write.response.status, 200, JSON.stringify(write.data));
+});
+
+test('object editor writes require confirmation, the current revision and lock unknown results in place', async t => {
+  const f = upstream();
+  let fail = false;
+  f.fetchImpl = (original => async (url, options) => {
+    if (url.pathname === '/tea/test/teaching/create/update/task/info/') {
+      if (fail) return { ok: false, status: 500, json: async () => ({ response: 'error', message: 'network stopped' }) };
+    }
+    return original(url, options);
+  })(f.fetchImpl);
+  const base = await listen(t, { fetchImpl: f.fetchImpl });
+  const { cookie, session } = await login(base);
+  const body = { name:'编辑器测试', catalogId:7, startTime:'2026-12-04 08:00', endTime:'2026-12-04 20:00', clsIds:[20], resources:[{ resource_id:1, resource_type:1, ask_list:[{ ask_id:2, score:1 }] }] };
+  const headers = { 'X-Classroom-Account':session.account.id, 'X-Classroom-Revision':String(session.revision) };
+  const unconfirmed = await request(base, '/api/workbench/task-editor-save', { method:'POST', cookie, headers, body });
+  assert.equal(unconfirmed.response.status, 409);
+  const stale = await request(base, '/api/workbench/task-editor-save', { method:'POST', cookie, headers:{ ...headers, 'X-Classroom-Confirm':'yes', 'X-Classroom-Revision':String(session.revision - 1) }, body });
+  assert.equal(stale.response.status, 409);
+  const saved = await request(base, '/api/workbench/task-editor-save', { method:'POST', cookie, headers:{ ...headers, 'X-Classroom-Confirm':'yes' }, body });
+  assert.equal(saved.response.status, 200, JSON.stringify(saved.data));
+  const revision = saved.response.headers.get('x-classroom-revision');
+  assert.notEqual(revision, String(session.revision));
+  fail = true;
+  const unknown = await request(base, '/api/workbench/task-editor-save', { method:'POST', cookie, headers:{ ...headers, 'X-Classroom-Confirm':'yes', 'X-Classroom-Revision':revision }, body });
+  assert.notEqual(unknown.response.status, 200);
 });
 
 test('leaving a browser account removes its lesson and rejects its old account header', async t => {

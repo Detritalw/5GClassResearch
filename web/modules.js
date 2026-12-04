@@ -30,6 +30,47 @@ async function recordingRows(a, b) {
   return a.features.loadRecordedCourses({ scope: b.scope === 'mine' ? 'mine' : 'public', page: page(b.page), keyword: word(b.keyword), teachingTag: word(b.tag), gradeId: Number(b.gradeId) || 0, subjectId: Number(b.subjectId) || 0, courseType: Number(b.courseType) || 0, isReviewed: word(b.isReviewed), transcodeStatus: word(b.transcodeStatus) });
 }
 
+async function taskEditorOptions(a) {
+  const catalog = await a.features.loadCurrentCatalog();
+  const bookId = Number(catalog.book_id ?? 0) || 0;
+  const [books, targets] = await Promise.all([
+    a.features.loadBooks(),
+    a.features.loadHandoutSendTargets(Number(catalog.subject_id) || 0),
+  ]);
+  const currentBookId = bookId || Number(books[0]?.book_id ?? books[0]?.id) || 0;
+  const chapters = currentBookId ? await a.features.loadBookCatalog(currentBookId) : [];
+  return { catalog, books, targets, chapters };
+}
+
+function editorAskList(ask) {
+  return {
+    ask_id: Number(ask.ask_id ?? ask.id) || 0,
+    score: ask.score === '' || ask.score === undefined ? '' : Number(ask.score),
+    fill_score: items(ask.fill_score),
+    score_status: ask.score_status === true,
+  };
+}
+
+function editorResources(value) {
+  return items(value).map(resource => ({
+    resource_id: Number(resource.resource_id) || 0,
+    resource_type: Number(resource.resource_type) || 1,
+    name: word(resource.name, 300),
+    ask_list: items(resource.ask_list).map(editorAskList),
+  }));
+}
+
+function editorGroups(value) {
+  return items(value).map(group => ({
+    name: word(group.name, 80),
+    desc: word(group.desc, 200),
+    question_list: items(group.question_list).map(question => ({
+      id: Number(question.id) || 0,
+      name: word(question.name, 300),
+      ask_list: items(question.ask_list).map(editorAskList),
+    })),
+  }));
+}
 async function scoreContext(a, b) {
   const classKey = [...a.store.metadata].find(([, cls]) => Number(cls.id) === id(b.classId))?.[0];
   if (!classKey) throw new ApiError('请选择当前账号的班级');
@@ -78,6 +119,25 @@ const modules = {
     if (b.classType !== 2) throw new ApiError('只能删除虚拟班级');
     return a.features.deleteVirtualClass(id(b.classId));
   }),
+  'roster-groups': read((a, b) => a.features.loadGroups(id(b.classId))),
+  'roster-group-save': write('roster-group', (a, b) => a.features.saveGroup({
+    classId: id(b.classId),
+    groupId: Number(b.groupId) || 0,
+    name: word(b.name, 10),
+    students: items(b.students).map(student => ({ id: id(student.id), role: Number(student.role) })),
+  })),
+  'roster-group-delete': write('roster-group', (a, b) => a.features.deleteGroup(id(b.groupId))),
+  'roster-labels': read((a, b) => a.features.loadClassLabels(id(b.classId), Number(b.subjectId) || 0)),
+  'roster-label-save': write('roster-label', (a, b) => a.features.saveClassLabel({
+    labelId: Number(b.labelId) || 0,
+    name: word(b.name, 10),
+    classId: id(b.classId),
+    subjectId: Number(b.subjectId) || 0,
+    studentIds: items(b.studentIds).map(id),
+  })),
+  'roster-label-delete': write('roster-label', (a, b) => a.features.saveClassLabel({ labelId: id(b.labelId), classId: id(b.classId), subjectId: Number(b.subjectId) || 0, remove: true })),
+  'roster-student-labels': read((a, b) => a.features.loadStudentLabels(id(b.classId), id(b.studentId))),
+  'roster-student-label-save': write('roster-label', (a, b) => a.features.saveStudentLabels({ classId: id(b.classId), studentId: id(b.studentId), labelIds: items(b.labelIds).map(id) })),
   evaluation: read((a, b) => a.features.loadEvaluation({ classId: id(b.classId), subjectId: Number(b.subjectId) || 0, keyword: word(b.keyword), sort: b.sort || 'score_desc', startDate: word(b.startDate), endDate: word(b.endDate) })),
   'evaluation-detail': read(async (a, b) => {
     const report = await modules.evaluation.run(a, b), row = items(report[(b.type === 'group' ? 'group' : 'student') + '_list']).find(s => Number(s.id) === id(b.id));
@@ -166,7 +226,7 @@ const modules = {
       return { bytes: await readFile(filePath), name: 'paper.pdf', type: 'application/pdf' };
     });
   }),
-  'resource-plaza': read(async (a, b) => rows((await a.features.loadHandoutResources({ resourceType: Number(b.type) || 2, curPage: page(b.page), keyword: word(b.keyword), fromPlatform: Number(b.platform) || 2 })).map(r => ({ ...r, preview: safeResourceLink(r.origin_file_url || r.file_url || r.preview_url) })), a.features.handoutResourceMeta)),
+  'resource-plaza': read(async (a, b) => rows((await a.features.loadHandoutResources({ resourceType: Number(b.type) || 2, catalogId: Number(b.catalogId) || undefined, curPage: page(b.page), keyword: word(b.keyword), fromPlatform: Number(b.platform) || 2 })).map(r => ({ ...r, preview: safeResourceLink(r.origin_file_url || r.file_url || r.preview_url) })), a.features.handoutResourceMeta)),
   'resource-detail': read(async (a, b) => {
     const result = await modules['resource-plaza'].run(a, b);
     const row = result.rows.find(r => Number(r.resource_id) === id(b.id) && Number(r.resource_type) === (Number(b.type) || 2));
@@ -202,6 +262,32 @@ const modules = {
   exams: read(async (a, b) => rows(await a.features.loadExams({ curPage: page(b.page), keyword: word(b.keyword), classIds: b.classId ? [id(b.classId)] : [] }), a.features.examMeta)),
   'task-detail': read((a, b) => a.features.loadTaskDetail({ taskId: id(b.id), classId: Number(b.classId) || 0 })),
   'exam-detail': read((a, b) => a.features.loadExamDetail(id(b.id))),
+  'task-editor-options': read(a => taskEditorOptions(a)),
+  'task-editor-question-asks': read((a, b) => a.features.loadQuestionAskLists(items(b.ids).map(Number).filter(value => Number.isSafeInteger(value) && value > 0))),
+  'task-editor-save': write('objects', (a, b) => a.features.saveTask({
+    teaRsId: Number(b.teaRsId) || 0, taskId: Number(b.taskId) || 0,
+    name: word(b.name, 40), catalogId: id(b.catalogId), oldCatalogId: Number(b.oldCatalogId) || id(b.catalogId),
+    startTime: word(b.startTime, 16), endTime: word(b.endTime, 16), shareType: Number(b.shareType) || 1,
+    receiveType: Number(b.receiveType) || 1, selectClassList: items(b.selectClassList),
+    clsIds: items(b.clsIds).map(id), groupList: items(b.groupList).map(group => ({ id: id(group.id), cls_id: id(group.cls_id), type: Number(group.type) || 1 })),
+    stuList: items(b.stuList).map(student => ({ id: id(student.id), cls_id: id(student.cls_id) })),
+    answerOpenType: Number(b.answerOpenType) || 1, answerOpenTime: Number(b.answerOpenTime) || 0,
+    scoreShowType: Number(b.scoreShowType) || 1, standardSet: Number(b.standardSet) || 0,
+    standardValue: Number(b.standardValue) || 0, standardReward: Number(b.standardReward) || 0,
+    scoreSet: Number(b.scoreSet) || 0, correctType: Number(b.correctType) || 1, demand: word(b.demand, 100),
+    resources: editorResources(b.resources), taskType: Number(b.taskType) || 1,
+  })),
+  'exam-editor-save': write('objects', (a, b) => a.features.saveExam({
+    teaExamId: Number(b.teaExamId) || 0, examId: Number(b.examId) || 0,
+    name: word(b.name, 40), examDate: word(b.examDate, 10), startTime: word(b.startTime, 5), duration: Number(b.duration) || 0,
+    catalogIds: items(b.catalogIds).map(Number).filter(value => Number.isSafeInteger(value) && value > 0),
+    receiveClass: items(b.receiveClass).map(Number).filter(value => Number.isSafeInteger(value) && value > 0),
+    shareType: Number(b.shareType) || 1, correctType: Number(b.correctType) || 1,
+    answerOpenType: Number(b.answerOpenType) || 1, answerOpenTime: Number(b.answerOpenTime) || 0,
+    scoreShowType: Number(b.scoreShowType) || 1, standardSet: Number(b.standardSet) || 0,
+    standardValue: Number(b.standardValue) || 0, standardReward: Number(b.standardReward) || 0,
+    groups: editorGroups(b.groups),
+  })),
   'exam-publish-info': read((a, b) => a.features.loadExamPublishInfo(id(b.id))),
   'object-publish': write('objects', (a, b) => a.features.publishObject({ objectId: id(b.id), objectType: Number(b.objectType), sendType: Number(b.sendType) })),
   'task-urge': write('objects', (a, b) => a.features.urgeTask({ taskId: id(b.id), classId: id(b.classId), taskName: word(b.name, 100), taskType: Number(b.taskType) || 1 })),

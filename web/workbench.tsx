@@ -8,6 +8,8 @@ import { LessonAnalysis } from './analysis-view';
 import { GradingPanel } from './grading';
 import { RosterPanel } from './roster';
 import { MoralEvaluateDetail, MoralEvaluatePanel, MoralPraisePanel, MoralSettingsPanel, MoralTemplatePanel } from './moral';
+import { TaskEditor } from './task-editor';
+import { detailMatches, pageHash, selectedTab, tabFromHash } from './navigation';
 
 const configs: Record<string, [string, string, string?][]> = {
   roster: [['roster','我的班级'], ['school-roster','学校班级']],
@@ -52,8 +54,8 @@ function Sheet({ rows, render, select }: { rows: Row[]; render?: (r: Row) => Rea
   return <ul className="tile-list">{rows.map((r,i) => <li className="item" key={i}><div>{select?.(r)}{!select && <strong>{name(r) || '记录 ' + (i + 1)}</strong>}<div className="muted">{['status','score','update_time','date','class_name','tea_name','subject_name'].filter(k => scalar(r,k) && scalar(r,k) !== name(r)).map(k => scalar(r,k)).join(' · ')}</div></div><div className="actions">{render?.(r)}</div></li>)}</ul>;
 }
 
-export function Workbench({ page, client, classes, onExpired, onRefresh }: { page: string; client: Client; classes: Choice[]; onExpired: () => void; onRefresh: () => void }) {
-  const [tab, setTab] = useState(configs[page]?.[0][0] || 'score-list');
+export function Workbench({ page, initialTab, client, classes, onExpired, onRefresh }: { page: string; initialTab?: string; client: Client; classes: Choice[]; onExpired: () => void; onRefresh: () => void }) {
+  const [tab, setTab] = useState(selectedTab(page, configs[page] || [], initialTab || tabFromHash(location.hash)));
   const [classId, setClassId] = useState(0), [subjectId, setSubjectId] = useState(0);
   const [startDate, setStart] = useState(page === 'push' ? dateString(90) : ''), [endDate, setEnd] = useState(page === 'push' ? dateString(0) : '');
   const [keyword, setKeyword] = useState(''), [type, setType] = useState('student'), [scope, setScope] = useState('public'), [kind, setKind] = useState(1), [moralType, setMoralType] = useState(0);
@@ -61,7 +63,7 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [notice, setNotice] = useState('');
   const [data, setData] = useState<unknown>(null), [detail, setDetail] = useState<unknown>(null), [detailRow, setDetailRow] = useState<Row | null>(null);
   const [selected, setSelected] = useState<number[]>([]), [delta, setDelta] = useState(1);
-  const [edit, setEdit] = useState<'handout'|'share'|'send'|'move'|'publish'|'print'|null>(null);
+  const [edit, setEdit] = useState<'handout'|'share'|'send'|'move'|'publish'|'print'|'task'|'exam'|null>(null);
   const [form, setForm] = useState<Row>({});
   const [teachers, setTeachers] = useState<TeacherOption[]>([]), [chapters, setChapters] = useState<(ChapterOption & { label: string })[]>([]);
   const [sendTargets, setSendTargets] = useState<Row[]>([]), [targetClass, setTargetClass] = useState(''), [targetType, setTargetType] = useState(1);
@@ -82,14 +84,29 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
     finally { setBusy(false); }
   };
   const clear = () => { setDetail(null); setDetailRow(null); setSelected([]); setEdit(null); };
-  const load = async (n = 1, endpoint = tab) => {
+  const readRows = async (n = 1, endpoint = tab, keepEditor = false) => {
     const result = await request(endpoint, { ...params, page: n });
     if (result === undefined) return false;
-    setData(result); setLoaded(true); setPageNo(n); clear();
-    return true;
+    setData(result); setLoaded(true); setPageNo(n);
+    if (keepEditor) { setDetail(null); setDetailRow(null); setSelected([]); }
+    else clear();
+    return unpack(result, tab === 'evaluation' ? type + '_list' : undefined);
   };
+  const load = async (n = 1, endpoint = tab) => Boolean(await readRows(n, endpoint));
   useEffect(() => { if (['current-exams','handouts','push-history','assistants','notices','recordings','permissions','catalog'].includes(tab)) void load(); }, []);
-  const change = (key: string) => { setTab(key); setData(null); setLoaded(false); setPageNo(1); setKind(1); setMoralType(0); setErr(''); clear(); };
+  const change = (key: string) => {
+    setTab(key); setData(null); setLoaded(false); setPageNo(1); setKind(1); setMoralType(0); setErr(''); clear();
+    const hash = pageHash(page, key);
+    if (location.hash !== hash) history.replaceState(null, '', hash);
+  };
+  useEffect(() => {
+    const onHash = () => {
+      const next = selectedTab(page, configs[page] || [], tabFromHash(location.hash));
+      if (next !== tab) change(next);
+    };
+    addEventListener('hashchange', onHash);
+    return () => removeEventListener('hashchange', onHash);
+  }, [page]);
   const rows = unpack(data, tab === 'evaluation' ? type + '_list' : undefined);
   const visible = ['catalog','score-list'].includes(tab) && keyword ? rows.filter(r => (name(r) + ' ' + field(r, 'url')).toLowerCase().includes(keyword.toLowerCase())) : rows;
   const meta = asRow(asRow(data).meta);
@@ -161,7 +178,7 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
   const rowActions = (r: Row) => <><button disabled={busy} onClick={() => void showDetail(r)}>{tab === 'score-list' ? '明细' : '查看'}</button>
     {tab === 'handouts' && Number(r.paper_id) > 0 && <button disabled={busy} onClick={() => { setForm({ ...r, paperId: r.paper_id }); setEdit('print'); }}>打印</button>}
     {tab === 'resource-plaza' && <><button disabled={busy} title={str(r.preview)} onClick={() => void runObject(r, 'resource-collect', { id: r.resource_id, type: kind === 1 ? 2 : 1 }, Number(r.is_collection) === 1 ? '确认取消收藏该资源？' : '确认收藏该资源？', '收藏状态已更新。')}>{Number(r.is_collection) === 1 ? '取消收藏' : '收藏'}</button><button disabled={busy} onClick={() => void openTeachers(r, 'share')}>分享</button>{r.opt_type && <button className="danger" disabled={busy} onClick={() => void request('resource-remove', { id: r.resource_id, type: kind === 1 ? 2 : 1 }, '确认移除该资源？此操作会改变所有引用处。').then(v => {if(v!==undefined){setNotice('资源已移除。');void load(pageNo);}})}>移除</button>}</>}
-    {['tasks','exams'].includes(tab) && <><button disabled={busy} onClick={() => void openTeachers(r, 'publish')}>发布</button><button disabled={busy} onClick={() => void openMove(r)}>移动</button><button disabled={busy} onClick={() => void openTeachers(r, 'share')}>分享</button><button className="danger" disabled={busy} onClick={() => void request('object-delete', { id: objectId(r), objectType: tab === 'tasks' ? 1 : 2, classId: classIdOf(r), clsIds: list(r.cls_list).map(x => Number(x.id)) }, '确认删除该' + (tab === 'tasks' ? '作业' : '考试') + '？').then(v => {if(v!==undefined){setNotice('已删除。');void load(pageNo);}})}>删除</button></>}
+    {['tasks','exams'].includes(tab) && <><button disabled={busy} onClick={() => { setForm(r); setEdit(tab === 'tasks' ? 'task' : 'exam'); setDetail(null); setDetailRow(null); }}>编辑</button><button disabled={busy} onClick={() => void openTeachers(r, 'publish')}>发布</button><button disabled={busy} onClick={() => void openMove(r)}>移动</button><button disabled={busy} onClick={() => void openTeachers(r, 'share')}>分享</button><button className="danger" disabled={busy} onClick={() => void request('object-delete', { id: objectId(r), objectType: tab === 'tasks' ? 1 : 2, classId: classIdOf(r), clsIds: list(r.cls_list).map(x => Number(x.id)) }, '确认删除该' + (tab === 'tasks' ? '作业' : '考试') + '？').then(v => {if(v!==undefined){setNotice('已删除。');void load(pageNo);}})}>删除</button></>}
     {tab === 'tasks' && Number(r.send_status) === 1 && (objectNumber(r.complete_info, 'complete_num') || Number(r.stu_num) || 0) < (objectNumber(r.complete_info, 'all_num') || Number(r.total_num) || 0) && <button disabled={busy} onClick={() => void runObject(r, 'task-urge', { id: objectId(r), classId: classIdOf(r), name: name(r), taskType: Number(r.task_type) || 1 }, '确认提醒未交学生？', '已发送催交提醒。')}>催交</button>}
     {tab === 'notices' && rowId(r) > 0 && <button disabled={busy} onClick={() => void request('notice-read', { id: rowId(r), type: kind }, '标为已读？').then(v => { if (v !== undefined) void load(pageNo); })}>标为已读</button>}
     {tab === 'catalog' && r.executable === true && <button disabled={busy} onClick={() => { setDetailRow(r); void request('catalog-read', { id: r.id }).then(setDetail); }}>执行已核验查询</button>}
@@ -184,6 +201,8 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
     {['score-list','evaluation','catalog','recordings','paper-tasks','resource-plaza','resource-external','moral-templates','exams'].includes(tab) && <label>关键词<input type="search" value={keyword} onChange={e => { setKeyword(e.target.value); if (!['catalog','score-list'].includes(tab)) setLoaded(false); }} /></label>}</div></>}
     {tab === 'score-list' && loaded && <div className="actions"><label>分值<input type="number" min="-999" max="999" value={delta} onChange={e => setDelta(Number(e.target.value))} /></label><button className="primary" disabled={busy || !selected.length || !delta} onClick={() => void submitScore()}>提交评分（{selected.length}）</button></div>}
     {tab === 'handouts' && <button disabled={busy} onClick={() => { setEdit('handout'); setForm({}); }}>新建讲义</button>}
+    {tab === 'tasks' && <button disabled={busy} onClick={() => { setEdit('task'); setForm({ _new:true }); }}>新建作业</button>}
+    {tab === 'exams' && <button disabled={busy} onClick={() => { setEdit('exam'); setForm({ _new:true }); }}>新建考试</button>}
     {tab === 'notices' && loaded && <div className="actions"><span>未读 {str(asRow(data).unread)}</span><button disabled={busy} onClick={() => void request('notice-read', { all:true, type:kind }, '将本组消息全部标为已读？').then(v => { if (v !== undefined) void load(pageNo); })}>全部已读</button></div>}
     {tab === 'evaluation' && loaded && <div className="actions"><button disabled={busy} onClick={() => void exportEvaluation('summary')}>导出汇总</button><button disabled={busy} onClick={() => void exportEvaluation('current')}>导出当前列表</button></div>}
     {loaded && (rows.length || Array.isArray(data) || childLists.some(k => k in asRow(data)) ? <Sheet rows={visible} render={rowActions} select={tab === 'score-list' ? r => <label className="check"><input type={type === 'group' ? 'radio' : 'checkbox'} name={type === 'group' ? 'score-group' : undefined} checked={selected.includes(rowId(r))} onChange={e => setSelected(type === 'group' ? [rowId(r)] : e.target.checked ? [...selected, rowId(r)] : selected.filter(x => x !== rowId(r)))} />{name(r)}</label> : undefined} /> : <Data data={data} />)}
@@ -196,6 +215,25 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
     {tab === 'moral-templates' && <section className="panel"><div className="between"><h2>考评模板</h2><span className="muted">删除和启用模板会影响后续考评录入。</span></div><MoralTemplatePanel client={client} rows={rows} onReload={() => load(pageNo)} onExpired={onExpired} /></section>}
     {tab === 'moral-settings' && <section className="panel"><div className="between"><h2>全校德育设置</h2><span className="muted">教师授权和全校命名变更需二次确认。</span></div><MoralSettingsPanel client={client} onExpired={onExpired} /></section>}
     {tab === 'lessons' && <LessonAnalysis client={client} classes={classes} onExpired={onExpired} />}
+    {(edit === 'task' || edit === 'exam') && <TaskEditor client={client} kind={edit} row={form._new ? null : form} onClose={() => setEdit(null)} onSaved={async (expected, returnedId) => {
+      const fresh = await readRows(pageNo, edit, true);
+      if (!fresh) throw new Error('列表回读失败');
+      const row = fresh.find(value => (returnedId && objectId(value) === returnedId)
+        || (expected.objectId && objectId(value) === expected.objectId)
+        || (!expected.objectId && name(value) === expected.name && list(expected.classIds).map(Number).includes(classIdOf(value))));
+      if (!row) throw new Error('列表中未找到刚保存的对象，可能当前页或筛选条件不包含它');
+      const rowIdValue = row ? objectId(row) : 0;
+      const savedId = returnedId || rowIdValue;
+      if (savedId) {
+        const result = await request(edit === 'task' ? 'task-detail' : 'exam-detail', { id: savedId, classId: expected.classId || 0 });
+        const aliases = returnedId && rowIdValue && returnedId !== rowIdValue ? [rowIdValue] : [];
+        if (!result || !detailMatches(edit, expected, savedId, asRow(result), aliases)) throw new Error('详情回读内容与保存项不一致');
+      } else {
+        setNotice('已保存并回读列表。列表未提供稳定对象 ID，详情尚未自动核验，请从列表打开确认。');
+        return;
+      }
+      setNotice('已保存，并完成列表和详情回读核验。');
+    }} onExpired={onExpired} />}
     {edit && ['share','move','publish','send','print'].includes(edit) && <section className="panel"><div className="between"><h2>{name(form) || '资源操作'}</h2><button onClick={() => setEdit(null)}>关闭</button></div>
       {edit === 'print' && <div className="stack"><p>PDF 由学校原系统生成。生成请求发出后，请在当前面板手动查询状态，再下载文件。</p><div className="actions"><label>包含答案<select id="paper-answer"><option value="0">否</option><option value="1">是</option></select></label><button className="primary" disabled={busy} onClick={async () => {
         const answer = Number((document.getElementById('paper-answer') as HTMLSelectElement | null)?.value);

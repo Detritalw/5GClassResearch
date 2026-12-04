@@ -2,17 +2,25 @@
 'use strict';
 const { randomUUID } = require('node:crypto');
 const { createWriteStream } = require('node:fs');
-const { mkdir, open, rename, rm } = require('node:fs/promises');
-const { basename, extname, join } = require('node:path');
+const { mkdir, open, readFile, rename, rm, writeFile } = require('node:fs/promises');
+const { basename, dirname, extname, join, resolve } = require('node:path');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const MAX_DOWNLOAD = 400 * 1024 * 1024;
 const allowed = new Set(['.ppt','.pptx','.pps','.ppsx','.pdf']);
 
 function fileName(disposition) {
-  const val = String(disposition || '').split("filename*=UTF-8''")[1];
+  const value = String(disposition || '');
+  const extended = /(?:^|;)\s*filename\*\s*=\s*([^;]+)/i.exec(value)?.[1]?.trim();
+  const basic = /(?:^|;)\s*filename\s*=\s*(?:"((?:\\.|[^"])*)"|([^;]*))/i.exec(value);
+  const val = extended || basic?.[1] || basic?.[2]?.trim();
   let raw = '';
-  try { if (val) raw = decodeURIComponent(val); } catch {}
+  try {
+    if (val) {
+      const encoded = extended ? val.replace(/^[^']*'[^']*'/, '').replace(/^"|"$/g, '') : val.replace(/\\(["\\])/g, '$1');
+      raw = extended ? decodeURIComponent(encoded) : encoded;
+    }
+  } catch {}
   const cleaned = basename(raw.replaceAll(String.fromCharCode(92), '/')).split('').map(c => c.charCodeAt(0) < 32 || '<>:"/|?*'.includes(c) ? '_' : c).join('').trim();
   const ext = extname(cleaned).toLowerCase();
   if (!allowed.has(ext)) throw new Error('此文件不是支持的 PPT、PPS 或 PDF 课件');
@@ -26,14 +34,17 @@ async function checkSignature(path, ext) {
     if (bytesRead < 8 || !valid) throw new Error('课件文件格式与下载内容不符');
   } finally { await handle.close(); }
 }
-async function saveCourseware({ response, directory, signal, progress }) {
+async function saveCourseware({ response, directory, signal, progress, owner }) {
   if (!response.ok || !response.body) throw new Error('课件下载不可用，请重新打开讲义后重试');
+  if (!owner) throw new Error('课件缓存缺少当前账号，请重新登录');
   const { base, ext } = fileName(response.headers.get('content-disposition'));
   const totalHeader = Number(response.headers.get('content-length'));
   const total = Number.isSafeInteger(totalHeader) && totalHeader > 0 ? totalHeader : 0;
   if (total > MAX_DOWNLOAD) throw new Error('课件超过 400 MB');
   const parent = join(directory, randomUUID());
+  const marker = join(parent, 'owner');
   await mkdir(parent, { recursive: true });
+  await writeFile(marker, String(owner), { flag:'wx', mode:0o600 });
   const part = join(parent, 'download.part'), target = join(parent, base + ext);
   let received = 0, previous = 0;
   try {
@@ -48,7 +59,15 @@ async function saveCourseware({ response, directory, signal, progress }) {
     await checkSignature(part, ext);
     await rename(part, target);
     progress({ name:base + ext, received, total: total || received, stage: 'downloaded' });
-    return { file: target, name: base + ext, base, ext };
+    return { file: target, name: base + ext, base, ext, directory:parent, owner:String(owner) };
   } catch (error) { await rm(parent, { recursive: true, force: true }); throw error; }
 }
-module.exports = { saveCourseware, fileName };
+async function verifyCoursewareOwner(asset, account) {
+  if (!asset?.file || !asset?.owner || !asset?.directory || !account) throw new Error('课件缓存身份信息不完整，请重新下载');
+  const directory = resolve(asset.directory), file = resolve(asset.file);
+  if (dirname(file) !== directory) throw new Error('课件缓存路径无效，请重新下载');
+  const marker = await readFile(join(directory, 'owner'), 'utf8').catch(() => '');
+  if (marker.trim() !== String(asset.owner) || String(asset.owner) !== String(account)) throw new Error('课件缓存不属于当前账号，请重新下载');
+  return true;
+}
+module.exports = { saveCourseware, fileName, verifyCoursewareOwner };

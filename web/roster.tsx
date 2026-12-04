@@ -34,6 +34,14 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
   const [importIds, setImportIds] = useState<number[]>([]);
   const [virtualSubjects, setVirtualSubjects] = useState<Row[]>([]);
   const [virtualSubjectIds, setVirtualSubjectIds] = useState<number[]>([]);
+  const [groups, setGroups] = useState<Row[]>([]);
+  const [group, setGroup] = useState<Row | null>(null);
+  const [groupName, setGroupName] = useState(''), [groupMembers, setGroupMembers] = useState<Row[]>([]);
+  const [labels, setLabels] = useState<Row[]>([]), [subjects, setSubjects] = useState<Row[]>([]);
+  const [labelSubjectId, setLabelSubjectId] = useState(0), [label, setLabel] = useState<Row | null>(null);
+  const [labelName, setLabelName] = useState(''), [labelStudents, setLabelStudents] = useState<number[]>([]);
+  const [studentLabel, setStudentLabel] = useState<Row | null>(null), [personalLabels, setPersonalLabels] = useState<Row[]>([]);
+  const [personalIds, setPersonalIds] = useState<number[]>([]), [originalPersonalIds, setOriginalPersonalIds] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -183,6 +191,131 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
     });
   };
 
+  const loadGroups = async () => {
+    await run(async () => {
+      setGroups(list(await client.request<Row[]>('workbench/roster-groups', { classId })));
+      setGroup(null);
+    });
+  };
+
+  const editGroup = (row?: Row) => {
+    const members = list(row?.stu_list).flatMap(member => {
+      const memberId = Number(member.id ?? member.stu_id);
+      const listed = rows.find(student => studentId(student) === memberId);
+      return memberId > 0 ? [{ ...(listed || {}), id: memberId, role: Number(member.role) || 1 }] : [];
+    });
+    setGroup(row || {}); setGroupName(str(row?.name));
+    setGroupMembers(members.length ? members : rows.map(student => ({ ...student, role: 1 })));
+  };
+
+  const saveGroup = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const students = groupMembers.filter(member => studentId(member) > 0).map(member => ({ id: studentId(member), role: Number(member.role) }));
+    if (!groupName.trim() || !students.some(member => member.role === 2) || !students.some(member => member.role === 1)) {
+      setError('小组需要名称、组长和至少一名组员'); return;
+    }
+    const leader = rows.find(student => studentId(student) === students.find(member => member.role === 2)?.id);
+    if (!confirm('确认保存小组“' + groupName.trim() + '”？成员 ' + students.length + ' 人，组长 ' + (leader ? studentName(leader) : '已选学生'))) return;
+    await run(async () => {
+      await client.request('workbench/roster-group-save', { classId, groupId: Number(group?.id) || 0, name: groupName.trim(), students }, { confirmed: true });
+      await loadGroups();
+      setNotice('小组已保存并通过列表回读。');
+    });
+  };
+
+  const deleteGroup = async () => {
+    const groupId = Number(group?.id);
+    if (!groupId) return;
+    if (!confirm('确认删除小组“' + str(group?.name) + '”？')) return;
+    await run(async () => {
+      await client.request('workbench/roster-group-delete', { groupId }, { confirmed: true });
+      await loadGroups();
+      setNotice('小组已删除并通过列表回读。');
+    });
+  };
+
+  const loadLabels = async (subjectId = labelSubjectId) => {
+    if (!subjectId) return;
+    await run(async () => {
+      setLabelSubjectId(subjectId);
+      setLabels(list(await client.request<Row[]>('workbench/roster-labels', { classId, subjectId })));
+      setLabel(null);
+    });
+  };
+
+  const openLabels = async () => {
+    await run(async () => {
+      const value = list(await client.request<Row[]>('classroom/subjects', { classId }));
+      const nextSubjects = value.length ? value : list(await client.request<Row[]>('workbench/school-subjects', {}));
+      setSubjects(nextSubjects);
+      const first = subjectIdOf(nextSubjects[0] || {}) || 0;
+      setLabelSubjectId(first);
+      if (first) setLabels(list(await client.request<Row[]>('workbench/roster-labels', { classId, subjectId: first })));
+    });
+  };
+
+  const editLabel = (row?: Row) => {
+    setLabel(row || {}); setLabelName(str(row?.name));
+    setLabelStudents(list(row?.stu_list).map(student => Number(student.stu_id ?? student.id)).filter(Boolean));
+  };
+
+  const saveLabel = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!labelName.trim() || !labelSubjectId) { setError('请填写标签名称并选择学科'); return; }
+    if (!confirm('确认保存标签“' + labelName.trim() + '”，关联 ' + labelStudents.length + ' 名学生？')) return;
+    await run(async () => {
+      await client.request('workbench/roster-label-save', { labelId: Number(label?.id) || 0, name: labelName.trim(), classId, subjectId: labelSubjectId, studentIds: labelStudents }, { confirmed: true });
+      setLabel(null); await loadLabels(labelSubjectId);
+      setNotice('班级标签已保存并通过列表回读。');
+    });
+  };
+
+  const deleteLabel = async () => {
+    const labelId = Number(label?.id);
+    if (!labelId) return;
+    if (!confirm('确认删除标签“' + str(label?.name) + '”？')) return;
+    await run(async () => {
+      await client.request('workbench/roster-label-delete', { labelId, classId, subjectId: labelSubjectId }, { confirmed: true });
+      setLabel(null); await loadLabels(labelSubjectId);
+      setNotice('班级标签已删除并通过列表回读。');
+    });
+  };
+
+  const chosenPersonalIds = (value: Row[]) => value.flatMap(subject => list(subject.label_list)
+    .filter(label => Number(label.status) === 1)
+    .map(label => Number(label.id ?? label.label_id)))
+    .filter(Boolean);
+  const openPersonalLabels = async (row: Row) => {
+    await run(async () => {
+      const value = list(await client.request<Row[]>('workbench/roster-student-labels', { classId, studentId: studentId(row) }));
+      const chosen = chosenPersonalIds(value);
+      setStudentLabel(row); setPersonalLabels(value); setPersonalIds(chosen); setOriginalPersonalIds(chosen);
+    });
+  };
+
+  const savePersonalLabels = async () => {
+    if (!studentLabel) return;
+    const added = personalIds.filter(labelId => !originalPersonalIds.includes(labelId)).length;
+    const removed = originalPersonalIds.filter(labelId => !personalIds.includes(labelId)).length;
+    if (!confirm('确认更新 ' + studentName(studentLabel) + ' 的个人标签？新增 ' + added + '、移除 ' + removed + '。')) return;
+    await run(async () => {
+      const submitted = [...personalIds];
+      await client.request('workbench/roster-student-label-save', { classId, studentId: studentId(studentLabel), labelIds: submitted }, { confirmed: true });
+      let value: Row[];
+      try {
+        value = list(await client.request<Row[]>('workbench/roster-student-labels', { classId, studentId: studentId(studentLabel) }));
+      } catch (reason) {
+        if (reason instanceof ClientError && reason.status === 401) onExpired();
+        setNotice('写入已成功，但标签回读失败。请刷新后手动核对，不要重复保存。' + describe(reason));
+        return;
+      }
+      const saved = chosenPersonalIds(value);
+      setPersonalLabels(value); setPersonalIds(saved); setOriginalPersonalIds(saved);
+      const same = saved.length === submitted.length && saved.every(labelId => submitted.includes(labelId));
+      setNotice(same ? '个人标签已保存并通过回读。' : '写入已成功，但标签回读与提交不一致，请手动核对。');
+    });
+  };
+
   return <div className="stack roster-panel">
     <Message error={error} notice={notice} />
     <section className="subpanel"><div className="between"><h3>添加学生</h3><span className="muted">姓名 2～5 个字符，账号 11 个字符</span></div>
@@ -193,8 +326,17 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
       {sourceClassId > 0 && <><ul className="tile-list">{sourceStudents.map((row, index) => <li className="item" key={studentId(row) || index}><label className="check"><input type="checkbox" checked={importIds.includes(studentId(row))} onChange={event => setImportIds(value => event.target.checked ? [...value, studentId(row)] : value.filter(id => id !== studentId(row)))} />{studentName(row)} <small>{studentUsername(row)}</small></label></li>)}</ul>{!sourceStudents.length && <p className="empty">该班级暂无学生。</p>}<button className="primary" disabled={busy || !importIds.length} onClick={() => void importStudents()}>加入当前班级（{importIds.length}）</button></>}
     </section>
     <section className="subpanel"><div className="between"><h3>当前名单</h3><div className="actions"><button disabled={busy || !rows.length} onClick={() => setSelected(rows.map(studentId).filter(Boolean))}>全选</button><button className="danger" disabled={busy || !selected.length} onClick={() => void removeSelected()}>移出（{selected.length}）</button></div></div>
-      <ul className="tile-list">{rows.map((row, index) => <li className="item" key={studentId(row) || index}><label className="check"><input type="checkbox" checked={selected.includes(studentId(row))} onChange={event => setSelected(value => event.target.checked ? [...value, studentId(row)] : value.filter(id => id !== studentId(row)))} />{studentName(row)} <small>{studentUsername(row)}</small></label><button disabled={busy || !studentUsername(row)} onClick={() => void resetPassword(row)}>重置密码</button></li>)}</ul>
+      <ul className="tile-list">{rows.map((row, index) => <li className="item" key={studentId(row) || index}><label className="check"><input type="checkbox" checked={selected.includes(studentId(row))} onChange={event => setSelected(value => event.target.checked ? [...value, studentId(row)] : value.filter(id => id !== studentId(row)))} />{studentName(row)} <small>{studentUsername(row)}</small></label><div className="actions"><button disabled={busy} onClick={() => void openPersonalLabels(row)}>个人标签</button><button disabled={busy || !studentUsername(row)} onClick={() => void resetPassword(row)}>重置密码</button></div></li>)}</ul>
     </section>
+    <section className="subpanel"><div className="between"><h3>小组</h3><div className="actions"><button disabled={busy} onClick={() => void loadGroups()}>读取小组</button><button disabled={busy || !rows.length} onClick={() => editGroup()}>新建小组</button></div></div>
+      {group && <form className="stack" onSubmit={event => void saveGroup(event)}><label>小组名称<input value={groupName} maxLength={10} onChange={event => setGroupName(event.target.value)} required /></label><div className="tile-list">{rows.map(row => { const member = groupMembers.find(item => studentId(item) === studentId(row)); return <label className="check" key={studentId(row)}><input type="checkbox" checked={Boolean(member)} onChange={event => setGroupMembers(value => event.target.checked ? [...value, { ...row, role: 1 }] : value.filter(item => studentId(item) !== studentId(row)))} />{studentName(row)} <select disabled={!member} value={member ? Number(member.role) : 1} onChange={event => setGroupMembers(value => value.map(item => studentId(item) === studentId(row) ? { ...item, role: Number(event.target.value) } : item))}><option value="1">组员</option><option value="2">组长</option></select></label>; })}</div><div className="actions"><button className="primary" disabled={busy}>保存小组</button>{Number(group.id) > 0 && <button type="button" className="danger" disabled={busy} onClick={() => void deleteGroup()}>删除小组</button>}<button type="button" onClick={() => setGroup(null)}>关闭</button></div></form>}
+      {groups.length > 0 && <ul className="tile-list">{groups.map((row, index) => <li className="item" key={Number(row.id) || index}><span>{str(row.name)} · {list(row.stu_list).length} 人</span><button disabled={busy} onClick={() => editGroup(row)}>编辑</button></li>)}</ul>}
+    </section>
+    <section className="subpanel"><div className="between"><h3>班级标签</h3><div className="actions"><button disabled={busy} onClick={() => void openLabels()}>读取标签</button>{subjects.length > 0 && <select value={labelSubjectId} onChange={event => void loadLabels(Number(event.target.value))}>{subjects.map((row, index) => <option key={subjectIdOf(row) || index} value={subjectIdOf(row)}>{subjectNameOf(row)}</option>)}</select>}{labelSubjectId > 0 && <button disabled={busy} onClick={() => editLabel()}>新建标签</button>}</div></div>
+      {label && <form className="stack" onSubmit={event => void saveLabel(event)}><label>标签名称<input value={labelName} maxLength={10} onChange={event => setLabelName(event.target.value)} required /></label><div className="actions">{rows.map(row => <label className="check" key={studentId(row)}><input type="checkbox" checked={labelStudents.includes(studentId(row))} onChange={event => setLabelStudents(value => event.target.checked ? [...value, studentId(row)] : value.filter(id => id !== studentId(row)))} />{studentName(row)}</label>)}</div><div className="actions"><button className="primary" disabled={busy}>保存标签</button>{Number(label.id) > 0 && <button type="button" className="danger" disabled={busy} onClick={() => void deleteLabel()}>删除标签</button>}<button type="button" onClick={() => setLabel(null)}>关闭</button></div></form>}
+      {labels.length > 0 && <ul className="tile-list">{labels.map((row, index) => <li className="item" key={Number(row.id) || index}><span>{str(row.name)} · {list(row.stu_list).length} 人</span><button disabled={busy} onClick={() => editLabel(row)}>编辑</button></li>)}</ul>}
+    </section>
+    {studentLabel && <section className="subpanel"><div className="between"><h3>{studentName(studentLabel)}的个人标签</h3><button onClick={() => setStudentLabel(null)}>关闭</button></div><div className="tile-list">{personalLabels.flatMap(subject => list(subject.label_list).map(row => <label className="check" key={field(subject,'subject_name') + ':' + Number(row.id)}><input type="checkbox" checked={personalIds.includes(Number(row.id))} onChange={event => setPersonalIds(value => event.target.checked ? [...value, Number(row.id)] : value.filter(id => id !== Number(row.id)))} />{field(subject,'subject_name')} · {str(row.name)}</label>))}</div><button className="primary" disabled={busy} onClick={() => void savePersonalLabels()}>保存完整个人标签</button></section>}
     <section className="subpanel"><div className="between"><h3>虚拟班级</h3><div className="actions"><button disabled={busy} onClick={() => void openVirtualClass()}>新建虚拟班</button>{classId > 0 && <button className="danger" disabled={busy} onClick={() => void deleteVirtualClass()}>删除当前虚拟班</button>}</div></div>
       {virtualSubjects.length > 0 && grades.length > 0 && <form className="stack" onSubmit={event => void createVirtualClass(event)}><label>班级名称<input name="name" maxLength={10} required /></label><label>所属年级<select name="gradeId" required defaultValue=""><option value="">请选择</option>{grades.map((row, index) => <option key={gradeIdOf(row) || index} value={gradeIdOf(row)}>{gradeNameOf(row)}</option>)}</select></label><fieldset><legend>学科</legend><div className="actions">{virtualSubjects.map((row, index) => <label className="check" key={subjectIdOf(row) || index}><input type="checkbox" checked={virtualSubjectIds.includes(subjectIdOf(row))} onChange={event => setVirtualSubjectIds(value => event.target.checked ? [...value, subjectIdOf(row)] : value.filter(id => id !== subjectIdOf(row)))} />{subjectNameOf(row)}</label>)}</div></fieldset><button className="primary" disabled={busy}>创建虚拟班级</button></form>}
     </section>

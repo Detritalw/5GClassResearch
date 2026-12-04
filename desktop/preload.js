@@ -6,7 +6,8 @@ contextBridge.exposeInMainWorld('fivegDesktop', {
   cancelCourseware: () => ipcRenderer.invoke('courseware:cancel'),
   openInternal: () => ipcRenderer.invoke('courseware:internal'),
   onProgress: callback => { const listen = (_event, progress) => callback(progress); ipcRenderer.on('courseware:progress', listen); return () => ipcRenderer.removeListener('courseware:progress', listen); },
-  onExperience: callback => { const listen = (_event, value) => callback(value); ipcRenderer.on('classroom:experience', listen); return () => ipcRenderer.removeListener('classroom:experience', listen); },
   toggleFullscreen: () => ipcRenderer.invoke('classroom:fullscreen'),
   minimizeToolbar: () => ipcRenderer.invoke('classroom:collapse'),
+  openToolbarDetails: open => ipcRenderer.invoke('classroom:details', open === true),
+  resetClassroom: () => ipcRenderer.invoke('classroom:reset'),
 });

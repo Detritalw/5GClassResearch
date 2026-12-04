@@ -13,14 +13,13 @@ export function Login({ client, onSession, onBack, desktop }: { client: Client; 
   const [scan, setScan] = useState<{ image: string; expires: number; generation: string } | null>(null);
   const [registration, setRegistration] = useState<Row[]>([]);
   const [saved, setSaved] = useState(desktop?.saved || []);
-  const initialScan = useState(() => Boolean(desktop))[0];
   const [scanGeneration, setScanGeneration] = useState(0);
   useEffect(() => {
-    if (!initialScan || mode !== 'scan') return;
+    if (!desktop || mode !== 'scan' || scan) return;
     let live = true;
     void client.request<{ image: string; expires: number; generation: string }>('auth/scan', {}, { confirmed: true }).then(s => { if (live) setScan(s); }).catch(e => { if (live) setMessage(describe(e)); });
     return () => { live = false; };
-  }, [client, initialScan, mode, scanGeneration]);
+  }, [client, desktop, mode, scan, scanGeneration]);
   useEffect(() => {
     if (mode === 'register') void client.request('auth/registration-options', {}).then(r => setRegistration(list(r))).catch(e => setMessage(describe(e)));
   }, [mode, client]);
@@ -46,7 +45,7 @@ export function Login({ client, onSession, onBack, desktop }: { client: Client; 
   }, [scan, mode, client, onSession]);
   const choose = async (next: string) => {
     if (busy || next === mode) return;
-    if (scan) { setScan(null); await client.request('auth/scan-cancel', {}).catch(() => {}); }
+    if (scan) { setScan(null); await client.request<Row>('auth/scan-cancel', {}, { confirmed:true }).catch(() => {}); }
     setMessage(''); setMode(next);
   };
   const submit = async (e: FormEvent<HTMLFormElement>) => {
@@ -68,7 +67,9 @@ export function Login({ client, onSession, onBack, desktop }: { client: Client; 
         else { setMode('password'); setMessage(mode === 'register' ? '注册成功，请登录。' : '密码已重置，请登录。'); }
         return;
       }
-      onSession(await client.request('auth/login', { ...input, mode }, { confirmed: true }));
+      const next = await client.request<Session>('auth/login', { ...input, mode }, { confirmed: true });
+      await window.fivegDesktop?.resetClassroom();
+      onSession(next);
     } catch (error) { setMessage(describe(error)); }
     finally { setBusy(false); }
   };
@@ -78,7 +79,7 @@ export function Login({ client, onSession, onBack, desktop }: { client: Client; 
     setBusy(true); setMessage('');
     try {
       const result = await client.request<Session>(forget ? 'auth/forget-saved' : 'auth/saved', { id }, { confirmed: forget });
-      if (forget) setSaved(result.desktop?.saved || []); else onSession(result);
+      if (forget) setSaved(result.desktop?.saved || []); else { await window.fivegDesktop?.resetClassroom(); onSession(result); }
     } catch (e) { setMessage(forget ? describe(e) : '无法使用保存的会话。请重新扫码或登录。' ); }
     finally { setBusy(false); }
   };

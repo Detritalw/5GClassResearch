@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Client, describe } from './client';
 import type { ClassroomOption, DesktopPrefs, Session } from './client';
-export type LocalDeck = { name: string; bytes: number[] | Uint8Array<ArrayBuffer> };
-export type Download = { stage: string; name?: string; message?: string; received?: number; total?: number };
-export type DesktopBridge = { saveCourseware: (data: { handout: number; key: number }) => Promise<Partial<LocalDeck>>; cancelCourseware: () => Promise<void>; openInternal: () => Promise<LocalDeck>; onProgress: (cb: (state: Download) => void) => () => void; onExperience: (cb: (state: { internal?: boolean; file?: string }) => void) => () => void; toggleFullscreen: () => Promise<void>; minimizeToolbar: () => Promise<void> };
+export type LocalDeck = { name: string; bytes: number[] | Uint8Array | ArrayBuffer };
+export type Download = { stage: string; name?: string; message?: string; received?: number; total?: number; open?: boolean };
+export type DesktopBridge = { saveCourseware: (data: { handout: number; key: number }) => Promise<Partial<LocalDeck>>; cancelCourseware: () => Promise<void>; openInternal: () => Promise<LocalDeck>; onProgress: (cb: (state: Download) => void) => () => void; toggleFullscreen: () => Promise<void>; minimizeToolbar: () => Promise<void>; openToolbarDetails: (open: boolean) => Promise<void>; resetClassroom: () => Promise<void> };
 declare global { interface Window { fivegDesktop?: DesktopBridge } }
-export function DesktopSettings({ client, initial, onSave }: { client: Client; initial: DesktopPrefs; onSave: (s: Session) => void }) {
-  const [prefs, set] = useState(initial), [options, setOptions] = useState<ClassroomOption[]>([]), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+const emptyPrefs: DesktopPrefs = { autoStart:false, classId:0, subjectId:0, office:'system' };
+export function DesktopSettings({ client, initial, onSave }: { client: Client; initial: DesktopPrefs | null; onSave: (s: Session) => void }) {
+  const [prefs, set] = useState(initial || emptyPrefs), [options, setOptions] = useState<ClassroomOption[]>([]), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   useEffect(() => { void client.request<ClassroomOption[]>('desktop/classroom-options').then(setOptions).catch(e => setErr(describe(e))); }, [client]);
   const save = async (e: FormEvent) => {
     e.preventDefault(); setErr(''); setBusy(true);
@@ -20,22 +21,15 @@ export function useDesktopCourseware() {
   const [progress, setProgress] = useState<Download | null>(null), [deck, setDeck] = useState<LocalDeck | null>(null);
   const bridge = window.fivegDesktop;
   useEffect(() => bridge?.onProgress(setProgress), [bridge]);
-  useEffect(() => bridge?.onExperience(state => {
-    if (!state.internal) return;
-    setProgress({ stage:'converting', name:state.file, message:'正在准备应用内放映…' });
-    void bridge.openInternal()
-      .then(result => setDeck({ ...result, bytes:Array.from(result.bytes) }))
-      .catch(e => setProgress({ stage:'ready', name:state.file, message:describe(e) }));
-  }), [bridge]);
   const open = async (handout: number, key: number) => {
     if (!bridge) return;
-    try { const r = await bridge.saveCourseware({ handout, key }); if (r.bytes && r.name) setDeck({bytes:r.bytes instanceof Uint8Array ? r.bytes : r.bytes as number[],name:r.name}); }
+    try { const r = await bridge.saveCourseware({ handout, key }); if (r.bytes && r.name) setDeck({bytes:r.bytes,name:r.name}); }
     catch (e) { setProgress({ stage:'error',message:describe(e) }); }
   };
   const internal = async () => {
     if (!bridge) return;
     setProgress({stage:'converting',message:'正在准备应用内放映…'});
-    try { const result = await bridge.openInternal(); setDeck({ ...result, bytes:Array.from(result.bytes) }); } catch (e) { setProgress({stage:'ready',message:describe(e)}); }
+    try { const result = await bridge.openInternal(); setDeck(result); } catch (e) { setProgress({stage:'ready',message:describe(e)}); }
   };
   return { bridge, progress, deck, close:() => setDeck(null), open, internal };
 }
@@ -54,7 +48,8 @@ export function LocalSlides({ deck, close, toolbar }: { deck: LocalDeck; close: 
     const task = import('pdfjs-dist/legacy/build/pdf.mjs').then(pdf => {
       if (ended) return;
       pdf.GlobalWorkerOptions.workerSrc = '/pdf.worker.mjs';
-      return pdf.getDocument({ data: Uint8Array.from(deck.bytes), isEvalSupported: false, useSystemFonts:true, disableFontFace:true });
+      const bytes = deck.bytes instanceof Uint8Array ? deck.bytes : deck.bytes instanceof ArrayBuffer ? deck.bytes : Uint8Array.from(deck.bytes);
+      return pdf.getDocument({ data: bytes, isEvalSupported: false, useSystemFonts:true, disableFontFace:true });
     });
     void task.then(async v => { if (!v) return; const loaded = await v.promise; if (!ended) { setDoc(loaded); setTotal(loaded.numPages); } }).catch(e => { if (!ended) setErr(describe(e)); });
     return () => { ended = true; void task.then(t => t?.destroy()).catch(() => {}); };

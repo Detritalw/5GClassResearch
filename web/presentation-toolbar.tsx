@@ -36,10 +36,12 @@ export function PresentationToolbar({ client, separate = false }: { client: Clie
   };
   const state = async (action: string,b: Row | Blob, text: string) => { const changed = await run<Lesson>(action,b,text); if (changed) set(changed); };
   const choose = (next: Panel) => {
-    setDetails(undefined); setChecked([]); setErr(''); setPanel(p => p === next ? null : next);
+    const opening = panel !== next || !panel;
+    setDetails(undefined); setChecked([]); setErr(''); setPanel(opening ? next : null);
+    if (separate) void window.fivegDesktop?.openToolbarDetails(opening);
     if (next === 'score' || next === 'more') void run<Lesson>('students',{}).then(value => { if(value) set(value); });
   };
-  const collapse = () => { setCollapsed(v => !v); if (separate) void window.fivegDesktop?.minimizeToolbar(); };
+  const collapse = () => { const next = !collapsed; setCollapsed(next); if (separate) { void window.fivegDesktop?.minimizeToolbar(); if (next) void window.fivegDesktop?.openToolbarDetails(false); } };
   const active = lesson?.active;
   const mayWrite = Boolean(lesson?.writable);
   const permission = (id: number) => lesson?.permissions.some(p => Number(p.id) === id && Number(p.status) === 1);

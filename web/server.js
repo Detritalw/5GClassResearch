@@ -52,9 +52,13 @@ function enqueue(obj, run) {
 }
 
 function accountPublic(a) { return { id: a.key, name: a.store.user, expired: a.client.expired }; }
+function desktopView(s) {
+  if (!s?.desktop) return null;
+  return s.desktop.data;
+}
 function overview(s) {
   const a = s?.accounts.get(s.active);
-  return { account: a && !a.client.expired ? accountPublic(a) : null, accounts: [...(s?.accounts.values() || [])].map(accountPublic), classes: a && !a.client.expired ? [...a.store.metadata].map(([name, cls]) => ({ id: Number(cls.id), name })) : [], lesson: a && !a.client.expired ? lessonState(a) : null, revision: a?.revision ?? 0, uncertain: a ? [...a.uncertain] : [], desktop: s?.desktop?.data ?? null };
+  return { account: a && !a.client.expired ? accountPublic(a) : null, accounts: [...(s?.accounts.values() || [])].map(accountPublic), classes: a && !a.client.expired ? [...a.store.metadata].map(([name, cls]) => ({ id: Number(cls.id), name })) : [], lesson: a && !a.client.expired ? lessonState(a) : null, revision: a?.revision ?? 0, uncertain: a ? [...a.uncertain] : [], desktop: desktopView(s) };
 }
 
 async function download(req, res, a, url) {
@@ -136,11 +140,13 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
       if (s) s.expires = Date.now() + ttl;
       if (route === '/api/session' && req.method === 'GET') {
         if (!s) s = newBrowser(res);
+        if (s.desktop && !s.desktop.accounts) s.desktop.accounts = desktop.accounts;
         return json(res, overview(s));
       }
       if (req.method === 'POST' && !sameOrigin(req, origin)) throw fail(403, '请求必须来自当前网站');
       if (req.method === 'POST' && route.startsWith('/api/auth/')) {
         if (!s) s = newBrowser(res);
+        if (s.desktop && !s.desktop.accounts) s.desktop.accounts = desktop.accounts;
         const input = await body(req);
         const action = route.slice('/api/auth/'.length);
         const result = await enqueue(s, async () => {
@@ -158,7 +164,7 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
             if (!a || a.client.expired) throw fail(401, '请先登录');
             if (input.autoStart && !(await enqueue(a, () => classroom.subjects.run(a, { classId: input.classId }))).some(row => Number(row.id) === Number(input.subjectId))) throw fail(422, '请选择正确的默认学科');
             const prefs = await desktop.accounts.set(a.key, input);
-            s.desktop = { data: { saved: desktop.accounts.list(), prefs, storageError: s.storageError || '' } };
+            s.desktop.data = { saved: desktop.accounts.list(), prefs, storageError: s.storageError || '' };
           } else if (action === 'classroom-options' && desktop) {
             const a = s.accounts.get(s.active);
             if (!a || a.client.expired) throw fail(401, '请先登录');
@@ -189,6 +195,12 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
             if (!a || a.client.expired) throw fail(401, '账号需要重新登录');
             await enqueue(a, () => a.client.request('/tea/test/teaching/tea/info/'));
             s.active = a.key;
+            const prefs = desktop ? desktop.accounts.get(a.key) : null;
+            if (prefs?.autoStart) {
+              if (!prefs.classId || !prefs.subjectId) throw fail(409, '默认班级和学科不完整，请先更新开课设置');
+              const current = lessonState(a);
+              if (!current || current.closed) await enqueue(a, () => classroom.start.run(a, prefs));
+            }
           } else if (action === 'remove') { confirm(req, input); if (input.id === s.active) throw fail(409, '请先切换账号'); s.accounts.delete(input.id); }
           else if (action === 'leave') {
             const a = s.accounts.get(s.active);
@@ -196,6 +208,9 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
             s.accounts.delete(s.active); s.active = null;
             if (s.desktop) s.desktop.data = { saved: desktop.accounts.list(), prefs: null, storageError: s.storageError || '' };
           } else throw fail(404, '操作不存在');
+          if (s.desktop && s.active) {
+            s.desktop.data = { saved: desktop.accounts.list(), prefs: desktop.accounts.get(s.active), storageError: s.storageError || '' };
+          }
           return overview(s);
         });
         return json(res, result);

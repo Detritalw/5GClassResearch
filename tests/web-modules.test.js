@@ -43,6 +43,9 @@ function fixture() {
 
 test('resource web workflows bind selected row to verified actions and strip signed download queries', async () => {
   const f = fixture();
+  await modules['resource-plaza'].run(f.account, { type: 1, catalogId: 7, page: 1 });
+  assert.equal(f.calls.find(c => c[0] === 'resources')[1].catalogId, 7);
+  f.calls.length = 0;
   const list = await modules['resource-plaza'].run(f.account, { type: 2, page: 1 });
   assert.equal(list.rows[0].preview, 'https://file.example.invalid/a.pptx');
   const detail = await modules['resource-detail'].run(f.account, { id: 81, type: 2, startDate: '', endDate: '', keyword: '' });
@@ -114,6 +117,13 @@ test('roster lifecycle modules preserve confirmed write inputs and virtual class
     async loadSchoolSubjects() { calls.push(['subjects']); return [{ id: 3, subject_name: '数学' }]; },
     async createVirtualClass(input) { calls.push(['create-virtual', input]); return { id: 88 }; },
     async deleteVirtualClass(classId) { calls.push(['delete-virtual', classId]); return {}; },
+    async loadGroups(classId) { calls.push(['groups', classId]); return [{ id: 1, name: '第一组', stu_list: [{ id: 7, role: 2 }, { id: 8, role: 1 }] }]; },
+    async saveGroup(input) { calls.push(['group-save', input]); return {}; },
+    async deleteGroup(groupId) { calls.push(['group-delete', groupId]); return {}; },
+    async loadClassLabels(classId, subjectId) { calls.push(['labels', classId, subjectId]); return [{ id: 9, name: '积极' }]; },
+    async saveClassLabel(input) { calls.push(['label-save', input]); return {}; },
+    async loadStudentLabels(classId, studentId) { calls.push(['student-labels', classId, studentId]); return [{ subject_name: '数学', label_list: [{ id: 9, name: '积极', status: 1 }] }]; },
+    async saveStudentLabels(input) { calls.push(['student-label-save', input]); return {}; },
   };
   const account = { features };
   await modules['roster-add'].run(account, { classId: 20, name: '林同学', username: '13800000001', force: true });
@@ -125,6 +135,14 @@ test('roster lifecycle modules preserve confirmed write inputs and virtual class
   await modules['virtual-class-create'].run(account, { gradeId: 7, name: '实验班', subjectIds: [3] });
   await modules['virtual-class-delete'].run(account, { classId: 88, classType: 2 });
   assert.throws(() => modules['virtual-class-delete'].run(account, { classId: 20, classType: 1 }), /虚拟班级/);
+  assert.deepEqual(await modules['roster-groups'].run(account, { classId: 20 }), [{ id: 1, name: '第一组', stu_list: [{ id: 7, role: 2 }, { id: 8, role: 1 }] }]);
+  await modules['roster-group-save'].run(account, { classId: 20, groupId: 1, name: '第一组', students: [{ id: 7, role: 2 }, { id: 8, role: 1 }] });
+  await modules['roster-group-delete'].run(account, { groupId: 1 });
+  assert.deepEqual(await modules['roster-labels'].run(account, { classId: 20, subjectId: 3 }), [{ id: 9, name: '积极' }]);
+  await modules['roster-label-save'].run(account, { classId: 20, subjectId: 3, labelId: 9, name: '积极', studentIds: [7] });
+  await modules['roster-label-delete'].run(account, { classId: 20, subjectId: 3, labelId: 9 });
+  assert.deepEqual(await modules['roster-student-labels'].run(account, { classId: 20, studentId: 7 }), [{ subject_name: '数学', label_list: [{ id: 9, name: '积极', status: 1 }] }]);
+  await modules['roster-student-label-save'].run(account, { classId: 20, studentId: 7, labelIds: [9, 10] });
   assert.deepEqual(calls, [
     ['add', { classId: 20, name: '林同学', username: '13800000001', force: true }],
     ['import', { classId: 20, studentIds: [7, 8] }],
@@ -134,6 +152,14 @@ test('roster lifecycle modules preserve confirmed write inputs and virtual class
     ['subjects'],
     ['create-virtual', { gradeId: 7, name: '实验班', subjectIds: [3] }],
     ['delete-virtual', 88],
+    ['groups', 20],
+    ['group-save', { classId: 20, groupId: 1, name: '第一组', students: [{ id: 7, role: 2 }, { id: 8, role: 1 }] }],
+    ['group-delete', 1],
+    ['labels', 20, 3],
+    ['label-save', { labelId: 9, name: '积极', classId: 20, subjectId: 3, studentIds: [7] }],
+    ['label-save', { labelId: 9, classId: 20, subjectId: 3, remove: true }],
+    ['student-labels', 20, 7],
+    ['student-label-save', { classId: 20, studentId: 7, labelIds: [9, 10] }],
   ]);
 });
 
