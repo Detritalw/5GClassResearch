@@ -10,16 +10,17 @@ export function Login({ client, onSession, onBack, desktop }: { client: Client; 
   const [message, setMessage] = useState('');
   const [codeUntil, setCodeUntil] = useState(0);
   const [clock, setClock] = useState(Date.now);
-  const [scan, setScan] = useState<{ image: string; expires: number } | null>(null);
+  const [scan, setScan] = useState<{ image: string; expires: number; generation: string } | null>(null);
   const [registration, setRegistration] = useState<Row[]>([]);
   const [saved, setSaved] = useState(desktop?.saved || []);
   const initialScan = useState(() => Boolean(desktop))[0];
+  const [scanGeneration, setScanGeneration] = useState(0);
   useEffect(() => {
-    if (!initialScan) return;
+    if (!initialScan || mode !== 'scan') return;
     let live = true;
-    void client.request<{ image: string; expires: number }>('auth/scan', {}, { confirmed: true }).then(s => { if (live) setScan(s); }).catch(e => { if (live) setMessage(describe(e)); });
+    void client.request<{ image: string; expires: number; generation: string }>('auth/scan', {}, { confirmed: true }).then(s => { if (live) setScan(s); }).catch(e => { if (live) setMessage(describe(e)); });
     return () => { live = false; };
-  }, [client, initialScan]);
+  }, [client, initialScan, mode, scanGeneration]);
   useEffect(() => {
     if (mode === 'register') void client.request('auth/registration-options', {}).then(r => setRegistration(list(r))).catch(e => setMessage(describe(e)));
   }, [mode, client]);
@@ -35,7 +36,7 @@ export function Login({ client, onSession, onBack, desktop }: { client: Client; 
     const poll = async () => {
       if (!current || Date.now() >= scan.expires) return;
       try {
-        const result = await client.request<Session | { pending: true }>('auth/scan-poll', {}, { signal: abort.signal });
+        const result = await client.request<Session | { pending: true }>('auth/scan-poll', { generation: scan.generation }, { signal: abort.signal });
         if (current && 'accounts' in result) { onSession(result); return; }
         if (current) timer = setTimeout(poll, 2000);
       } catch (error) { if (current) setMessage(describe(error)); }
@@ -52,12 +53,14 @@ export function Login({ client, onSession, onBack, desktop }: { client: Client; 
     e.preventDefault();
     const data = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
     const input: Row = Object.fromEntries(data);
-    if (mode === 'scan' && !confirm('教师 APP 扫码登录可能影响其他设备会话，继续？')) return;
+    if (mode === 'scan') {
+      if (scan) { setScan(null); setScanGeneration(value => value + 1); return; }
+      if (!confirm('教师 APP 扫码登录可能影响其他设备会话，继续？')) return;
+    }
     if (['password', 'link'].includes(mode) && !confirm('此操作可能影响其他设备会话，确认登录？')) return;
     if (['recovery', 'register'].includes(mode) && !confirm(input.action === 'code' ? '确认发送短信验证码？' : mode === 'register' ? '确认注册教师账号？' : '确认重置账号密码？')) return;
     setBusy(true); setMessage('');
     try {
-      if (mode === 'scan') { setScan(await client.request('auth/scan', {}, { confirmed: true })); return; }
       if (mode === 'recovery' || mode === 'register') {
         if (input.option) { const [subjectId, gradeId] = str(input.option).split(':'); Object.assign(input, { subjectId, gradeId }); }
         const result = asRow(await client.request('auth/' + mode, input, { confirmed: true }));

@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Client, describe } from './client';
-import type { Choice, DesktopPrefs, Session } from './client';
-import { ClassSubject } from './classroom-view';
-export type LocalDeck = { name: string; bytes: Uint8Array<ArrayBuffer> };
+import type { ClassroomOption, DesktopPrefs, Session } from './client';
+export type LocalDeck = { name: string; bytes: number[] | Uint8Array<ArrayBuffer> };
 export type Download = { stage: string; name?: string; message?: string; received?: number; total?: number };
 export type DesktopBridge = { saveCourseware: (data: { handout: number; key: number }) => Promise<Partial<LocalDeck>>; cancelCourseware: () => Promise<void>; openInternal: () => Promise<LocalDeck>; onProgress: (cb: (state: Download) => void) => () => void; toggleFullscreen: () => Promise<void>; minimizeToolbar: () => Promise<void> };
 declare global { interface Window { fivegDesktop?: DesktopBridge } }
-export function DesktopSettings({ client, initial, classes, onSave }: { client: Client; initial: DesktopPrefs; classes: Choice[]; onSave: (s: Session) => void }) {
-  const [prefs, set] = useState(initial), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+export function DesktopSettings({ client, initial, onSave }: { client: Client; initial: DesktopPrefs; onSave: (s: Session) => void }) {
+  const [prefs, set] = useState(initial), [options, setOptions] = useState<ClassroomOption[]>([]), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+  useEffect(() => { void client.request<ClassroomOption[]>('desktop/classroom-options').then(setOptions).catch(e => setErr(describe(e))); }, [client]);
   const save = async (e: FormEvent) => {
     e.preventDefault(); setErr(''); setBusy(true);
     try { onSave(await client.request<Session>('auth/preferences', prefs)); } catch (e) { setErr(describe(e)); } finally { setBusy(false); }
   };
-  return <section className="panel"><h2>大屏与开课设置</h2><form className="stack" onSubmit={save}><label className="check"><input type="checkbox" checked={prefs.autoStart} onChange={e => set(p => ({...p,autoStart:e.target.checked}))}/>登录后自动开课（有进行中的课则恢复）</label><ClassSubject client={client} classes={classes} classId={prefs.classId} subjectId={prefs.subjectId} onClass={n => set(p => ({...p,classId:n}))} onSubject={n => set(p => ({...p,subjectId:n}))}/><label>默认放映方式<select value={prefs.office} onChange={e => set(p => ({...p,office:e.target.value as DesktopPrefs['office']}))}><option value="system">跟随 Windows 系统默认</option><option value="powerpoint">Microsoft PowerPoint</option><option value="wps">WPS 演示</option><option value="internal">应用内放映</option></select></label><button className="primary" disabled={busy || (prefs.autoStart && (!prefs.classId || !prefs.subjectId))}>保存开课设置</button></form>{err && <p role="alert" className="message error">{err}</p>}</section>;
+  return <section className="panel"><h2>大屏与开课设置</h2><form className="stack" onSubmit={save}><label className="check"><input type="checkbox" checked={prefs.autoStart} onChange={e => set(p => ({...p,autoStart:e.target.checked}))}/>登录后自动开课，有进行中的课时恢复</label><label>默认班级与学科<select value={prefs.classId + ':' + prefs.subjectId} onChange={e => { const [classId,subjectId] = e.target.value.split(':').map(Number); set(p => ({...p,classId,subjectId})); }}><option value="0:0">请选择开课班级与学科</option>{options.map(o => <option key={o.classId + ':' + o.subjectId} value={o.classId + ':' + o.subjectId}>{o.className} · {o.subjectName}</option>)}</select></label><label>默认放映方式<select value={prefs.office} onChange={e => set(p => ({...p,office:e.target.value as DesktopPrefs['office']}))}><option value="system">跟随 Windows 系统默认</option><option value="powerpoint">Microsoft PowerPoint</option><option value="wps">WPS 演示</option><option value="internal">应用内放映</option></select></label><button className="primary" disabled={busy || (prefs.autoStart && (!prefs.classId || !prefs.subjectId))}>保存开课设置</button></form>{err && <p role="alert" className="message error">{err}</p>}</section>;
 }
 
 export function useDesktopCourseware() {
@@ -22,13 +22,13 @@ export function useDesktopCourseware() {
   useEffect(() => bridge?.onProgress(setProgress), [bridge]);
   const open = async (handout: number, key: number) => {
     if (!bridge) return;
-    try { const r = await bridge.saveCourseware({ handout, key }); if (r.bytes && r.name) setDeck({bytes:r.bytes,name:r.name}); }
+    try { const r = await bridge.saveCourseware({ handout, key }); if (r.bytes && r.name) setDeck({bytes:r.bytes instanceof Uint8Array ? r.bytes : r.bytes as number[],name:r.name}); }
     catch (e) { setProgress({ stage:'error',message:describe(e) }); }
   };
   const internal = async () => {
     if (!bridge) return;
     setProgress({stage:'converting',message:'正在准备应用内放映…'});
-    try { setDeck(await bridge.openInternal()); } catch (e) { setProgress({stage:'ready',message:describe(e)}); }
+    try { const result = await bridge.openInternal(); setDeck({ ...result, bytes:Array.from(result.bytes) }); } catch (e) { setProgress({stage:'ready',message:describe(e)}); }
   };
   return { bridge, progress, deck, close:() => setDeck(null), open, internal };
 }
@@ -47,7 +47,7 @@ export function LocalSlides({ deck, close, toolbar }: { deck: LocalDeck; close: 
     const task = import('pdfjs-dist/legacy/build/pdf.mjs').then(pdf => {
       if (ended) return;
       pdf.GlobalWorkerOptions.workerSrc = '/pdf.worker.mjs';
-      return pdf.getDocument({ data: deck.bytes.slice(), isEvalSupported: false, useSystemFonts:true, disableFontFace:true });
+      return pdf.getDocument({ data: Uint8Array.from(deck.bytes), isEvalSupported: false, useSystemFonts:true, disableFontFace:true });
     });
     void task.then(async v => { if (!v) return; const loaded = await v.promise; if (!ended) { setDoc(loaded); setTotal(loaded.numPages); } }).catch(e => { if (!ended) setErr(describe(e)); });
     return () => { ended = true; void task.then(t => t?.destroy()).catch(() => {}); };

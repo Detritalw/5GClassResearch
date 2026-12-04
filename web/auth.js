@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
-const { randomInt } = require('node:crypto');
+const { randomInt, randomUUID } = require('node:crypto');
 const QRCode = require('qrcode');
 const { ApiError, ApiClient, RealStore } = require('../api');
 const { FeatureStore } = require('../features');
@@ -44,7 +44,23 @@ async function login(b, fetchImpl) {
 async function createScan() {
   const alphabet = 'ABCDEFGHJKMNPQRSTWXYZabcdefhijkmnprstwxyz2345678';
   const token = Array.from({ length: 32 }, () => alphabet[randomInt(alphabet.length)]).join('') + '2';
-  return { token, image: await QRCode.toDataURL(token, { errorCorrectionLevel: 'L', width: 240 }), expires: Date.now() + 175000, next: 0 };
+  return { token, generation: randomUUID(), image: await QRCode.toDataURL(token, { errorCorrectionLevel: 'L', width: 240 }), expires: Date.now() + 175000, next: 0 };
+}
+
+async function classroomOptions(account) {
+  const options = await account.features.loadClassroomClasses();
+  return options.map(row => ({
+    classId: Number(row.class_id),
+    className: String(row.class_name || ''),
+    subjectId: Number(row.subject_id),
+    subjectName: String(row.subject_name || ''),
+    lessonId: Number(row.lesson_id) || 0,
+    date: String(row.date || ''),
+    studyType: Number(row.study_type) || 0,
+    objectId: Number(row.object_id) || 0,
+    ipAds: String(row.ip_ads || 'null'),
+    teaClientId: String(row.tea_client_id || ''),
+  })).filter(row => row.classId > 0 && row.subjectId > 0);
 }
 
 async function pollScan(scan, fetchImpl) {
@@ -95,4 +111,4 @@ async function registrationOptions(fetchImpl) {
   const data = await new ApiClient({ fetchImpl }).request('/base/account/get_grade_subject/', { publicApi: true });
   return (Array.isArray(data?.subject_list) ? data.subject_list : []).flatMap(s => (Array.isArray(s.children) ? s.children : []).map(g => ({ subjectId: Number(s.id), subjectName: s.name, gradeId: Number(g.id), gradeName: g.name })));
 }
-module.exports = { login, createScan, pollScan, recover, registrationOptions };
+module.exports = { login, createScan, pollScan, classroomOptions, recover, registrationOptions };

@@ -12,6 +12,7 @@ export type Lesson = {
   handout: HandoutDetail | null; sentHandout: number | null; active: Tool | null; assistant: boolean; analysis: unknown;
 };
 export type DesktopPrefs = { autoStart: boolean; classId: number; subjectId: number; office: 'system' | 'powerpoint' | 'wps' | 'internal' };
+export type ClassroomOption = { classId: number; className: string; subjectId: number; subjectName: string; lessonId: number; date: string; studyType: number; objectId: number; ipAds: string; teaClientId: string };
 export type DesktopData = { saved: { id: string; name: string }[]; prefs: DesktopPrefs; storageError?: string };
 export type Session = { account: Account | null; accounts: Account[]; classes: Choice[]; lesson: Lesson | null; revision: number; uncertain: string[]; desktop?: DesktopData | null };
 export class ClientError extends Error {

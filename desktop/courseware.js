@@ -37,17 +37,17 @@ async function saveCourseware({ response, directory, signal, progress }) {
   const part = join(parent, 'download.part'), target = join(parent, base + ext);
   let received = 0, previous = 0;
   try {
-    progress({ received, total, stage: 'downloading' });
+    progress({ name:base + ext, received, total, stage: 'downloading' });
     await pipeline(Readable.fromWeb(response.body), new Transform({ transform(chunk,_enc,cb) {
       received += chunk.length;
       if (received > MAX_DOWNLOAD) { cb(new Error('课件超过 400 MB')); return; }
-      const now = Date.now(); if (now - previous > 150) { previous = now; progress({ received, total, stage: 'downloading' }); }
+      const now = Date.now(); if (now - previous > 150) { previous = now; progress({ name:base + ext, received, total, stage: 'downloading' }); }
       cb(null, chunk);
     } }), createWriteStream(part, { flags: 'wx', mode: 0o600 }), { signal });
     if (total && total !== received) throw new Error('课件未下载完整');
     await checkSignature(part, ext);
     await rename(part, target);
-    progress({ received, total: total || received, stage: 'downloaded' });
+    progress({ name:base + ext, received, total: total || received, stage: 'downloaded' });
     return { file: target, name: base + ext, base, ext };
   } catch (error) { await rm(parent, { recursive: true, force: true }); throw error; }
 }

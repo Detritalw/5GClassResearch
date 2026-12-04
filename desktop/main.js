@@ -39,7 +39,7 @@ function toolbar(windowInfo) {
     void overlay.loadURL(origin + '/?desktop=toolbar').catch(() => {});
   }
   const d = displayFor(slide).bounds;
-  const width = Math.min(d.width - 24, 1250), height = Math.min(Math.round(d.height * .53), 525);
+  const width = Math.min(d.width - 24, 1450), height = Math.min(Math.round(d.height * .24), 250);
   overlay.setBounds({ x: d.x + Math.floor((d.width - width) / 2), y: d.y + d.height - (collapsed ? 58 : height) - 8, width, height: collapsed ? 58 : height });
   overlay.setAlwaysOnTop(true,'screen-saver'); overlay.showInactive();
   if (collapsed) overlay.blur();
@@ -52,7 +52,10 @@ async function openAsset(asset, pref) {
       const handle = root.getNativeWindowHandle();
       const hwnd = handle.length >= 8 ? handle.readBigUInt64LE() : BigInt(handle.readUInt32LE());
       const script = join(dir,'watch-slideshow.ps1').replace('app.asar','app.asar.unpacked');
-      monitorStop = monitorOffice(script, asset, toolbar, () => emit({stage:'office', name:asset.name, message:'无法监测放映窗口，你仍可切换应用内放映。'}), hwnd);
+      monitorStop = monitorOffice(script, asset, state => {
+        toolbar(state);
+        emit({stage:'office', name:asset.name, message:state.active ? '检测到 Office 放映。课堂工具栏已显示在放映屏幕底部。' : '等待 Office 开始放映。'});
+      }, () => emit({stage:'office', name:asset.name, message:'无法监测放映窗口，你仍可切换应用内放映。'}), hwnd);
     }
     emit({stage:'office',name:asset.name,message:'课件已交给本地应用。请在 Office 中开始放映。'});
     return { name:asset.name };
@@ -65,7 +68,7 @@ async function openInternal() {
   const bytes = await internalPdf(latest);
   sendExperience({ internal:true, file:latest.name });
   emit({stage:'internal',name:latest.name,message:'可在应用内全屏放映。'});
-  return { name:latest.name, bytes };
+  return { name:latest.name, bytes:Array.from(bytes) };
 }
 async function requestSession() {
   const response = await root.webContents.session.fetch(origin + '/api/session', { credentials:'include', headers:{ 'X-Fiveg-Desktop': token } });
@@ -83,6 +86,7 @@ app.whenReady().then(async () => {
   cache = join(app.getPath('userData'),'courseware');
   const accounts = preferences({ file:join(app.getPath('userData'),'teacher-vault.bin'), encryption:safeStorage });
   try { await accounts.load(); } catch { dialog.showErrorBox('无法读取已保存账号','可通过扫码登录恢复账号列表。'); }
+  if (!safeStorage.isEncryptionAvailable()) dialog.showErrorBox('安全存储不可用','此系统无法安全保存账号。请在当前会话中登录并检查 Windows DPAPI。');
   server = createWebServer({ origin:null, desktop:{ token, accounts } });
   await new Promise((resolve,reject) => { server.once('error',reject); server.listen(0,'127.0.0.1',resolve); });
   origin = 'http://127.0.0.1:' + server.address().port;

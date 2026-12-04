@@ -54,7 +54,7 @@ function enqueue(obj, run) {
 function accountPublic(a) { return { id: a.key, name: a.store.user, expired: a.client.expired }; }
 function overview(s) {
   const a = s?.accounts.get(s.active);
-  return { account: a && !a.client.expired ? accountPublic(a) : null, accounts: [...(s?.accounts.values() || [])].map(accountPublic), classes: a && !a.client.expired ? [...a.store.metadata].map(([name, cls]) => ({ id: Number(cls.id), name })) : [], lesson: a && !a.client.expired ? lessonState(a) : null, revision: a?.revision ?? 0, uncertain: a ? [...a.uncertain] : [] };
+  return { account: a && !a.client.expired ? accountPublic(a) : null, accounts: [...(s?.accounts.values() || [])].map(accountPublic), classes: a && !a.client.expired ? [...a.store.metadata].map(([name, cls]) => ({ id: Number(cls.id), name })) : [], lesson: a && !a.client.expired ? lessonState(a) : null, revision: a?.revision ?? 0, uncertain: a ? [...a.uncertain] : [], desktop: s?.desktop?.data ?? null };
 }
 
 async function download(req, res, a, url) {
@@ -106,6 +106,7 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
     teachers.set(key, a); s.accounts.set(key, a); s.active = key; s.scan = null;
     if (desktop) {
       try { await desktop.accounts.remember(a); } catch { s.storageError = '此电脑的安全存储不可用，账号仅在本次使用中有效。'; }
+      s.desktop = { data: { saved: desktop.accounts.list(), prefs: desktop.accounts.get(a.key), storageError: s.storageError || '' } };
     }
   }
   const handler = async (req, res) => {
@@ -135,7 +136,7 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
       if (s) s.expires = Date.now() + ttl;
       if (route === '/api/session' && req.method === 'GET') {
         if (!s) s = newBrowser(res);
-        return json(res, { ...overview(s), desktop: desktop ? { saved: desktop.accounts.list(), prefs: desktop.accounts.get(s.active), storageError: s.storageError } : null });
+        return json(res, overview(s));
       }
       if (req.method === 'POST' && !sameOrigin(req, origin)) throw fail(403, '请求必须来自当前网站');
       if (req.method === 'POST' && route.startsWith('/api/auth/')) {
@@ -156,10 +157,30 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
             const a = s.accounts.get(s.active);
             if (!a || a.client.expired) throw fail(401, '请先登录');
             if (input.autoStart && !(await enqueue(a, () => classroom.subjects.run(a, { classId: input.classId }))).some(row => Number(row.id) === Number(input.subjectId))) throw fail(422, '请选择正确的默认学科');
-            await desktop.accounts.set(a.key, input);
+            const prefs = await desktop.accounts.set(a.key, input);
+            s.desktop = { data: { saved: desktop.accounts.list(), prefs, storageError: s.storageError || '' } };
+          } else if (action === 'classroom-options' && desktop) {
+            const a = s.accounts.get(s.active);
+            if (!a || a.client.expired) throw fail(401, '请先登录');
+            return enqueue(a, () => auth.classroomOptions(a));
+          } else if (action === 'start-default' && desktop) {
+            const a = s.accounts.get(s.active);
+            const prefs = desktop.accounts.get(s.active);
+            if (!a || a.client.expired) throw fail(401, '请先登录');
+            if (!prefs.autoStart || !prefs.classId || !prefs.subjectId) throw fail(409, '请先设置自动开课的班级和学科');
+            const existing = lessonState(a);
+            if (existing && !existing.closed) return overview(s);
+            confirm(req, input);
+            await enqueue(a, () => classroom.start.run(a, prefs));
           }
-          else if (action === 'scan') { confirm(req, input); s.scan = await auth.createScan(); return { image: s.scan.image, expires: s.scan.expires }; }
-          else if (action === 'scan-poll') { const a = await auth.pollScan(s.scan, fetchImpl); if (a) await add(s, a); else return { pending: true }; }
+          else if (action === 'scan') { confirm(req, input); s.scan = await auth.createScan(); return { generation: s.scan.generation, image: s.scan.image, expires: s.scan.expires }; }
+          else if (action === 'scan-poll') {
+            const scan = s.scan;
+            if (!scan || typeof input.generation !== 'string' || scan.generation !== input.generation) return { pending: true };
+            const a = await auth.pollScan(scan, fetchImpl);
+            if (a && s.scan === scan) await add(s, a);
+            else return { pending: true };
+          }
           else if (action === 'scan-cancel') { s.scan = null; return {}; }
           else if (action === 'recovery' || action === 'register') { confirm(req, input); return auth.recover(input, fetchImpl, sms, action === 'register'); }
           else if (action === 'registration-options') return auth.registrationOptions(fetchImpl);
@@ -173,10 +194,16 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
             const a = s.accounts.get(s.active);
             if (input.remote === true && a && !a.client.expired) { confirm(req, input); await enqueue(a, () => a.features.logoutTeacherSession()); a.client.expired = true; if (desktop) await desktop.accounts.forget(a.key); }
             s.accounts.delete(s.active); s.active = null;
+            if (s.desktop) s.desktop.data = { saved: desktop.accounts.list(), prefs: null, storageError: s.storageError || '' };
           } else throw fail(404, '操作不存在');
-          return { ...overview(s), desktop: desktop ? { saved: desktop.accounts.list(), prefs: desktop.accounts.get(s.active), storageError: s.storageError } : null };
+          return overview(s);
         });
         return json(res, result);
+      }
+      if (req.method === 'GET' && route === '/api/desktop/classroom-options' && desktop) {
+        const a = s?.accounts.get(s.active);
+        if (!a || a.client.expired) throw fail(401, '请先登录');
+        return json(res, await enqueue(a, () => auth.classroomOptions(a)));
       }
       const a = s?.accounts.get(s.active);
       if (!a || a.client.expired) throw fail(401, '登录已失效，请重新登录');
