@@ -9,6 +9,24 @@ npm start
 
 建议终端 100 列 × 30 行以上，最低 64 列 × 22 行。达到 100 列时显示 28 列侧栏；按 `t` 切换深浅主题。Windows 推荐 WSL，原生 Windows 尚未验证。
 
+## 网页版（教师工作台）
+
+```bash
+npm ci
+npm run web:build
+FIVEG_WEB_ORIGIN=https://classroom.example.edu.cn node web/server.js
+```
+
+网页版在浏览器中提供上课工作台、评分与名册、综合评价与德育、讲义与资源、作业与考务（含新版考务、组卷、答题卡、阅卷）、课堂与学情分析、智能推送、AI 助手（含附件、教材章节、教案模板与学情报告）、站内通知、课堂录播上传与个人设置。所有写入要求同源、当前账号头、revision 和二次确认，结果未知时锁定同一操作，不自动重放。
+
+- 健康检查：`GET /api/health`。
+- 部署要求（HTTPS 反向代理、Cookie、隔离、清理、日志脱敏）见 [网页版部署说明](docs/网页版部署说明.md)。
+- 逐模块覆盖与仍 blocked 的项见 [网页版覆盖核对](docs/网页版覆盖核对.md)。
+- 本地开发默认监听 `127.0.0.1:4173`；非回环地址必须使用 HTTPS 来源，可用 `FIVEG_WEB_TLS_CERT`/`FIVEG_WEB_TLS_KEY` 或反向代理。
+- 上传临时目录用 `FIVEG_UPLOAD_DIR` 指定；录播、素材和 AI 附件都先由浏览器分片传到本机服务，再在服务端完成 OSS 上传。
+
+网页版与 TUI 共享同一 `FeatureStore`/`ApiClient` 契约；两者都没有完成授权线上写入、真实 OSS/SSE 联调或学校网络验收。Windows 大屏客户端见 `desktop/`，其真机验收项仍未完成。
+
 ## 登录
 
 启动进入同一套 Coral 风格登录 TUI，可点击标签或按 F1–F4 切换方式：

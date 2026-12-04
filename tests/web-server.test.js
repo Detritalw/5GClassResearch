@@ -307,6 +307,21 @@ test('POST writes require account and current revision while GET reads do not', 
   assert.equal(write.response.status, 200, JSON.stringify(write.data));
 });
 
+test('parameterized web reads require the current account header while session reads do not', async t => {
+  const f = upstream();
+  const base = await listen(t, { fetchImpl: f.fetchImpl });
+  const { cookie, session } = await login(base);
+  const missing = await request(base, '/api/workbench/handout-result-classes', { method: 'POST', cookie, body: { id: 55 } });
+  assert.equal(missing.response.status, 409);
+  assert.match(missing.data.error, /账号/);
+  const stale = await request(base, '/api/workbench/handout-result-classes', { method: 'POST', cookie, headers: { 'X-Classroom-Account': '10:999' }, body: { id: 55 } });
+  assert.equal(stale.response.status, 409);
+  const ok = await request(base, '/api/workbench/handout-result-classes', { method: 'POST', cookie, headers: { 'X-Classroom-Account': session.account.id }, body: { id: 55 } });
+  assert.equal(ok.response.status, 200, JSON.stringify(ok.data));
+  const sessionRead = await request(base, '/api/session', { cookie });
+  assert.equal(sessionRead.response.status, 200);
+});
+
 test('object editor writes require confirmation, the current revision and lock unknown results in place', async t => {
   const f = upstream();
   let fail = false;
