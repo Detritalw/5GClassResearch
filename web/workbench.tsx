@@ -9,16 +9,9 @@ import { GradingPanel } from './grading';
 import { RosterPanel } from './roster';
 import { MoralEvaluateDetail, MoralEvaluatePanel, MoralPraisePanel, MoralSettingsPanel, MoralTemplatePanel } from './moral';
 import { TaskEditor } from './task-editor';
-import { detailMatches, pageHash, selectedTab, tabFromHash } from './navigation';
+import { CurrentExamPanel } from './current-exam-view';
+import { detailMatches, pageHash, selectedTab, tabFromHash, tabsForPage } from './navigation';
 
-const configs: Record<string, [string, string, string?][]> = {
-  roster: [['roster','我的班级'], ['school-roster','学校班级']],
-  evaluation: [['evaluation','综合评价'],['moral','德育考评'],['moral-templates','考评模板'],['moral-praise','表扬与预警'],['moral-settings','德育设置']],
-  resources: [['handouts','讲义'],['resource-plaza','资源广场'],['resource-external','外部资源'],['paper-tasks','试卷解析']],
-  exams: [['tasks','作业'],['exams','考试'],['current-exams','新版考务'],['current-exam-papers','组卷任务'],['current-exam-marking','阅卷任务'],['current-exam-venues','考场方案']],
-  analysis: [['lessons','课堂分析'],['study-wrong','错题管理'],['study-options','历年学情选项'],['study-classes','学情班级']],
-  push: [['push-history','推送记录']], ai: [['assistants','助手目录'],['plans','教案模板']], notices: [['notices','站内通知']], recorded: [['recordings','课堂录播']], settings: [['permissions','学校权限']], catalog: [['catalog','接口处置目录']],
-};
 export const sections = [['score','学生与小组评分'],['roster','班级与学生'],['evaluation','综合评价与德育'],['resources','教学资源'],['exams','作业与考务'],['analysis','学情与课堂分析'],['push','智能推送'],['ai','AI 助手'],['notices','站内通知'],['recorded','课堂录播'],['settings','个人设置'],['catalog','接口工作台']];
 const withClass = new Set(['roster','evaluation','study-wrong','lessons','moral-praise']);
 const name = (r: Row) => field(r,'name','title','video_name','tea_name','stu_name','student_name','class_name','cls_name','e_name','subject_name','file_name','id');
@@ -55,7 +48,7 @@ function Sheet({ rows, render, select }: { rows: Row[]; render?: (r: Row) => Rea
 }
 
 export function Workbench({ page, initialTab, client, classes, onExpired, onRefresh }: { page: string; initialTab?: string; client: Client; classes: Choice[]; onExpired: () => void; onRefresh: () => void }) {
-  const [tab, setTab] = useState(selectedTab(page, configs[page] || [], initialTab || tabFromHash(location.hash)));
+  const [tab, setTab] = useState(selectedTab(page, tabsForPage(page), initialTab || tabFromHash(location.hash)));
   const [classId, setClassId] = useState(0), [subjectId, setSubjectId] = useState(0);
   const [startDate, setStart] = useState(page === 'push' ? dateString(90) : ''), [endDate, setEnd] = useState(page === 'push' ? dateString(0) : '');
   const [keyword, setKeyword] = useState(''), [type, setType] = useState('student'), [scope, setScope] = useState('public'), [kind, setKind] = useState(1), [moralType, setMoralType] = useState(0);
@@ -101,7 +94,7 @@ export function Workbench({ page, initialTab, client, classes, onExpired, onRefr
   };
   useEffect(() => {
     const onHash = () => {
-      const next = selectedTab(page, configs[page] || [], tabFromHash(location.hash));
+      const next = selectedTab(page, tabsForPage(page), tabFromHash(location.hash));
       if (next !== tab) change(next);
     };
     addEventListener('hashchange', onHash);
@@ -185,13 +178,13 @@ export function Workbench({ page, initialTab, client, classes, onExpired, onRefr
     {tab === 'recordings' && isLink(str(r.video_url)) && <a className="button" href={str(r.video_url)} target="_blank" rel="noopener noreferrer" onClick={() => void request('recording-view', { ...params, id: rowId(r) })}>播放</a>}
     {tab === 'recordings' && scope === 'mine' && r.canDelete === true && <button className="danger" disabled={busy} onClick={() => void request('recording-delete', { ...params, id: rowId(r) }, '确认永久删除该录播？').then(v => { if (v !== undefined) void load(pageNo); })}>删除</button>}
   </>;
-  const bare = ['permissions','catalog','assistants','plans','study-classes','study-options','current-exam-marking'].includes(tab);
+  const bare = ['permissions','catalog','assistants','plans','study-classes','study-options','current-exam-marking','current-exams'].includes(tab);
   const showFilters = !bare || tab === 'catalog';
   const title = sections.find(s => s[0] === page)?.[1] || '教师工作台';
   return <><div className="page-heading"><div><div className="eyebrow">TEACHER WORKSPACE</div><h1>{title}</h1></div></div>{err && <p role="alert" className="message error">{err}</p>}{notice && <p role="status" className="message">{notice}</p>}
-    {(configs[page]?.length ?? 0) > 1 && <nav className="tabs" aria-label={title}>{configs[page].map(([key,label]) => <button className={tab === key ? 'selected' : ''} key={key} onClick={() => change(key)}>{label}</button>)}</nav>}
+    {(tabsForPage(page)?.length ?? 0) > 1 && <nav className="tabs" aria-label={title}>{tabsForPage(page).map(([key,label]) => <button className={tab === key ? 'selected' : ''} key={key} onClick={() => change(key)}>{label}</button>)}</nav>}
     {page === 'settings' && <section className="panel"><h2>账号资料</h2><form className="form-row" onSubmit={e => { e.preventDefault(); const name = new FormData(e.currentTarget).get('name'); void request('profile-name',{name},'确认修改姓名？').then(v => { if (v) onRefresh(); }); }}><label>姓名<input name="name" maxLength={5} required /></label><button disabled={busy}>保存姓名</button></form><form className="form-row" onSubmit={e => { e.preventDefault(); const target = e.currentTarget; const password = new FormData(target).get('password'); target.reset(); void request('profile-password',{password},'确认修改密码？'); }}><label>新密码<input name="password" type="password" autoComplete="new-password" minLength={6} maxLength={16} required /></label><button disabled={busy}>修改密码</button></form><form className="form-row" onSubmit={e => { e.preventDefault(); const file = new FormData(e.currentTarget).get('avatar'); if (file instanceof File && file.size) void request('profile-avatar', new Blob([file]), '确认上传并设置头像？'); }}><label>头像（PNG/JPEG，不超过 1 MB）<input name="avatar" type="file" accept="image/png,image/jpeg" required /></label><button disabled={busy}>更新头像</button></form><form className="form-row" onSubmit={e => { e.preventDefault(); const phrase = new FormData(e.currentTarget).get('phrase'); if (phrase === '注销账号') void request('profile-cancel',{phrase},'账号注销不可恢复，确认提交？').then(v => {if(v) onExpired();}); }}><label>输入“注销账号”<input name="phrase" required /></label><button className="danger" disabled={busy}>注销账号</button></form></section>}
-    <section className="panel"><div className="between"><h2>{configs[page]?.find(s => s[0] === tab)?.[1] || '评分列表'}</h2><button disabled={busy || (['score-list','roster','evaluation','study-wrong'].includes(tab) && !classId) || (['score-list','study-wrong'].includes(tab) && !subjectId)} onClick={() => void load()}>{busy ? '加载中…' : '查询'}</button></div>
+    {tab === 'current-exams' ? <CurrentExamPanel client={client} classes={classes} onExpired={onExpired} /> : <><section className="panel"><div className="between"><h2>{tabsForPage(page)?.find(s => s[0] === tab)?.[1] || '评分列表'}</h2><button disabled={busy || (['score-list','roster','evaluation','study-wrong'].includes(tab) && !classId) || (['score-list','study-wrong'].includes(tab) && !subjectId)} onClick={() => void load()}>{busy ? '加载中…' : '查询'}</button></div>
     {showFilters && <>{(withClass.has(tab) || tab === 'score-list') && <ClassSubject client={client} classes={classes} classId={classId} subjectId={subjectId} onClass={v => { setClassId(v); setLoaded(false); clear(); }} onSubject={v => { setSubjectId(v); setLoaded(false); clear(); }} />}
     <div className="form-row filter">{['score-list','evaluation','study-wrong','lessons','push-history','moral','paper-tasks'].includes(tab) && <><label>开始日期<input type="date" value={startDate} onChange={e => { setStart(e.target.value); clear(); setLoaded(false); }} /></label><label>结束日期<input type="date" value={endDate} onChange={e => { setEnd(e.target.value); clear(); setLoaded(false); }} /></label></>}
     {['score-list','evaluation'].includes(tab) && <label>对象<select value={type} onChange={e => { setType(e.target.value); clear(); setLoaded(false); }}><option value="student">学生</option><option value="group">小组</option></select></label>}
@@ -252,6 +245,6 @@ export function Workbench({ page, initialTab, client, classes, onExpired, onRefr
     {tab === 'evaluation' && <button disabled={busy || !detail} onClick={() => void exportEvaluation('detail')}>导出明细</button>}
     {detail != null && (tab === 'tasks' || tab === 'exams') && <GradingPanel key={tab + ':' + objectId(detailRow)} client={client} kind={tab === 'tasks' ? 'task' : 'exam'} row={detailRow} onExpired={onExpired} />}
     {detail != null && tab === 'moral' && <MoralEvaluateDetail client={client} detail={asRow(detail)} onExpired={onExpired} />}
-    {tab === 'assistants' ? <AssistantView key={str(detailRow.id)} client={client} assistant={detailRow} onExpired={onExpired} /> : detail != null && (tab === 'tasks' || tab === 'exams') ? <Data data={detail} /> : tab !== 'moral' && detail != null && <Data data={detail} />}</section>}
+    {tab === 'assistants' ? <AssistantView key={str(detailRow.id)} client={client} assistant={detailRow} onExpired={onExpired} /> : detail != null && (tab === 'tasks' || tab === 'exams') ? <Data data={detail} /> : tab !== 'moral' && detail != null && <Data data={detail} />}</section>}</>}
   </>;
 }

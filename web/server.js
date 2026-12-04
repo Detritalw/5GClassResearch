@@ -12,6 +12,7 @@ const { ApiError } = require('../api');
 const auth = require('./auth');
 const { classroom, lessonState } = require('./classroom');
 const { modules } = require('./modules');
+const { currentExamModules } = require('./current-exam');
 const { beginAssistant, streamAssistant } = require('./assistant');
 
 const assets = new Map([['/', ['index.html', 'text/html; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript; charset=utf-8', true]], ['/app.css', ['app.css', 'text/css; charset=utf-8']], ['/blora.css', ['blora.css', 'text/css; charset=utf-8']], ['/pdf.worker.mjs', ['pdf.worker.mjs', 'text/javascript; charset=utf-8', true]]]);
@@ -81,6 +82,7 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
   const configuredOrigin = origin ? new URL(origin).origin : null;
   const secure = configuredOrigin?.startsWith('https:');
   const browsers = new Map(), teachers = new Map(), sms = new Map();
+  const exams = currentExamModules();
   const ttl = 12 * 60 * 60 * 1000;
   const sweep = setInterval(() => {
     const now = Date.now();
@@ -193,18 +195,24 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
           else if (action === 'select') {
             const a = s.accounts.get(input.id);
             if (!a || a.client.expired) throw fail(401, '账号需要重新登录');
-            await enqueue(a, () => a.client.request('/tea/test/teaching/tea/info/'));
-            s.active = a.key;
             const prefs = desktop ? desktop.accounts.get(a.key) : null;
             if (prefs?.autoStart) {
               if (!prefs.classId || !prefs.subjectId) throw fail(409, '默认班级和学科不完整，请先更新开课设置');
+              await enqueue(a, () => a.client.request('/tea/test/teaching/tea/info/'));
               const current = lessonState(a);
               if (!current || current.closed) await enqueue(a, () => classroom.start.run(a, prefs));
-            }
-          } else if (action === 'remove') { confirm(req, input); if (input.id === s.active) throw fail(409, '请先切换账号'); s.accounts.delete(input.id); }
+            } else await enqueue(a, () => a.client.request('/tea/test/teaching/tea/info/'));
+            s.active = a.key;
+          } else if (action === 'remove') {
+            confirm(req, input);
+            if (input.id === s.active) throw fail(409, '请先切换账号');
+            s.accounts.delete(input.id);
+            exams.clear(input.id);
+          }
           else if (action === 'leave') {
             const a = s.accounts.get(s.active);
             if (input.remote === true && a && !a.client.expired) { confirm(req, input); await enqueue(a, () => a.features.logoutTeacherSession()); a.client.expired = true; if (desktop) await desktop.accounts.forget(a.key); }
+            if (a) exams.clear(a.key);
             s.accounts.delete(s.active); s.active = null;
             if (s.desktop) s.desktop.data = { saved: desktop.accounts.list(), prefs: null, storageError: s.storageError || '' };
           } else throw fail(404, '操作不存在');
@@ -238,14 +246,25 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
       }
       if (req.method === 'GET' && /^\/api\/courseware\/[0-9]+\/[0-9]+$/.test(route)) { await download(req, res, a, url); return; }
       const [, , area, name] = route.split('/');
-      const group = area === 'classroom' ? classroom : area === 'workbench' ? modules : null;
+      const group = area === 'classroom' ? classroom : area === 'workbench' ? modules : area === 'exam' ? exams.modules : null;
       const action = group && Object.hasOwn(group, name) ? group[name] : null;
-      if (req.method !== 'POST' || !action || route !== '/api/' + area + '/' + name) throw fail(404, '操作不存在');
+      if (!action || route !== '/api/' + area + '/' + name) throw fail(404, '操作不存在');
+      if (req.method === 'GET' && action.write) throw fail(405, '该操作需要提交');
+      if (req.method !== 'GET' && req.method !== 'POST') throw fail(405, '不支持的请求方法');
+      if (req.method === 'GET') {
+        if (action.write) throw fail(405, '该操作需要提交');
+        if (url.search) throw fail(400, '读取参数请通过表单提交');
+        res.setHeader('X-Classroom-Revision', String(a.revision));
+        return json(res, await enqueue(a, async () => {
+          if (s.accounts.get(s.active) !== a || a.client.expired) throw fail(401, '登录已变化，请刷新');
+          return action.run(a, {});
+        }));
+      }
       const input = await body(req, action.binary || route === '/api/classroom/tool-start' && req.headers['content-type'] === 'image/png', action.limit);
       if (req.headers['content-type'] === 'image/png' && route === '/api/classroom/tool-start') input.kind = 'photo';
       const data = await enqueue(a, async () => {
         if (s.accounts.get(s.active) !== a || a.client.expired) throw fail(401, '登录已变化，请刷新');
-        if (action.write) {
+        if (action.write && req.method === 'POST') {
           confirm(req, input);
           if (Number(req.headers['x-classroom-revision']) !== a.revision) throw fail(409, '页面状态已变化，请核对后重新操作');
           const key = action.lock || (area === 'classroom' ? 'classroom' : name);

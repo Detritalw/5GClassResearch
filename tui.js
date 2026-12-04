@@ -5929,7 +5929,7 @@ class App {
     if (!options) throw new Error('答题卡版面尚未加载');
     const rebuilt = buildAnswerSheetDraft(frame.preview, options);
     frame.draft = rebuilt;
-    frame.expected.contentVersion = createHash('sha256').update(JSON.stringify(buildAnswerSheetPayload(frame.paper.paperId, rebuilt))).digest('hex');
+    frame.expected.contentVersion = rebuilt.contentVersion;
     frame.selected = Math.min(frame.selected || 0, this.currentExamAnswerSheetOptions(frame).length - 1);
     frame.rows = this.currentExamAnswerSheetRows(frame);
     frame.index = Math.min(frame.index || 0, frame.rows.length - 1);

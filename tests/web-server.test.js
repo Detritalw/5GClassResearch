@@ -5,9 +5,10 @@ const { createWebServer } = require('../web/server');
 
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
 
-function upstream() {
+function upstream({ existingSheet = null, mutateSheet = null } = {}) {
   const requests = [];
   let workspaceCalls = 0;
+  let savedSheet = existingSheet ? JSON.parse(JSON.stringify(existingSheet)) : null;
   const fetchImpl = async (url, options = {}) => {
     const path = url.pathname;
     requests.push({ url, options });
@@ -32,7 +33,28 @@ function upstream() {
       case '/tea/test/common/rank/detail/': data = {}; break;
       case '/tea/test/common/grade/submit/': data = {}; break;
       case '/tea/test/teaching/create/update/task/info/': data = { tea_task_id: 500001 }; break;
+      case '/tea/stage/': data = { stage_id: 2 }; break;
+      case '/exam/common/info/': data = { grade_list: [{ id: 7, name: '七年级' }], subject_list: [{ id: 2, name: '数学' }, { id: 3, name: '语文' }] }; break;
+      case '/exam/exam_paper/list/': data = { cur_page: Number(url.searchParams.get('cur_page')) || 1, total_page: 1, exam_paper_list: [{ id: 52, name: '阶段考试', grade_id: 7, grade_name: '七年级', subject_ids: [2], subject_names: ['数学'], start_date: '2026-12-10', end_date: '2026-12-12' }] }; break;
+      case '/exam/exam_paper/save/': data = ''; break;
+      case '/exam/exam_paper/detail/': data = [{ exam_id: 52, exam_subject_id: 96, subject_id: 2, subject_name: '数学', start_time: '2026-12-10 09:00:00', end_time: '2026-12-10 10:00:00', paper_status: 'done' }]; break;
+      case '/exam/exam_paper/time/set/': data = ''; break;
       case '/tea/test/classroom/get/handouts/info/': data = { object_id: 900, name: '下载测试讲义', q_list: [{ resource_type: 2, q_id: 1, file_name: '课堂课件.pptx', file_url: 'https://file.5gzhike.com/private/lesson.pptx' }] }; break;
+      case '/exam/my_paper/list/': data = { cur_page: Number(url.searchParams.get('page')) || 1, total_page: 1, paper_list: [{ exam_id: 61, exam_subject_id: 71, paper_id: 81, status: 'papering', exam_name: '阶段组卷', subject_name: '数学', grade_name: '七年级' }] }; break;
+      case '/exam/my_paper/preview/': data = { data: { paper_id: 81, exam_subject_id: 71, name: '期末试卷', subtitle: '', input_cols: '', notices: '', base_config: { group_type: 'easy_hard', title: 1, subtitle: 0, line: 0, secrecy: 0, paper_info: 1, stu_input: 0, score: 0, notice: 0, ques_desc: 1, ques_score: 0 }, questions: [{ group_no: 1, group_name: '选择题', q_list: [{ q_id: 671, q_type_id: 11, content: '题干', ask_list: [{ ask_id: 672, display: 1, score: 3, options: [{ option: 'A', content: '选项', is_right: 1 }] }] }] }] } }; break;
+      case '/exam/my_paper/answersheet/': data = savedSheet
+        ? { paper_id: 81, exam_subject_id: 71, ...(mutateSheet ? mutateSheet(JSON.parse(JSON.stringify(savedSheet))) : savedSheet) }
+        : { paper_id: 81, exam_subject_id: 71, base_config: { title: '数学答题卡', paper: 'A4', columns: 2 }, html_config: { signature: 'old', source: [] }, point: [] };
+        break;
+      case '/exam/my_paper/make_paper/': data = { paper_id: 81 }; break;
+      case '/exam/my_paper/submit_sheet/': savedSheet = JSON.parse(JSON.stringify(JSON.parse(options.body))); data = ''; break;
+      case '/tea/test/teaching/book/': data = [{ id: 91, stage_id: 2, subject_id: 2, subject_name: '数学', grade_id: 7, grade_name: '七年级', press_id: 3, press_name: '人教版', volume_id: 4, volume_name: '上册', book_name: '数学七年级上册' }]; break;
+      case '/tea/test/teaching/book/catalog/': data = { catalog_list: [{ id: 501, name: '第一章', is_node: 0, level: 1 }] }; break;
+      case '/exam/my_paper/finished/': data = ''; break;
+      case '/exam/my_task/list/': data = { data: [{ model: 'ai', correct_status: 'processing', paper_id: 52, exam_name: '期末阅卷', subject_name: '数学', q_list: [] }] }; break;
+      case '/exam/my_task/q_list/': data = [{ q_id: 7, q_no: 2, q_type_name: '填空题', need_num: 1, finished_num: 0, q_info: { q_id: 7, score: 5, content: '计算', ask_list: [{ ask_id: 8, score: 5, content: '结果' }] } }]; break;
+      case '/exam/my_task/detail/': data = [{ paper_id: 52, q_id: 7, response_id: 91, stu_id: 95, ask_scores: [null], answer_img: 'marks/a.png' }]; break;
+      case '/exam/my_task/submit_batch/': data = { success_num: 1, changed_num: 1, fail_list: [] }; break;
       default: throw new Error('unexpected upstream request ' + path);
     }
     return { ok: true, json: async () => ({ response: 'ok', data }) };
@@ -197,6 +219,19 @@ test('desktop preferences follow the selected account across switches', async t 
   assert.equal(f.workspaceCalls(), 1);
 });
 
+test('failed automatic start leaves the current account selected', async t => {
+  const f = upstream(), desktop = memoryDesktop();
+  const base = await listen(t, { desktop, fetchImpl: f.fetchImpl });
+  const headers = { 'X-Fiveg-Desktop': 'desktop-test-token', 'X-Classroom-Confirm': 'yes' };
+  const { cookie } = await login(base, { 'X-Fiveg-Desktop': 'desktop-test-token' });
+  await desktop.accounts.set('10:71', { autoStart:true, classId:0, subjectId:0, office:'system' });
+  const failed = await request(base, '/api/auth/select', { method:'POST', cookie, headers, body:{ id:'10:71' } });
+  assert.equal(failed.response.status, 409);
+  const current = await request(base, '/api/session', { cookie, headers });
+  assert.equal(current.data.account.id, '10:71');
+  assert.equal(current.data.account.name, '接入测试教师');
+});
+
 test('POST writes require account and current revision while GET reads do not', async t => {
   const f = upstream();
   const base = await listen(t, { fetchImpl: f.fetchImpl });
@@ -238,6 +273,61 @@ test('object editor writes require confirmation, the current revision and lock u
   fail = true;
   const unknown = await request(base, '/api/workbench/task-editor-save', { method:'POST', cookie, headers:{ ...headers, 'X-Classroom-Confirm':'yes', 'X-Classroom-Revision':revision }, body });
   assert.notEqual(unknown.response.status, 200);
+});
+
+test('current exam creation consumes its server snapshot and enforces confirmation revision and one-time use', async t => {
+  const f = upstream();
+  let fail = false;
+  f.fetchImpl = (original => async (url, options) => {
+    if (url.pathname === '/exam/exam_paper/save/') {
+      if (fail) throw new Error('network interrupted');
+      f.requests.push({ url, options });
+      return { ok: true, json: async () => ({ response: 'ok', data: '' }) };
+    }
+    return original(url, options);
+  })(f.fetchImpl);
+  const base = await listen(t, { fetchImpl: f.fetchImpl });
+  const { cookie, session } = await login(base);
+  const headers = { 'X-Classroom-Account': session.account.id, 'X-Classroom-Revision': String(session.revision), 'X-Classroom-Confirm': 'yes' };
+  const options = await request(base, '/api/exam/current-exam-options', { cookie });
+  assert.equal(options.response.status, 200, JSON.stringify(options.data));
+  assert.ok(options.data.source);
+  assert.deepEqual(options.data.subjects.map(row => row.name), ['数学', '语文']);
+  const body = { source: options.data.source, name: '期末考务', gradeId: 7, type: 'finals', subjectIds: [2], startDate: '2026-12-10', endDate: '2026-12-12' };
+  const unconfirmed = await request(base, '/api/exam/current-exam-create', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Confirm': '' }, body });
+  assert.equal(unconfirmed.response.status, 409);
+  const saved = await request(base, '/api/exam/current-exam-create', { method: 'POST', cookie, headers, body });
+  assert.equal(saved.response.status, 200, JSON.stringify(saved.data));
+  assert.equal(f.requests.filter(call => call.url.pathname === '/exam/exam_paper/save/').length, 1);
+  const replay = await request(base, '/api/exam/current-exam-create', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Revision': saved.response.headers.get('x-classroom-revision') }, body });
+  assert.equal(replay.response.status, 422);
+  assert.match(replay.data.error, /选项已失效|重新打开/);
+
+  const next = await request(base, '/api/exam/current-exam-options', { cookie });
+  fail = true;
+  const unknown = await request(base, '/api/exam/current-exam-create', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Revision': replay.response.headers.get('x-classroom-revision') }, body: { ...body, source: next.data.source } });
+  assert.equal(unknown.response.status, 422);
+  assert.equal(unknown.data.uncertain, true);
+  const revision = unknown.response.headers.get('x-classroom-revision');
+  const locked = await request(base, '/api/exam/current-exam-create', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Revision': revision }, body: { ...body, source: next.data.source } });
+  assert.equal(locked.response.status, 409);
+  assert.match(locked.data.error, /结果未知/);
+});
+
+test('current exam scheduling rechecks the selected exam and saves only the staged subject rows', async t => {
+  const f = upstream();
+  const base = await listen(t, { fetchImpl: f.fetchImpl });
+  const { cookie, session } = await login(base);
+  const headers = { 'X-Classroom-Account': session.account.id, 'X-Classroom-Revision': String(session.revision), 'X-Classroom-Confirm': 'yes' };
+  const subjects = await request(base, '/api/exam/current-exam-subjects', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Confirm': '' }, body: { id: 52 } });
+  assert.equal(subjects.response.status, 200, JSON.stringify(subjects.data));
+  assert.equal(subjects.data[0].id, 96);
+  const denied = await request(base, '/api/exam/current-exam-schedule', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Confirm': '' }, body: { id: 52, rows: [] } });
+  assert.equal(denied.response.status, 409);
+  const saved = await request(base, '/api/exam/current-exam-schedule', { method: 'POST', cookie, headers, body: { id: 52, rows: [{ subjectId: 96, date: '2026-12-10', start: '09:00', end: '10:00' }] } });
+  assert.equal(saved.response.status, 200, JSON.stringify(saved.data));
+  const write = f.requests.find(call => call.url.pathname === '/exam/exam_paper/time/set/');
+  assert.deepEqual(JSON.parse(write.options.body), { exam_subject_list: [{ exam_subject_id: 96, exam_date: '2026-12-10', start_time: '2026-12-10 09:00:00', end_time: '2026-12-10 10:00:00' }] });
 });
 
 test('leaving a browser account removes its lesson and rejects its old account header', async t => {
@@ -283,4 +373,115 @@ test('courseware proxy requires the current handout material and returns no-stor
   assert.match(download.response.headers.get('content-disposition'), /filename\*=UTF-8''lesson\.pptx/);
   assert.equal(download.response.headers.get('cache-control'), 'no-store');
   assert.equal(download.data.length, 12);
+});
+
+test('current exam paper editor and answer sheet writes use server task context and read back the saved structure', async t => {
+  const f = upstream();
+  const base = await listen(t, { fetchImpl: f.fetchImpl });
+  const { cookie, session } = await login(base);
+  const headers = { 'X-Classroom-Account': session.account.id, 'X-Classroom-Revision': String(session.revision), 'X-Classroom-Confirm': 'yes' };
+  const listed = await request(base, '/api/exam/current-exam-paper-list', { method: 'POST', cookie, headers: { 'X-Classroom-Account': session.account.id }, body: { page: 1 } });
+  assert.equal(listed.response.status, 200, JSON.stringify(listed.data));
+  const paper = listed.data.rows[0];
+  assert.ok(paper.token);
+  const loaded = await request(base, '/api/exam/current-exam-paper-editor-load', { method: 'POST', cookie, headers: { 'X-Classroom-Account': session.account.id }, body: { token: paper.token } });
+  assert.equal(loaded.response.status, 200, JSON.stringify(loaded.data));
+  assert.equal(loaded.data.editor.draft.text.title, '期末试卷');
+  const denied = await request(base, '/api/exam/current-exam-paper-editor-save', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Confirm': '' }, body: { token: paper.token, text: { title: '更新试卷' } } });
+  assert.equal(denied.response.status, 409);
+  const saved = await request(base, '/api/exam/current-exam-paper-editor-save', { method: 'POST', cookie, headers, body: { token: paper.token, text: { title: '更新试卷', subtitle: '副标题', studentInfo: '', notice: '' }, sort: '由易到难', template: ['主标题'], groups: [{ index: 0, title: '综合题', order: [0] }] } });
+  assert.equal(saved.response.status, 200, JSON.stringify(saved.data));
+  const make = f.requests.find(call => call.url.pathname === '/exam/my_paper/make_paper/');
+  assert.deepEqual(JSON.parse(make.options.body).questions[0].group_name, '综合题');
+  assert.equal(JSON.parse(make.options.body).name, '更新试卷');
+
+  const sheet = await request(base, '/api/exam/current-exam-paper-sheet-save', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Revision': saved.response.headers.get('x-classroom-revision') }, body: { token: paper.token, settings: { title: '新答题卡', paper: 'A4', columns: 3, identity: '填涂', digits: 9, ink: 'red', choiceColumns: 4, choiceGroupSize: 5 } } });
+  assert.equal(sheet.response.status, 200, JSON.stringify(sheet.data));
+  const body = JSON.parse(f.requests.find(call => call.url.pathname === '/exam/my_paper/submit_sheet/').options.body);
+  assert.equal(body.paper_id, 81);
+  assert.equal(body.base_config.title, '新答题卡');
+  assert.ok(body.point.length >= 1);
+  assert.ok(body.html_config.signature);
+  assert.equal(sheet.data.saved, true);
+  assert.deepEqual(sheet.data.settings, body.base_config);
+  assert.deepEqual(sheet.data.areas, body.html_config.source);
+  assert.equal(sheet.data.pages, body.point.length);
+});
+
+for (const [label, mutateSheet] of [
+  ['base_config', saved => ({ ...saved, base_config: { ...saved.base_config, title: '被改写的标题' } })],
+  ['answer area signature', saved => ({ ...saved, html_config: { ...saved.html_config, signature: 'stale-signature' } })],
+  ['answer area source', saved => ({ ...saved, html_config: { ...saved.html_config, source: [] } })],
+  ['coordinates', saved => ({ ...saved, point: saved.point.slice(0, -1) })],
+]) {
+  test(`current exam answer sheet readback rejects a changed ${label} without replaying the write`, async t => {
+    const f = upstream({ mutateSheet });
+    const base = await listen(t, { fetchImpl: f.fetchImpl });
+    const { cookie, session } = await login(base);
+    const headers = { 'X-Classroom-Account': session.account.id, 'X-Classroom-Revision': String(session.revision), 'X-Classroom-Confirm': 'yes' };
+    const listed = await request(base, '/api/exam/current-exam-paper-list', { method: 'POST', cookie, headers: { 'X-Classroom-Account': session.account.id }, body: { page: 1 } });
+    const sheet = await request(base, '/api/exam/current-exam-paper-sheet-save', { method: 'POST', cookie, headers, body: { token: listed.data.rows[0].token, settings: { title: '新答题卡' } } });
+    assert.equal(sheet.response.status, 422, JSON.stringify(sheet.data));
+    assert.match(sheet.data.error, /已保存，但回读失败/);
+    assert.equal(sheet.data.uncertain, false);
+    assert.equal(f.requests.filter(call => call.url.pathname === '/exam/my_paper/submit_sheet/').length, 1);
+  });
+}
+
+test('current exam answer sheet save keeps notice, paper text and auto layout unless the web user changes them', async t => {
+  const f = upstream({ existingSheet: {
+    base_config: { title: '数学答题卡', paper: 'A4', columns: 2, identity: '填涂', digits: 9, ink: 'red', notice: '原有注意事项', paperText: { header: '原有页眉' }, choiceColumns: 4, choiceGroupSize: 5, choiceAutoLayout: true },
+    html_config: { signature: 'old', source: [], settings: { keep: 1 } },
+    point: [],
+  } });
+  const base = await listen(t, { fetchImpl: f.fetchImpl });
+  const { cookie, session } = await login(base);
+  const headers = { 'X-Classroom-Account': session.account.id, 'X-Classroom-Revision': String(session.revision), 'X-Classroom-Confirm': 'yes' };
+  const listed = await request(base, '/api/exam/current-exam-paper-list', { method: 'POST', cookie, headers: { 'X-Classroom-Account': session.account.id }, body: { page: 1 } });
+  const token = listed.data.rows[0].token;
+  const rejected = await request(base, '/api/exam/current-exam-paper-sheet-save', { method: 'POST', cookie, headers, body: { token, settings: { title: '新答题卡', digits: 3 } } });
+  assert.equal(rejected.response.status, 422, JSON.stringify(rejected.data));
+  assert.match(rejected.data.error, /考号位数/);
+  assert.equal(f.requests.filter(call => call.url.pathname === '/exam/my_paper/submit_sheet/').length, 0);
+
+  const sheet = await request(base, '/api/exam/current-exam-paper-sheet-save', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Revision': rejected.response.headers.get('x-classroom-revision') }, body: { token, settings: { title: '新答题卡', ink: 'black' } } });
+  assert.equal(sheet.response.status, 200, JSON.stringify(sheet.data));
+  const body = JSON.parse(f.requests.find(call => call.url.pathname === '/exam/my_paper/submit_sheet/').options.body);
+  assert.equal(body.base_config.title, '新答题卡');
+  assert.equal(body.base_config.ink, 'black');
+  assert.equal(body.base_config.notice, '原有注意事项');
+  assert.deepEqual(body.base_config.paperText, { header: '原有页眉' });
+  assert.equal(body.base_config.choiceAutoLayout, true);
+  assert.equal(body.base_config.columns, 2);
+  assert.deepEqual(body.html_config.settings, { keep: 1 });
+});
+
+test('current exam paper finish and marking use opaque task and response scopes', async t => {
+  const f = upstream();
+  const base = await listen(t, { fetchImpl: f.fetchImpl });
+  const { cookie, session } = await login(base);
+  const headers = { 'X-Classroom-Account': session.account.id, 'X-Classroom-Revision': String(session.revision), 'X-Classroom-Confirm': 'yes' };
+  const papers = await request(base, '/api/exam/current-exam-paper-list', { method: 'POST', cookie, headers: { 'X-Classroom-Account': session.account.id }, body: { page: 1 } });
+  const token = papers.data.rows[0].token;
+  const books = await request(base, '/api/exam/current-exam-paper-finish-options', { method: 'POST', cookie, headers: { 'X-Classroom-Account': session.account.id }, body: { token } });
+  assert.equal(books.response.status, 200, JSON.stringify(books.data));
+  const chapters = await request(base, '/api/exam/current-exam-paper-finish-chapters', { method: 'POST', cookie, headers: { 'X-Classroom-Account': session.account.id }, body: { token, bookId: 91 } });
+  assert.equal(chapters.data.chapters[0].id, 501);
+  const finished = await request(base, '/api/exam/current-exam-paper-finish', { method: 'POST', cookie, headers, body: { token, bookId: 91, chapterIds: [501] } });
+  assert.equal(finished.response.status, 200, JSON.stringify(finished.data));
+  assert.deepEqual(JSON.parse(f.requests.find(call => call.url.pathname === '/exam/my_paper/finished/').options.body), { paper_id: 81, c_ids: [501] });
+
+  const tasks = await request(base, '/api/exam/current-exam-marking-list', { cookie });
+  assert.equal(tasks.response.status, 200, JSON.stringify(tasks.data));
+  const taskToken = tasks.data.rows[0].token;
+  const questions = await request(base, '/api/exam/current-exam-marking-questions', { method: 'POST', cookie, headers: { 'X-Classroom-Account': session.account.id }, body: { taskToken } });
+  const questionToken = questions.data.rows[0].token;
+  const responses = await request(base, '/api/exam/current-exam-marking-responses', { method: 'POST', cookie, headers: { 'X-Classroom-Account': session.account.id }, body: { taskToken, questionToken } });
+  const responseToken = responses.data.rows[0].token;
+  const stale = await request(base, '/api/exam/current-exam-marking-submit', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Revision': finished.response.headers.get('x-classroom-revision') }, body: { questionToken, scores: [{ responseToken, values: ['6'] }] } });
+  assert.equal(stale.response.status, 422);
+  assert.equal(f.requests.filter(call => call.url.pathname === '/exam/my_task/submit_batch/').length, 0);
+  const marked = await request(base, '/api/exam/current-exam-marking-submit', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Revision': stale.response.headers.get('x-classroom-revision') }, body: { questionToken, scores: [{ responseToken, values: ['4.5'] }] } });
+  assert.equal(marked.response.status, 200, JSON.stringify(marked.data));
+  assert.deepEqual(JSON.parse(f.requests.find(call => call.url.pathname === '/exam/my_task/submit_batch/').options.body), { paper_id: 52, q_id: 7, items: [{ response_id: 91, stu_score: [4.5] }] });
 });

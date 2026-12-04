@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { detailMatches, pageHash, parsePageHash, reconcilePageHash, selectedTab } = require('../web/navigation');
+const { detailMatches, pageHash, parsePageHash, reconcilePageHash, selectedTab, tabsForPage } = require('../web/navigation');
 
 const pages = ['classroom', 'exams', 'resources'];
 const tabs = page => ({
@@ -14,6 +14,18 @@ test('business tab hash survives refresh and accepts a valid direct tab', () => 
   assert.deepEqual(parsePageHash('#exams/not-a-tab', pages, tabs), { page: 'exams', tab: 'tasks' });
   assert.deepEqual(parsePageHash('#unknown', pages, tabs), { page: 'classroom', tab: '' });
   assert.deepEqual(parsePageHash('#%E0%A4%A', pages, tabs), { page: 'classroom', tab: '' });
+});
+
+test('the three current exam tabs survive a refresh through the real tab table', () => {
+  const pages = ['classroom', 'exams'];
+  for (const tab of ['current-exams', 'current-exam-papers', 'current-exam-marking']) {
+    assert.deepEqual(parsePageHash(pageHash('exams', tab), pages, tabsForPage), { page: 'exams', tab });
+    assert.equal(selectedTab('exams', tabsForPage('exams'), tab), tab);
+  }
+  assert.deepEqual(parsePageHash('#exams/current-exam-paper', pages, tabsForPage), { page: 'exams', tab: 'tasks' });
+  assert.deepEqual(parsePageHash('#score', pages, tabsForPage), { page: 'classroom', tab: '' });
+  assert.deepEqual(tabsForPage('score'), []);
+  assert.deepEqual(tabsForPage('constructor'), []);
 });
 
 test('selectedTab never renders the first tab for a valid second tab', () => {

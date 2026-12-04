@@ -7,7 +7,7 @@ import { ClassroomView } from './classroom-view';
 import { Workbench, sections } from './workbench';
 import { DesktopSettings } from './desktop-ui';
 import { PresentationToolbar } from './presentation-toolbar';
-import { pageHash, parsePageHash } from './navigation';
+import { pageHash, parsePageHash, tabsForPage } from './navigation';
 import { initLiquid } from './liquid';
 import { AppearanceControls } from './appearance';
 
@@ -18,7 +18,7 @@ const toolbarWindow = new URLSearchParams(location.search).get('desktop') === 't
 function App() {
   const [session, setSession] = useState<Session | null>(null);
   const knownPages = ['classroom', ...sections.map(section => section[0])];
-  const initial = parsePageHash(location.hash, knownPages, () => []);
+  const initial = parsePageHash(location.hash, knownPages, tabsForPage);
   const [adding, setAdding] = useState(false), [page, setPageState] = useState(initial.page), [tab, setTab] = useState(initial.tab), [err, setErr] = useState('');
   const setPage = useCallback((nextPage: string, nextTab = '') => {
     setPageState(nextPage); setTab(nextPage === 'classroom' ? '' : nextTab);
@@ -26,7 +26,7 @@ function App() {
     if (location.hash !== hash) history.replaceState(null, '', hash);
   }, []);
   const selectPage = useCallback((nextPage: string) => {
-    const next = parsePageHash(location.hash, knownPages, () => []);
+    const next = parsePageHash(location.hash, knownPages, tabsForPage);
     setPage(nextPage, next.page === nextPage ? next.tab : '');
   }, [setPage]);
   const accept = useCallback((s: Session, fromLogin = false) => {
@@ -49,7 +49,7 @@ function App() {
   useEffect(() => { void refresh().catch(e => setErr(describe(e))); }, [refresh]);
   useEffect(() => {
     const onHash = () => {
-      const next = parsePageHash(location.hash, knownPages, () => []);
+      const next = parsePageHash(location.hash, knownPages, tabsForPage);
       setPageState(next.page); setTab(next.tab);
     };
     addEventListener('hashchange', onHash);
@@ -62,14 +62,6 @@ function App() {
     try {
       const next = await client.request<Session>('auth/' + action, data, { confirmed });
       await window.fivegDesktop?.resetClassroom();
-      if (action === 'select' && next.account && next.desktop?.prefs?.autoStart) {
-        const started = await client.request<Session>('auth/start-default', {}, { confirmed:true }).catch(e => {
-          setErr('账号已切换，但自动开课未完成：' + describe(e));
-          return next;
-        });
-        accept(started);
-        return;
-      }
       accept(next);
     } catch (e) { setErr(describe(e)); }
   };

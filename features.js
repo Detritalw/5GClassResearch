@@ -2,6 +2,7 @@
 'use strict';
 const { ApiError } = require('./api');
 const { createHash, randomUUID } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 const { parseSafeExternalUrl } = require('./safe-url');
 const { streamAssistantCompletion } = require('./ai-stream');
 const { buildAnswerSheetDraft, buildAnswerSheetPayload, optionsFromDraft } = require('./answer-sheet');
@@ -3081,8 +3082,7 @@ class FeatureStore {
       ...(existing.base_config || existing.layoutSettings || {}),
       settings: existing.html_config?.settings || existing.answerAreaSettings?.settings || {},
     } : {});
-    const content = JSON.stringify(draft.payload);
-    return { draft, preview, version: examMarkingVersion(preview), sourceVersion: JSON.stringify(preview), contentVersion: examMarkingVersion(content) };
+    return { draft, preview, version: examMarkingVersion(preview), sourceVersion: JSON.stringify(preview), contentVersion: draft.contentVersion };
   }
 
   async saveCurrentExamAnswerSheet(paper, draft, expected, isCurrent = () => true) {
@@ -3090,7 +3090,7 @@ class FeatureStore {
     const paperId = paper.paperId;
     if (this.currentExamAnswerSheetLocks.has(paperId)) throw new ApiError('该答题卡上次保存结果未知，请到网页核对后再继续');
     if (!expected || typeof expected.sourceVersion !== 'string' || typeof expected.contentVersion !== 'string') throw new ApiError('答题卡预览版本不完整，请重新打开');
-    if (examMarkingVersion(JSON.stringify(buildAnswerSheetPayload(paperId, draft))) !== expected.contentVersion) throw new ApiError('答题卡草稿已变化，请重新设计');
+    if (draft.contentVersion !== expected.contentVersion || examMarkingVersion(buildAnswerSheetPayload(paperId, draft)) !== expected.contentVersion) throw new ApiError('答题卡草稿已变化，请重新设计');
     const payload = draft?.payload;
     if (!payload || Number(payload.paper_id) !== paperId || !payload.base_config || !payload.html_config || !payload.point) throw new ApiError('答题卡请求数据不完整');
     this.currentExamAnswerSheetLocks.add(paperId);
@@ -3103,7 +3103,7 @@ class FeatureStore {
       if (Number(preview?.paper_id) !== paperId || (preview.exam_subject_id != null && Number(preview.exam_subject_id) !== paper.subjectId) || !isCurrent()) throw new ApiError('试卷预览不属于当前任务或页面已变化');
       if (examMarkingVersion(preview) !== expected.version || JSON.stringify(preview) !== expected.sourceVersion) throw new ApiError('试卷已被修改，未保存答题卡；请重新打开');
       const regenerated = buildAnswerSheetDraft(preview, optionsFromDraft(draft));
-      const currentDraftVersion = examMarkingVersion(JSON.stringify(buildAnswerSheetPayload(paperId, draft)));
+      const currentDraftVersion = examMarkingVersion(buildAnswerSheetPayload(paperId, draft));
       if (currentDraftVersion !== expected.contentVersion || JSON.stringify(regenerated.answerAreaSettings.signature) !== JSON.stringify(draft.answerAreaSettings.signature)) throw new ApiError('试卷题目签名已变化，未保存答题卡');
       posted = true;
       await this.client.request('/exam/my_paper/submit_sheet/', { body: payload });
@@ -3115,7 +3115,12 @@ class FeatureStore {
         const layout = saved.base_config ?? saved.layoutSettings;
         const area = saved.html_config ?? saved.answerAreaSettings;
         const point = saved.point ?? saved.coordinates;
-        if (!layout || !area || !point || area.signature !== draft.answerAreaSettings.signature || JSON.stringify(area.source) !== JSON.stringify(draft.answerAreaSettings.source)) throw new Error('returned structure changed');
+        const settings = draft.layoutSettings;
+        const expectedArea = draft.answerAreaSettings;
+        if (!layout || typeof layout !== 'object' || Array.isArray(layout) || Object.keys(settings).some(key => !Object.hasOwn(layout, key) || !isDeepStrictEqual(layout[key], settings[key]))) throw new Error('returned layout changed');
+        if (!area || typeof area !== 'object' || Array.isArray(area) || area.signature !== expectedArea.signature ||
+            JSON.stringify(area.source) !== area.signature || !isDeepStrictEqual(area.source, expectedArea.source) || !isDeepStrictEqual(area.settings || {}, expectedArea.settings || {})) throw new Error('returned answer areas changed');
+        if (!Array.isArray(point) || !isDeepStrictEqual(point, draft.coordinates)) throw new Error('returned coordinates changed');
         return saved;
       } catch {
         throw new ApiError('答题卡已保存，但回读失败；请按 v 核对待保存结构或刷新页面，不会重复提交', undefined, false);

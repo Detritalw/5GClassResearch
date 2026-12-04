@@ -66,6 +66,19 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
     return reloaded;
   };
 
+  const readGroups = async () => {
+    const value = list(await client.request<Row[]>('workbench/roster-groups', { classId }));
+    setGroups(value);
+    return value;
+  };
+
+  const readLabels = async (subjectId: number) => {
+    const value = list(await client.request<Row[]>('workbench/roster-labels', { classId, subjectId }));
+    setLabelSubjectId(subjectId);
+    setLabels(value);
+    return value;
+  };
+
   const addStudent = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!classId) { setError('请先选择班级'); return; }
@@ -193,7 +206,7 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
 
   const loadGroups = async () => {
     await run(async () => {
-      setGroups(list(await client.request<Row[]>('workbench/roster-groups', { classId })));
+      await readGroups();
       setGroup(null);
     });
   };
@@ -218,8 +231,19 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
     if (!confirm('确认保存小组“' + groupName.trim() + '”？成员 ' + students.length + ' 人，组长 ' + (leader ? studentName(leader) : '已选学生'))) return;
     await run(async () => {
       await client.request('workbench/roster-group-save', { classId, groupId: Number(group?.id) || 0, name: groupName.trim(), students }, { confirmed: true });
-      await loadGroups();
-      setNotice('小组已保存并通过列表回读。');
+      let saved: Row[];
+      try { saved = await readGroups(); }
+      catch (reason) {
+        if (reason instanceof ClientError && reason.status === 401) onExpired();
+        setNotice('小组写入已成功，但列表回读失败。请刷新后手动核对，不要重复保存。' + describe(reason));
+        return;
+      }
+      const groupId = Number(group?.id);
+      const found = saved.find(row => groupId
+        ? Number(row.id) === groupId
+        : str(row.name).trim() === groupName.trim());
+      setNotice(found ? '小组已保存并通过列表回读。' : '小组写入已成功，但列表回读未找到该小组，请手动核对。');
+      setGroup(null);
     });
   };
 
@@ -229,16 +253,24 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
     if (!confirm('确认删除小组“' + str(group?.name) + '”？')) return;
     await run(async () => {
       await client.request('workbench/roster-group-delete', { groupId }, { confirmed: true });
-      await loadGroups();
-      setNotice('小组已删除并通过列表回读。');
+      let saved: Row[];
+      try { saved = await readGroups(); }
+      catch (reason) {
+        if (reason instanceof ClientError && reason.status === 401) onExpired();
+        setNotice('小组删除已提交，但列表回读失败。请刷新后手动核对，不要重复删除。' + describe(reason));
+        return;
+      }
+      setNotice(saved.some(row => Number(row.id) === groupId)
+        ? '小组删除已提交，但列表回读仍找到该小组，请手动核对。'
+        : '小组已删除并通过列表回读。');
+      setGroup(null);
     });
   };
 
   const loadLabels = async (subjectId = labelSubjectId) => {
     if (!subjectId) return;
     await run(async () => {
-      setLabelSubjectId(subjectId);
-      setLabels(list(await client.request<Row[]>('workbench/roster-labels', { classId, subjectId })));
+      await readLabels(subjectId);
       setLabel(null);
     });
   };
@@ -249,8 +281,8 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
       const nextSubjects = value.length ? value : list(await client.request<Row[]>('workbench/school-subjects', {}));
       setSubjects(nextSubjects);
       const first = subjectIdOf(nextSubjects[0] || {}) || 0;
-      setLabelSubjectId(first);
-      if (first) setLabels(list(await client.request<Row[]>('workbench/roster-labels', { classId, subjectId: first })));
+      if (first) await readLabels(first);
+      else { setLabelSubjectId(0); setLabels([]); }
     });
   };
 
@@ -265,8 +297,19 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
     if (!confirm('确认保存标签“' + labelName.trim() + '”，关联 ' + labelStudents.length + ' 名学生？')) return;
     await run(async () => {
       await client.request('workbench/roster-label-save', { labelId: Number(label?.id) || 0, name: labelName.trim(), classId, subjectId: labelSubjectId, studentIds: labelStudents }, { confirmed: true });
-      setLabel(null); await loadLabels(labelSubjectId);
-      setNotice('班级标签已保存并通过列表回读。');
+      let saved: Row[];
+      try { saved = await readLabels(labelSubjectId); }
+      catch (reason) {
+        if (reason instanceof ClientError && reason.status === 401) onExpired();
+        setNotice('班级标签写入已成功，但列表回读失败。请刷新后手动核对，不要重复保存。' + describe(reason));
+        return;
+      }
+      const labelId = Number(label?.id);
+      const found = saved.find(row => labelId
+        ? Number(row.id) === labelId
+        : str(row.name).trim() === labelName.trim());
+      setNotice(found ? '班级标签已保存并通过列表回读。' : '班级标签写入已成功，但列表回读未找到该标签，请手动核对。');
+      setLabel(null);
     });
   };
 
@@ -276,8 +319,17 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
     if (!confirm('确认删除标签“' + str(label?.name) + '”？')) return;
     await run(async () => {
       await client.request('workbench/roster-label-delete', { labelId, classId, subjectId: labelSubjectId }, { confirmed: true });
-      setLabel(null); await loadLabels(labelSubjectId);
-      setNotice('班级标签已删除并通过列表回读。');
+      let saved: Row[];
+      try { saved = await readLabels(labelSubjectId); }
+      catch (reason) {
+        if (reason instanceof ClientError && reason.status === 401) onExpired();
+        setNotice('班级标签删除已提交，但列表回读失败。请刷新后手动核对，不要重复删除。' + describe(reason));
+        return;
+      }
+      setNotice(saved.some(row => Number(row.id) === labelId)
+        ? '班级标签删除已提交，但列表回读仍找到该标签，请手动核对。'
+        : '班级标签已删除并通过列表回读。');
+      setLabel(null);
     });
   };
 

@@ -1,5 +1,18 @@
 'use strict';
 
+const TABS = {
+  roster: [['roster','我的班级'], ['school-roster','学校班级']],
+  evaluation: [['evaluation','综合评价'],['moral','德育考评'],['moral-templates','考评模板'],['moral-praise','表扬与预警'],['moral-settings','德育设置']],
+  resources: [['handouts','讲义'],['resource-plaza','资源广场'],['resource-external','外部资源'],['paper-tasks','试卷解析']],
+  exams: [['tasks','作业'],['exams','考试'],['current-exams','新版考务'],['current-exam-papers','组卷任务'],['current-exam-marking','阅卷任务'],['current-exam-venues','考场方案']],
+  analysis: [['lessons','课堂分析'],['study-wrong','错题管理'],['study-options','历年学情选项'],['study-classes','学情班级']],
+  push: [['push-history','推送记录']], ai: [['assistants','助手目录'],['plans','教案模板']], notices: [['notices','站内通知']], recorded: [['recordings','课堂录播']], settings: [['permissions','学校权限']], catalog: [['catalog','接口处置目录']],
+};
+
+function tabsForPage(page) {
+  return Object.hasOwn(TABS, page) ? TABS[page] : [];
+}
+
 function selectedTab(page, allowed, requested) {
   const keys = allowed.map(entry => entry[0]);
   return keys.includes(requested) ? requested : keys[0] || 'score-list';
@@ -62,4 +75,4 @@ function detailMatches(kind, expected, requestedId, detail, aliases = []) {
   return expectedClasses.every(id => received.includes(id));
 }
 
-module.exports = { selectedTab, pageHash, parsePageHash, tabFromHash, reconcilePageHash, detailMatches };
+module.exports = { selectedTab, pageHash, parsePageHash, tabFromHash, reconcilePageHash, detailMatches, tabsForPage };

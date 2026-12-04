@@ -271,3 +271,63 @@ progress { width: min(18rem, 40vw); accent-color: var(--accent); }
 .desktop-layout .score-row{grid-template-columns:minmax(10rem,1fr) minmax(8rem,12rem);gap:1rem}
 .desktop-layout .save-bar{padding:1rem 1.2rem}
 @media(max-width:600px){.score-row{grid-template-columns:1fr}.save-bar{align-items:stretch;flex-direction:column}}
+
+/* ---------- 考务与批改：宽屏卡片网格，窄屏回落单列 ---------- */
+.exam-main-tabs{padding:.45rem;border:1px solid var(--line);border-radius:12px;background:var(--sheet);position:sticky;top:0;z-index:4}
+.exam-main-tabs button{min-width:9rem}
+.exam-card{width:100%;display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;border:1px solid var(--line);border-radius:10px;background:var(--sheet);padding:.8rem;margin:.55rem 0;text-align:left;color:inherit}
+.exam-card:hover,.exam-card.selected{border-color:var(--accent);background:var(--accent-soft);color:inherit}
+.exam-card p{margin-top:.22rem;overflow-wrap:anywhere}
+.exam-card small{display:block;color:var(--text-2);margin-top:.35rem}
+.exam-card>.actions{margin:0;justify-content:flex-end}
+.exam-schedule-grid,.paper-task-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(21rem,100%),1fr));gap:.75rem}
+.exam-schedule-grid .subpanel{margin-top:0}
+.exam-create-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr));gap:.8rem;align-items:start}
+.exam-create-form fieldset{grid-column:1/-1;border:1px solid var(--line);border-radius:10px;padding:.7rem;min-width:0}
+.exam-create-form fieldset .check{display:inline-flex;margin:.25rem .8rem .25rem 0}
+.paper-preview-lines{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(28rem,100%),1fr));gap:.15rem 1.5rem}
+.paper-preview-lines p{padding:.18rem 0;border-bottom:1px solid color-mix(in oklch,var(--line),transparent 45%);overflow-wrap:anywhere;white-space:pre-wrap}
+.paper-group-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(26rem,100%),1fr));gap:.8rem;margin:.8rem 0}
+.paper-group-grid .subpanel{margin-top:0}
+.paper-task-panel fieldset{border:1px solid var(--line);border-radius:10px;padding:.8rem;margin:.8rem 0;min-width:0}
+.paper-task-panel legend{padding:0 .35rem;color:var(--text-2)}
+.marking-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem;margin-top:.8rem}
+.marking-columns>div{min-width:0;max-height:36rem;overflow:auto;padding-right:.25rem}
+.marking-columns button.exam-card{display:grid;text-align:left}
+.marking-columns button.exam-card small{width:100%;text-align:left}
+.marking-student-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(24rem,100%),1fr));gap:.8rem;margin-top:.8rem}
+.marking-student-grid .subpanel{margin-top:0}
+.marking-student-grid .score-row{grid-template-columns:repeat(auto-fit,minmax(min(9rem,100%),1fr));align-items:end}
+.desktop-layout .exam-card,.desktop-layout .marking-student-grid>.subpanel,.desktop-layout .paper-editor,.desktop-layout .paper-sheet-editor{padding:clamp(1rem,1.25vw,1.5rem)}
+.desktop-layout .exam-card strong,.desktop-layout .marking-columns button.exam-card strong{font-size:1.08em}
+.desktop-layout .exam-schedule-grid,.desktop-layout .paper-task-grid{grid-template-columns:repeat(auto-fit,minmax(min(28rem,100%),1fr));gap:1rem}
+.desktop-layout .marking-columns{grid-template-columns:minmax(18rem,.72fr) minmax(0,1.28fr);gap:1rem}
+.desktop-layout .marking-columns>div{max-height:48rem}
+.desktop-layout .marking-student-grid{grid-template-columns:repeat(auto-fit,minmax(min(30rem,100%),1fr));gap:1rem}
+@media(min-width:2200px){.desktop-layout .content{max-width:2360px}.desktop-layout .paper-task-grid{grid-template-columns:repeat(3,minmax(27rem,1fr))}.desktop-layout .marking-student-grid{grid-template-columns:repeat(3,minmax(28rem,1fr))}}
+@media(max-width:900px){.marking-columns{grid-template-columns:1fr}.marking-columns>div{max-height:none}.exam-card{flex-direction:column}.exam-card>.actions{justify-content:flex-start}.exam-main-tabs button{min-width:0;flex:1}.paper-preview-lines{grid-template-columns:1fr}}
+
+/* ---------- 宽屏（1080p 100%、1440p、4K）：字号随视口放大 ---------- */
+@media (min-width:1800px){:root{font-size:16px}.content{width:min(100%,1640px)}button,.button{min-height:44px}.marking-columns{grid-template-columns:minmax(18rem,.72fr) minmax(0,1.28fr)}}
+@media (min-width:2400px){:root{font-size:19px}.content{width:min(100%,2200px)}}
+@media (min-width:3000px){:root{font-size:24px}.content{width:min(100%,3100px)}}
+
+/* ---------- 讲义结果：数据条、附件预览与打印 ---------- */
+.meter{display:inline-block;width:6rem;height:.5rem;margin-right:.5rem;border-radius:4px;background:color-mix(in oklch,var(--accent) 18%,transparent);vertical-align:middle;overflow:hidden}
+.meter-fill{display:block;height:100%;background:var(--accent);border-radius:0 4px 4px 0}
+.kpi-row{display:flex;flex-wrap:wrap;gap:.8rem;margin:.6rem 0}
+.stat{border:1px solid var(--line);border-radius:10px;padding:.6rem .9rem;min-width:8rem;background:var(--sheet)}
+.stat span{display:block;color:var(--text-2);font-size:.85rem}
+.stat strong{font-size:1.6rem;line-height:1.2}
+.handout-results table th,.handout-results table td{white-space:nowrap}
+.handout-results table th[scope=row]{white-space:normal;min-width:10rem;overflow-wrap:anywhere}
+.handout-results details{margin-top:.35rem}
+.attachments{display:flex;flex-wrap:wrap;gap:.8rem;margin:.6rem 0}
+.attachments figure{margin:0;max-width:22rem}
+.attachments img{display:block;max-width:100%;max-height:18rem;border:1px solid var(--line);border-radius:8px;background:var(--sheet)}
+.attachments figcaption{font-size:.8rem;color:var(--text-2);margin-top:.25rem;overflow-wrap:anywhere}
+.field-list{display:grid;gap:.2rem;margin:.4rem 0;font-size:.85rem}
+.field-list div{display:flex;gap:.6rem}
+.field-list dt{color:var(--text-2);min-width:9rem;overflow-wrap:anywhere}
+.field-list dd{margin:0;overflow-wrap:anywhere}
+@media print{.sidebar,.topbar,.no-print,.page-heading{display:none!important}.layout{display:block;min-height:0;padding:0}.content{width:100%;padding:0;display:block}.panel,.subpanel{border:0;padding:0;background:transparent}.handout-results table th,.handout-results table td{white-space:normal}.attachments img{max-height:12rem}.meter{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
