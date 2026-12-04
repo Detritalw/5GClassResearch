@@ -102,3 +102,90 @@ test('printable paper PDF workflow exposes preview, confirmed create, status and
   assert.equal(Buffer.from(download.bytes).toString(), '%PDF-test');
   assert.deepEqual(f.calls.find(c => c[0] === 'paper-create')[1], { paperId: 880, paperName: '打印讲义', answer: 1 });
 });
+
+test('roster lifecycle modules preserve confirmed write inputs and virtual class type gate', async () => {
+  const calls = [];
+  const features = {
+    async addStudent(input) { calls.push(['add', input]); return { status: 1 }; },
+    async addStudentsFromClass(input) { calls.push(['import', input]); return 'ok'; },
+    async removeStudents(input) { calls.push(['remove', input]); return {}; },
+    async resetStudentPassword(username) { calls.push(['reset', username]); return true; },
+    async loadSchoolGrades() { calls.push(['grades']); return [{ id: 7, name: '七年级' }]; },
+    async loadSchoolSubjects() { calls.push(['subjects']); return [{ id: 3, subject_name: '数学' }]; },
+    async createVirtualClass(input) { calls.push(['create-virtual', input]); return { id: 88 }; },
+    async deleteVirtualClass(classId) { calls.push(['delete-virtual', classId]); return {}; },
+  };
+  const account = { features };
+  await modules['roster-add'].run(account, { classId: 20, name: '林同学', username: '13800000001', force: true });
+  await modules['roster-import'].run(account, { classId: 20, studentIds: [7, 8] });
+  await modules['roster-remove'].run(account, { classId: 20, studentIds: [8] });
+  await modules['roster-reset-password'].run(account, { username: '13800000002' });
+  assert.deepEqual(await modules['school-grades'].run(account, {}), [{ id: 7, name: '七年级' }]);
+  assert.deepEqual(await modules['school-subjects'].run(account, {}), [{ id: 3, subject_name: '数学' }]);
+  await modules['virtual-class-create'].run(account, { gradeId: 7, name: '实验班', subjectIds: [3] });
+  await modules['virtual-class-delete'].run(account, { classId: 88, classType: 2 });
+  assert.throws(() => modules['virtual-class-delete'].run(account, { classId: 20, classType: 1 }), /虚拟班级/);
+  assert.deepEqual(calls, [
+    ['add', { classId: 20, name: '林同学', username: '13800000001', force: true }],
+    ['import', { classId: 20, studentIds: [7, 8] }],
+    ['remove', { classId: 20, studentIds: [8] }],
+    ['reset', '13800000002'],
+    ['grades'],
+    ['subjects'],
+    ['create-virtual', { gradeId: 7, name: '实验班', subjectIds: [3] }],
+    ['delete-virtual', 88],
+  ]);
+});
+
+test('moral modules use verified methods for evaluation, praise templates and school settings', async () => {
+  const calls = [];
+  const features = {
+    async loadTeacherId() { calls.push(['teacher']); return 71; },
+    async loadMoralEvaluations(input) { calls.push(['evaluations', input]); return [{ eid: 6 }]; },
+    async loadMoralEvaluateEdit(id, date) { calls.push(['evaluate-edit', id, date]); return { eid: id, tmpStatus: 1 }; },
+    async saveMoralEvaluate(input) { calls.push(['evaluate-save', input]); return {}; },
+    async loadMoralEvaluateExport(id) { calls.push(['evaluate-export', id]); return { eid: id }; },
+    async loadMoralEvaluateClassDetail(id, classId) { calls.push(['class-detail', id, classId]); return {}; },
+    async loadMoralPraiseWarn(input) { calls.push(['praise-list', input]); return [{ pw_id: 3 }]; },
+    async loadMoralPraiseWarnEdit(id, date) { calls.push(['praise-edit', id, date]); return { pwId: id }; },
+    async saveMoralPraiseWarn(input) { calls.push(['praise-save', input]); return {}; },
+    async deleteMoralPraiseWarn(id) { calls.push(['praise-delete', id]); return {}; },
+    async loadMoralPraiseWarnClasses() { calls.push(['praise-classes']); return []; },
+    async loadMoralPraiseWarnStudents(classId) { calls.push(['praise-students', classId]); return []; },
+    async loadMoralTemplateDetail(id) { calls.push(['template-detail', id]); return { tmpId: id }; },
+    async saveMoralTemplate(input) { calls.push(['template-save', input]); return {}; },
+    async addMoralTemplateTarget(input) { calls.push(['target-add', input]); return { targetId: 9 }; },
+    async deleteMoralTemplate(id) { calls.push(['template-delete', id]); return {}; },
+    async loadMoralSettings() { calls.push(['settings']); return { set_info: {} }; },
+    async loadMoralTeachers() { calls.push(['teachers']); return []; },
+    async saveMoralSettings(input) { calls.push(['settings-save', input]); return {}; },
+  };
+  const account = { features };
+  await modules.moral.run(account, { moralType: 2, startDate: '2026-11-01', endDate: '2026-11-30', page: 2 });
+  await modules['moral-evaluate-edit'].run(account, { id: 6, date: '2026-11-28' });
+  await modules['moral-evaluate-save'].run(account, { id: 6, name: '周考评', details: [{ cls_id: 20, target_id: 101, score: 0, desc: '已清空' }] });
+  await modules['moral-evaluate-export'].run(account, { id: 6 });
+  await modules['moral-evaluate-class-detail'].run(account, { id: 6, classId: 20 });
+  await modules['moral-praise'].run(account, { moralType: 1, classId: 20, startDate: '2026-11-01', endDate: '2026-11-30', page: 3 });
+  await modules['moral-praise-edit'].run(account, { id: 3, date: '2026-11-28' });
+  await modules['moral-praise-save'].run(account, { id: 3, pwType: 2, classId: 20, studentId: 0, targetId: 101, date: '2026-11-28', desc: '课堂纪律' });
+  await modules['moral-praise-delete'].run(account, { id: 3 });
+  await modules['moral-praise-classes'].run(account, {});
+  await modules['moral-praise-students'].run(account, { classId: 20 });
+  await modules['moral-template-detail'].run(account, { id: 12 });
+  const targets = [{ target_id: 101, children: [] }];
+  await modules['moral-template-save'].run(account, { id: 12, currentId: 15, name: '纪律模板', desc: '日常', status: true, statusSwitch: true, isChange: 1, targets, delTargets: [102] });
+  await modules['moral-target-add'].run(account, { id: 12, name: '纪律', desc: '', parentId: 100, score: 3, kind: 'leaf' });
+  await modules['moral-template-delete'].run(account, { id: 12 });
+  await modules['moral-settings'].run(account, {});
+  await modules['moral-teachers'].run(account, {});
+  await modules['moral-settings-save'].run(account, { daySet: '{date}', weekSet: '{week}', moonSet: '{month}', teaIds: [5, 6] });
+  assert.deepEqual(calls.find(call => call[0] === 'evaluations')[1], { type: 2, teaId: 71, curPage: 2, beginTime: '2026-11-01', endTime: '2026-11-30' });
+  assert.deepEqual(calls.find(call => call[0] === 'evaluate-save')[1], { eid: 6, name: '周考评', details: [{ cls_id: 20, target_id: 101, score: 0, desc: '已清空' }] });
+  assert.deepEqual(calls.find(call => call[0] === 'praise-save')[1], { pwId: 3, pwType: 2, classId: 20, studentId: 0, targetId: 101, date: '2026-11-28', desc: '课堂纪律' });
+  assert.deepEqual(calls.find(call => call[0] === 'template-save')[1], {
+    tmpId: 12, curTmpId: 15, name: '纪律模板', desc: '日常', status: true, statusSwitch: true, isChange: 1, targets, delTargets: [102],
+  });
+  assert.deepEqual(calls.find(call => call[0] === 'target-add')[1], { tmpId: 12, name: '纪律', desc: '', parentId: 100, score: 3, type: 'leaf' });
+  assert.deepEqual(calls.find(call => call[0] === 'settings-save')[1], { daySet: '{date}', weekSet: '{week}', moonSet: '{month}', teaIds: [5, 6] });
+});

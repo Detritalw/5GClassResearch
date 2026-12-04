@@ -6,10 +6,12 @@ import { ClassSubject, Data } from './classroom-view';
 import { AssistantView } from './assistant-view';
 import { LessonAnalysis } from './analysis-view';
 import { GradingPanel } from './grading';
+import { RosterPanel } from './roster';
+import { MoralEvaluateDetail, MoralEvaluatePanel, MoralPraisePanel, MoralSettingsPanel, MoralTemplatePanel } from './moral';
 
 const configs: Record<string, [string, string, string?][]> = {
   roster: [['roster','我的班级'], ['school-roster','学校班级']],
-  evaluation: [['evaluation','综合评价'],['moral','德育考评'],['moral-templates','考评模板'],['moral-praise','表扬与预警']],
+  evaluation: [['evaluation','综合评价'],['moral','德育考评'],['moral-templates','考评模板'],['moral-praise','表扬与预警'],['moral-settings','德育设置']],
   resources: [['handouts','讲义'],['resource-plaza','资源广场'],['resource-external','外部资源'],['paper-tasks','试卷解析']],
   exams: [['tasks','作业'],['exams','考试'],['current-exams','新版考务'],['current-exam-papers','组卷任务'],['current-exam-marking','阅卷任务'],['current-exam-venues','考场方案']],
   analysis: [['lessons','课堂分析'],['study-wrong','错题管理'],['study-options','历年学情选项'],['study-classes','学情班级']],
@@ -54,17 +56,24 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
   const [tab, setTab] = useState(configs[page]?.[0][0] || 'score-list');
   const [classId, setClassId] = useState(0), [subjectId, setSubjectId] = useState(0);
   const [startDate, setStart] = useState(page === 'push' ? dateString(90) : ''), [endDate, setEnd] = useState(page === 'push' ? dateString(0) : '');
-  const [keyword, setKeyword] = useState(''), [type, setType] = useState('student'), [scope, setScope] = useState('public'), [kind, setKind] = useState(1);
+  const [keyword, setKeyword] = useState(''), [type, setType] = useState('student'), [scope, setScope] = useState('public'), [kind, setKind] = useState(1), [moralType, setMoralType] = useState(0);
   const [pageNo, setPageNo] = useState(1), [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [notice, setNotice] = useState('');
   const [data, setData] = useState<unknown>(null), [detail, setDetail] = useState<unknown>(null), [detailRow, setDetailRow] = useState<Row | null>(null);
   const [selected, setSelected] = useState<number[]>([]), [delta, setDelta] = useState(1);
-  const [edit, setEdit] = useState<'student'|'handout'|'share'|'send'|'move'|'publish'|'print'|null>(null);
+  const [edit, setEdit] = useState<'handout'|'share'|'send'|'move'|'publish'|'print'|null>(null);
   const [form, setForm] = useState<Row>({});
   const [teachers, setTeachers] = useState<TeacherOption[]>([]), [chapters, setChapters] = useState<(ChapterOption & { label: string })[]>([]);
   const [sendTargets, setSendTargets] = useState<Row[]>([]), [targetClass, setTargetClass] = useState(''), [targetType, setTargetType] = useState(1);
   const [paperTask, setPaperTask] = useState(0), [paperStatus, setPaperStatus] = useState<Row | null>(null);
-  const params: Row = { classId, subjectId, startDate, endDate, keyword: tab === 'catalog' ? '' : keyword, type: page === 'score' || tab === 'evaluation' ? type : tab === 'notices' ? kind : tab === 'resource-plaza' ? (kind === 1 ? 2 : 1) : undefined, scope, page: pageNo };
+  const params: Row = {
+    classId, subjectId, startDate, endDate,
+    keyword: tab === 'catalog' ? '' : keyword,
+    type: page === 'score' || tab === 'evaluation' ? type : tab === 'notices' ? kind : tab === 'resource-plaza' ? (kind === 1 ? 2 : 1) : undefined,
+    moralType: tab === 'moral' || tab === 'moral-praise' ? moralType : undefined,
+    scope,
+    page: pageNo,
+  };
   const request = async <T,>(endpoint: string, input: Row | Blob = {}, write = ''): Promise<T | undefined> => {
     if (write && !confirm(write)) return;
     setBusy(true); setErr(''); setNotice('');
@@ -75,10 +84,12 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
   const clear = () => { setDetail(null); setDetailRow(null); setSelected([]); setEdit(null); };
   const load = async (n = 1, endpoint = tab) => {
     const result = await request(endpoint, { ...params, page: n });
-    if (result !== undefined) { setData(result); setLoaded(true); setPageNo(n); clear(); }
+    if (result === undefined) return false;
+    setData(result); setLoaded(true); setPageNo(n); clear();
+    return true;
   };
   useEffect(() => { if (['current-exams','handouts','push-history','assistants','notices','recordings','permissions','catalog'].includes(tab)) void load(); }, []);
-  const change = (key: string) => { setTab(key); setData(null); setLoaded(false); setPageNo(1); setKind(1); setErr(''); clear(); };
+  const change = (key: string) => { setTab(key); setData(null); setLoaded(false); setPageNo(1); setKind(1); setMoralType(0); setErr(''); clear(); };
   const rows = unpack(data, tab === 'evaluation' ? type + '_list' : undefined);
   const visible = ['catalog','score-list'].includes(tab) && keyword ? rows.filter(r => (name(r) + ' ' + field(r, 'url')).toLowerCase().includes(keyword.toLowerCase())) : rows;
   const meta = asRow(asRow(data).meta);
@@ -94,7 +105,7 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
   const save = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = Object.fromEntries(new FormData(e.currentTarget));
-    const result = edit === 'student' ? await request('roster-add', { ...f, classId }, '确认添加该学生？') : await request('handout-save', { ...f, id: form.id, catalogId: form.catalog_id, classIds: new FormData(e.currentTarget).getAll('classIds').map(Number), keepResources: Boolean(form.id), resources: [] }, '确认保存讲义？');
+    const result = await request('handout-save', { ...f, id: form.id, catalogId: form.catalog_id, classIds: new FormData(e.currentTarget).getAll('classIds').map(Number), keepResources: Boolean(form.id), resources: [] }, '确认保存讲义？');
     if (result !== undefined) await load(pageNo);
   };
   const openTeachers = async (row: Row, next: 'share' | 'move' | 'publish') => {
@@ -167,18 +178,23 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
     {showFilters && <>{(withClass.has(tab) || tab === 'score-list') && <ClassSubject client={client} classes={classes} classId={classId} subjectId={subjectId} onClass={v => { setClassId(v); setLoaded(false); clear(); }} onSubject={v => { setSubjectId(v); setLoaded(false); clear(); }} />}
     <div className="form-row filter">{['score-list','evaluation','study-wrong','lessons','push-history','moral','paper-tasks'].includes(tab) && <><label>开始日期<input type="date" value={startDate} onChange={e => { setStart(e.target.value); clear(); setLoaded(false); }} /></label><label>结束日期<input type="date" value={endDate} onChange={e => { setEnd(e.target.value); clear(); setLoaded(false); }} /></label></>}
     {['score-list','evaluation'].includes(tab) && <label>对象<select value={type} onChange={e => { setType(e.target.value); clear(); setLoaded(false); }}><option value="student">学生</option><option value="group">小组</option></select></label>}
+    {(tab === 'moral' || tab === 'moral-praise') && <label>德育类型<select value={moralType} onChange={event => { setMoralType(Number(event.target.value)); setLoaded(false); }}><option value="0">全部</option><option value="1">日考评</option><option value="2">周汇总</option><option value="3">月汇总</option></select></label>}
     {tab === 'recordings' && <label>录播范围<select value={scope} onChange={e => { setScope(e.target.value); setLoaded(false); }}><option value="public">公开课堂</option><option value="mine">我的录播</option></select></label>}
     {(tab === 'notices' || tab === 'resource-plaza') && <label>{tab === 'notices' ? '消息类型' : '资源类型'}<select value={kind} onChange={e => { setKind(Number(e.target.value)); setLoaded(false); }}><option value={1}>{tab === 'notices' ? '问题反馈' : '素材'}</option><option value={2}>{tab === 'notices' ? '答疑与批改' : '习题'}</option></select></label>}
     {['score-list','evaluation','catalog','recordings','paper-tasks','resource-plaza','resource-external','moral-templates','exams'].includes(tab) && <label>关键词<input type="search" value={keyword} onChange={e => { setKeyword(e.target.value); if (!['catalog','score-list'].includes(tab)) setLoaded(false); }} /></label>}</div></>}
     {tab === 'score-list' && loaded && <div className="actions"><label>分值<input type="number" min="-999" max="999" value={delta} onChange={e => setDelta(Number(e.target.value))} /></label><button className="primary" disabled={busy || !selected.length || !delta} onClick={() => void submitScore()}>提交评分（{selected.length}）</button></div>}
-    {tab === 'roster' && classId > 0 && <button disabled={busy} onClick={() => { setEdit('student'); setForm({}); }}>添加学生</button>}
     {tab === 'handouts' && <button disabled={busy} onClick={() => { setEdit('handout'); setForm({}); }}>新建讲义</button>}
     {tab === 'notices' && loaded && <div className="actions"><span>未读 {str(asRow(data).unread)}</span><button disabled={busy} onClick={() => void request('notice-read', { all:true, type:kind }, '将本组消息全部标为已读？').then(v => { if (v !== undefined) void load(pageNo); })}>全部已读</button></div>}
     {tab === 'evaluation' && loaded && <div className="actions"><button disabled={busy} onClick={() => void exportEvaluation('summary')}>导出汇总</button><button disabled={busy} onClick={() => void exportEvaluation('current')}>导出当前列表</button></div>}
     {loaded && (rows.length || Array.isArray(data) || childLists.some(k => k in asRow(data)) ? <Sheet rows={visible} render={rowActions} select={tab === 'score-list' ? r => <label className="check"><input type={type === 'group' ? 'radio' : 'checkbox'} name={type === 'group' ? 'score-group' : undefined} checked={selected.includes(rowId(r))} onChange={e => setSelected(type === 'group' ? [rowId(r)] : e.target.checked ? [...selected, rowId(r)] : selected.filter(x => x !== rowId(r)))} />{name(r)}</label> : undefined} /> : <Data data={data} />)}
     {loaded && !bare && tab !== 'score-list' && <div className="actions"><button disabled={busy || pageNo <= 1} onClick={() => void load(pageNo-1)}>上一页</button><span>第 {pageNo} 页{limit > 0 ? ' / ' + limit : ''}</span><button disabled={busy || !rows.length || (limit > 0 && pageNo >= limit)} onClick={() => void load(pageNo+1)}>下一页</button></div>}
     {!loaded && !busy && <p className="empty">选择条件后查询。</p>}</section>
-    {edit && (edit === 'student' || edit === 'handout') && <section className="panel"><div className="between"><h2>{edit === 'student' ? '添加学生' : form.id ? '编辑讲义' : '新建讲义'}</h2><button onClick={() => setEdit(null)}>关闭表单</button></div><form className="stack" onSubmit={save}><label>名称<input name="name" defaultValue={str(form.name)} required /></label>{edit === 'student' ? <label>学生账号<input name="username" required /></label> : <><label>上课时间<input type="date" name="startTime" defaultValue={str(form.start_time).slice(0,10)} required /></label><label>共享范围<select name="shareType" defaultValue={str(form.share_type) || '0'}><option value="0">不共享</option><option value="1">共享</option></select></label><div>适用班级{classes.map(c => <label className="check" key={c.id}><input type="checkbox" name="classIds" value={c.id} defaultChecked={list(form.class_list).some(r => Number(r.id) === c.id && Boolean(r.is_select))} />{c.name}</label>)}</div></>}<button className="primary" disabled={busy}>保存</button></form></section>}
+    {tab === 'roster' && classId > 0 && <section className="panel"><div className="between"><h2>{classes.find(row => row.id === classId)?.name || '班级名单'}管理</h2><span className="muted">所有写入会先显示目标，再提交并重新读取名单。</span></div><RosterPanel key={classId} client={client} classId={classId} rows={rows} onReload={() => load(pageNo)} onExpired={onExpired} /></section>}
+    {edit === 'handout' && <section className="panel"><div className="between"><h2>{form.id ? '编辑讲义' : '新建讲义'}</h2><button onClick={() => setEdit(null)}>关闭表单</button></div><form className="stack" onSubmit={save}><label>名称<input name="name" defaultValue={str(form.name)} required /></label><label>上课时间<input type="date" name="startTime" defaultValue={str(form.start_time).slice(0,10)} required /></label><label>共享范围<select name="shareType" defaultValue={str(form.share_type) || '0'}><option value="0">不共享</option><option value="1">共享</option></select></label><div>适用班级{classes.map(c => <label className="check" key={c.id}><input type="checkbox" name="classIds" value={c.id} defaultChecked={list(form.class_list).some(r => Number(r.id) === c.id && Boolean(r.is_select))} />{c.name}</label>)}</div><button className="primary" disabled={busy}>保存</button></form></section>}
+    {tab === 'moral' && <section className="panel"><div className="between"><h2>德育考评录入</h2><span className="muted">网格只提交已有或修改过的单元格。</span></div><MoralEvaluatePanel client={client} rows={rows} onReload={() => load(pageNo)} onExpired={onExpired} /></section>}
+    {tab === 'moral-praise' && <section className="panel"><div className="between"><h2>表扬与警示</h2><span className="muted">学生可不填，指标仅来自当前德育指标树。</span></div><MoralPraisePanel client={client} rows={rows} onReload={() => load(pageNo)} onExpired={onExpired} /></section>}
+    {tab === 'moral-templates' && <section className="panel"><div className="between"><h2>考评模板</h2><span className="muted">删除和启用模板会影响后续考评录入。</span></div><MoralTemplatePanel client={client} rows={rows} onReload={() => load(pageNo)} onExpired={onExpired} /></section>}
+    {tab === 'moral-settings' && <section className="panel"><div className="between"><h2>全校德育设置</h2><span className="muted">教师授权和全校命名变更需二次确认。</span></div><MoralSettingsPanel client={client} onExpired={onExpired} /></section>}
     {tab === 'lessons' && <LessonAnalysis client={client} classes={classes} onExpired={onExpired} />}
     {edit && ['share','move','publish','send','print'].includes(edit) && <section className="panel"><div className="between"><h2>{name(form) || '资源操作'}</h2><button onClick={() => setEdit(null)}>关闭</button></div>
       {edit === 'print' && <div className="stack"><p>PDF 由学校原系统生成。生成请求发出后，请在当前面板手动查询状态，再下载文件。</p><div className="actions"><label>包含答案<select id="paper-answer"><option value="0">否</option><option value="1">是</option></select></label><button className="primary" disabled={busy} onClick={async () => {
@@ -197,6 +213,7 @@ export function Workbench({ page, client, classes, onExpired, onRefresh }: { pag
     {tab === 'resource-plaza' && detail != null && isLink(str(asRow(asRow(detail).row).preview)) && <div className="actions"><a className="button" href={str(asRow(asRow(detail).row).preview)} target="_blank" rel="noopener noreferrer">打开原文件</a></div>}
     {tab === 'evaluation' && <button disabled={busy || !detail} onClick={() => void exportEvaluation('detail')}>导出明细</button>}
     {detail != null && (tab === 'tasks' || tab === 'exams') && <GradingPanel key={tab + ':' + objectId(detailRow)} client={client} kind={tab === 'tasks' ? 'task' : 'exam'} row={detailRow} onExpired={onExpired} />}
-    {tab === 'assistants' ? <AssistantView key={str(detailRow.id)} client={client} assistant={detailRow} onExpired={onExpired} /> : <Data data={detail} />}</section>}
+    {detail != null && tab === 'moral' && <MoralEvaluateDetail client={client} detail={asRow(detail)} onExpired={onExpired} />}
+    {tab === 'assistants' ? <AssistantView key={str(detailRow.id)} client={client} assistant={detailRow} onExpired={onExpired} /> : detail != null && (tab === 'tasks' || tab === 'exams') ? <Data data={detail} /> : tab !== 'moral' && detail != null && <Data data={detail} />}</section>}
   </>;
 }

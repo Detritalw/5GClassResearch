@@ -67,7 +67,17 @@ const modules = {
   }),
   roster: read((a, b) => a.features.loadStudents(id(b.classId))),
   'school-roster': read((a, b) => a.features.loadSchoolClasses({ gradeId: Number(b.gradeId) || 0, classType: Number(b.classType) || 0 })),
-  'roster-add': write('roster', (a, b) => a.features.addStudent({ classId: id(b.classId), name: word(b.name), username: word(b.username) })),
+  'roster-add': write('roster', (a, b) => a.features.addStudent({ classId: id(b.classId), name: word(b.name), username: word(b.username), force: b.force === true })),
+  'roster-import': write('roster', (a, b) => a.features.addStudentsFromClass({ classId: id(b.classId), studentIds: items(b.studentIds).map(id) })),
+  'roster-remove': write('roster', (a, b) => a.features.removeStudents({ classId: id(b.classId), studentIds: items(b.studentIds).map(id) })),
+  'roster-reset-password': write('roster', (a, b) => a.features.resetStudentPassword(word(b.username))),
+  'school-grades': read(a => a.features.loadSchoolGrades()),
+  'school-subjects': read(a => a.features.loadSchoolSubjects()),
+  'virtual-class-create': write('roster', (a, b) => a.features.createVirtualClass({ gradeId: id(b.gradeId), name: word(b.name, 10), subjectIds: items(b.subjectIds).map(id) })),
+  'virtual-class-delete': write('roster', (a, b) => {
+    if (b.classType !== 2) throw new ApiError('只能删除虚拟班级');
+    return a.features.deleteVirtualClass(id(b.classId));
+  }),
   evaluation: read((a, b) => a.features.loadEvaluation({ classId: id(b.classId), subjectId: Number(b.subjectId) || 0, keyword: word(b.keyword), sort: b.sort || 'score_desc', startDate: word(b.startDate), endDate: word(b.endDate) })),
   'evaluation-detail': read(async (a, b) => {
     const report = await modules.evaluation.run(a, b), row = items(report[(b.type === 'group' ? 'group' : 'student') + '_list']).find(s => Number(s.id) === id(b.id));
@@ -81,10 +91,52 @@ const modules = {
       return { bytes: await readFile(filePath), name: 'evaluation.xlsx', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
     });
   }),
-  moral: read(async (a, b) => a.features.loadMoralEvaluations({ type: Number(b.type) || 0, curPage: page(b.page), beginTime: word(b.startDate), endTime: word(b.endDate) })),
+  moral: read(async (a, b) => a.features.loadMoralEvaluations({
+    type: Number(b.moralType) || 0,
+    teaId: await a.features.loadTeacherId(),
+    curPage: page(b.page),
+    beginTime: word(b.startDate),
+    endTime: word(b.endDate),
+  })),
   'moral-detail': read((a, b) => a.features.loadMoralEvaluateDetail(id(b.id))),
+  'moral-evaluate-edit': read((a, b) => a.features.loadMoralEvaluateEdit(Number(b.id) || 0, word(b.date, 10))),
+  'moral-evaluate-save': write('moral', (a, b) => a.features.saveMoralEvaluate({
+    eid: Number(b.id) || 0, name: word(b.name, 30),
+    details: items(b.details).map(item => ({ cls_id: id(item.cls_id), target_id: id(item.target_id), score: Number(item.score) || 0, desc: word(item.desc, 20) })),
+  })),
+  'moral-evaluate-export': read((a, b) => a.features.loadMoralEvaluateExport(id(b.id))),
+  'moral-evaluate-class-detail': read((a, b) => a.features.loadMoralEvaluateClassDetail(id(b.id), id(b.classId))),
   'moral-templates': read((a, b) => a.features.loadMoralTemplates({ name: word(b.keyword), curPage: page(b.page) })),
-  'moral-praise': read((a, b) => a.features.loadMoralPraiseWarn({ clsId: Number(b.classId) || 0, curPage: page(b.page) })),
+  'moral-praise': read((a, b) => a.features.loadMoralPraiseWarn({
+    type: Number(b.moralType) || 0,
+    clsId: Number(b.classId) || 0,
+    beginTime: word(b.startDate),
+    endTime: word(b.endDate),
+    curPage: page(b.page),
+  })),
+  'moral-praise-edit': read((a, b) => a.features.loadMoralPraiseWarnEdit(Number(b.id) || 0, word(b.date, 10))),
+  'moral-praise-save': write('moral', (a, b) => a.features.saveMoralPraiseWarn({
+    pwId: Number(b.id) || 0, pwType: Number(b.pwType), classId: id(b.classId), studentId: Number(b.studentId) || 0,
+    targetId: id(b.targetId), date: word(b.date, 10), desc: word(b.desc, 20),
+  })),
+  'moral-praise-delete': write('moral', (a, b) => a.features.deleteMoralPraiseWarn(id(b.id))),
+  'moral-praise-classes': read(a => a.features.loadMoralPraiseWarnClasses()),
+  'moral-praise-students': read((a, b) => a.features.loadMoralPraiseWarnStudents(id(b.classId))),
+  'moral-template-detail': read((a, b) => a.features.loadMoralTemplateDetail(Number(b.id) || 0)),
+  'moral-template-save': write('moral-template', (a, b) => a.features.saveMoralTemplate({
+    tmpId: Number(b.id) || 0, curTmpId: Number(b.currentId) || 0, name: word(b.name, 20), desc: word(b.desc, 60),
+    status: b.status === true, statusSwitch: b.statusSwitch === true, isChange: Number(b.isChange) || 0,
+    targets: items(b.targets), delTargets: items(b.delTargets).map(id),
+  })),
+  'moral-target-add': write('moral-template', (a, b) => a.features.addMoralTemplateTarget({
+    tmpId: id(b.id), name: word(b.name, 40), desc: word(b.desc, 100), parentId: id(b.parentId), score: Number(b.score) || 0, type: b.kind === 'group' ? 'group' : 'leaf',
+  })),
+  'moral-template-delete': write('moral-template', (a, b) => a.features.deleteMoralTemplate(id(b.id))),
+  'moral-settings': read(a => a.features.loadMoralSettings()),
+  'moral-teachers': read(a => a.features.loadMoralTeachers()),
+  'moral-settings-save': write('moral-settings', (a, b) => a.features.saveMoralSettings({
+    daySet: word(b.daySet, 100), weekSet: word(b.weekSet, 100), moonSet: word(b.moonSet, 100), teaIds: items(b.teaIds).map(id),
+  })),
   handouts: read(async (a, b) => rows(await a.features.loadHandouts({ curPage: page(b.page), status: Number(b.status ?? 2), catalogId: b.catalogId ? id(b.catalogId) : undefined }), a.features.handoutMeta)),
   'handout-detail': read((a, b) => a.features.loadHandoutDetail(id(b.id))),
   'handout-save': write('handouts', async (a, b) => {
