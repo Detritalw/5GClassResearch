@@ -223,7 +223,7 @@ function MorePanel({ lesson, busy, detail, handlers }: { lesson: Lesson | null; 
 function InkPanel({ ink, handlers }: { ink: InkControls; handlers: BubbleHandlers }) {
   return <div className="bubble-body">
     <div className="ink-modes">
-      <button className={'ink-mode' + (ink.active && !ink.erasing ? ' on' : '')} onClick={() => { ink.setErasing(false); if (!ink.active) ink.setActive(true); }}><Icon name="ink" /><span>画笔</span></button>
+      <button className={'ink-mode' + (ink.active && !ink.erasing ? ' on' : '')} onClick={() => { if (ink.active && !ink.erasing) { ink.setActive(false); return; } ink.setErasing(false); ink.setActive(true); }}><Icon name="ink" /><span>画笔</span></button>
       <button className={'ink-mode' + (ink.erasing ? ' on' : '')} onClick={() => { ink.setErasing(true); ink.setActive(true); }}><Icon name="eraser" /><span>橡皮</span></button>
       <button className="ink-mode" onClick={ink.undo}><Icon name="undo" /><span>撤销</span></button>
       <button className="ink-mode" onClick={ink.clear}><Icon name="clear" /><span>清页</span></button>
