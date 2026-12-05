@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { asRow, Client, ClientError, describe, field, list, rowId, str } from './client';
 import type { Choice, Row } from './client';
-import { ClassSubject, Data } from './classroom-view';
+import { ClassSubject } from './classroom-view';
+import { ReadableDetail } from './readable';
 
 const tabs = [
   ['base', '基础数据'],
@@ -38,7 +39,7 @@ export function LessonAnalysis({ client, classes, onExpired }: { client: Client;
   const [tab, setTab] = useState<Tab>('base'), [scoreType, setScoreType] = useState<ScoreType>(1);
   const [ranks, setRanks] = useState<Row[] | null>(null), [timeline, setTimeline] = useState<Row[] | null>(null);
   const [timelineTitle, setTimelineTitle] = useState('');
-  const [tools, setTools] = useState<Row | null>(null), [raw, setRaw] = useState(false);
+  const [tools, setTools] = useState<Row | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const request = async <T,>(endpoint: string, input: Row = {}): Promise<T | undefined> => {
     setBusy(true); setError('');
@@ -49,14 +50,14 @@ export function LessonAnalysis({ client, classes, onExpired }: { client: Client;
   const query = async (nextPage = 1) => {
     const value = await request<{ rows: Row[]; meta: Row }>('lessons', { classId, subjectId, startDate, endDate, page: nextPage });
     if (!value) return;
-    setResult(value); setPage(nextPage); setSelected(null); setDetail(null); setRanks(null); setTimeline(null); setTools(null); setRaw(false);
+    setResult(value); setPage(nextPage); setSelected(null); setDetail(null); setRanks(null); setTimeline(null); setTools(null);
   };
   const open = async (row: Row) => {
     const id = rowId(row);
     if (!id) { setError('课堂分析记录缺少有效 ID'); return; }
     const value = await request<Row>('lesson-detail', { id });
     if (!value) return;
-    setSelected(row); setDetail(value); setTab('base'); setRanks(null); setTimeline(null); setTools(null); setRaw(false);
+    setSelected(row); setDetail(value); setTab('base'); setRanks(null); setTimeline(null); setTools(null);
   };
   useEffect(() => { setRanks(null); setTimeline(null); }, [scoreType, selected && rowId(selected)]);
   const base = asRow(detail?.base);
@@ -89,16 +90,16 @@ export function LessonAnalysis({ client, classes, onExpired }: { client: Client;
       {result && <><ul className="tile-list">{result.rows.map((row, index) => <li key={rowId(row) || index}><button className="tile" disabled={busy || !rowId(row)} onClick={() => void open(row)}><strong>{title(row) || '课堂 ' + rowId(row)}</strong><small>{field(row, 'lesson_type_name') || '课堂类型未知'} · {lessonTime(row) || '授课时间未知'} · 在线 {str(row.online_stu_num) || '-'} / {str(row.stu_num) || '-'}</small><small>参与 {rate(row.participation_score)} · 正确 {rate(row.question_rate)} · 掌握 {rate(row.knowledge_rate)}</small></button></li>)}</ul>{!result.rows.length && <p className="empty">暂无符合条件的课堂分析。</p>}<div className="actions"><button disabled={busy || pageNo <= 1} onClick={() => void query(pageNo - 1)}>上一页</button><span>第 {pageNo} / {pages} 页</span><button disabled={busy || pageNo >= pages} onClick={() => void query(pageNo + 1)}>下一页</button></div></>}
     </section>
     {selected && detail && <section className="panel"><div className="between"><h2>{title(selected) || '课堂分析报告'}</h2><button onClick={() => { setSelected(null); setDetail(null); }}>关闭报告</button></div>
-      <nav className="tabs" aria-label="课堂分析内容">{tabs.map(([key, label]) => <button className={tab === key ? 'selected' : ''} key={key} onClick={() => setTab(key)}>{label}</button>)}<button onClick={() => setRaw(value => !value)}>{raw ? '查看摘要' : '原始字段'}</button></nav>
-      {raw ? <Data data={detail.raw} /> : tab === 'base' ? <Section heading="课堂概览">
+      <nav className="tabs" aria-label="课堂分析内容">{tabs.map(([key, label]) => <button className={tab === key ? 'selected' : ''} key={key} onClick={() => setTab(key)}>{label}</button>)}</nav>
+      {tab === 'base' ? <Section heading="课堂概览">
         <p>教师 {field(base, 'tea_name') || '-'} · {field(base, 'lesson_type_name') || '课堂类型未知'}</p>
         <p>{lessonTime(base) || '授课时间未知'} · 在线 {str(base.online_stu_num) || '-'} / {str(base.stu_num) || '-'}</p>
         <p>课堂参与度 <strong>{rate(base.participation_score)}</strong> · 试题正确率 <strong>{rate(base.question_rate)}</strong> · 知识点掌握率 <strong>{rate(base.knowledge_rate)}</strong></p>
         <p>关联讲义 {list(base.handout_info).length} 份</p>
       </Section> : <Section heading={tabs.find(([key]) => key === tab)?.[1] || ''}>
-        {tab === 'participation' && <Data data={detail.participation || []} />}
+        {tab === 'participation' && <ReadableDetail value={detail.participation || []} empty="暂无参与度明细。" />}
         {tab === 'scores' && <><div className="actions"><button className={scoreType === 1 ? 'selected' : ''} disabled={busy} onClick={() => { setScoreType(1); setRanks(null); setTimeline(null); }}>学生</button><button className={scoreType === 2 ? 'selected' : ''} disabled={busy} onClick={() => { setScoreType(2); setRanks(null); setTimeline(null); }}>小组</button><button disabled={busy} onClick={() => void loadRanks()}>读取评分排行</button></div>{ranks && <RankList rows={ranks} type={scoreType} selected={0} onOpen={row => void openTimeline(row)} />}{timeline && <Section heading={timelineTitle + ' · 得分明细'}><ul className="tile-list">{timeline.map((row, index) => <li className="item" key={index}><span>{field(row, 'time')} · {field(row, 'name')}</span><strong>{Number(row.value) >= 0 ? '+' : ''}{str(row.value)}</strong></li>)}</ul>{!timeline.length && <p className="empty">暂无得分明细。</p>}</Section>}</>}
-        {tab === 'questions' && <Data data={detail.questions || []} />}
+        {tab === 'questions' && <ReadableDetail value={detail.questions || []} empty="暂无试题正确率。" />}
       </Section>}
       <div className="actions"><button disabled={busy} onClick={() => void loadTools()}>工具使用统计</button></div>
       {tools && <Section heading="课堂工具使用"><p>共使用 {str(tools.allTimes) || '0'} 次。</p><ul className="tile-list">{list(tools.tools).map((tool, index) => <li className="item" key={index}><span>{field(tool, 'name') || '课堂工具'}</span><strong>{str(tool.num) || '0'} 次</strong></li>)}</ul>{!list(tools.tools).length && <p className="empty">暂无工具使用记录。</p>}</Section>}

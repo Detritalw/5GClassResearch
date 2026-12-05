@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { asRow, Client, ClientError, describe, field, list, rowId, str } from './client';
 import type { Choice, Row } from './client';
-import { ClassSubject, Data } from './classroom-view';
+import { ClassSubject } from './classroom-view';
+import { ReadableDetail, RowSummary } from './readable';
 import { AssistantView } from './assistant-view';
 import { LessonAnalysis } from './analysis-view';
 import { GradingPanel } from './grading';
@@ -31,7 +32,6 @@ function unpack(value: unknown, type?: string) {
   return [];
 }
 const isLink = (x: string) => { try { const u = new URL(x); return ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password; } catch { return false; } };
-const scalar = (r: Row, key: string) => typeof r[key] === 'boolean' ? r[key] ? '是' : '否' : field(r, key);
 const objectId = (r: Row) => Number(r.object_id ?? r.tea_task_id ?? r.tea_exam_id ?? r.task_id ?? r.exam_id ?? r.id);
 const classIdOf = (r: Row) => Number(r.class_id ?? r.cls_id ?? list(r.cls_list)[0]?.id ?? list(r.classList)[0]?.id) || 0;
 const objectNumber = (value: unknown, key: string) => Number(asRow(value)[key]) || 0;
@@ -47,43 +47,12 @@ function chapterChoices(value: unknown, depth = 0): (ChapterOption & { label: st
     return [...current, ...chapterChoices(chapter.children, depth + 1)];
   });
 }
-const SECRET_KEY = /^(sessionid|session_id|token|access_token|refresh_token|password|psw|secret|signature|sign|authorization|cookie)$/i;
-const urlLike = (value: string) => { try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol); } catch { return false; } };
-const safeLink = (value: string) => { try { const url = new URL(value); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return ''; url.search = ''; url.hash = ''; return url.href; } catch { return ''; } };
-// 原始响应只作核对用途：隐藏凭证字段，并从链接中去掉查询串与片段。
-function sanitize(value: unknown, key = ''): unknown {
-  if (SECRET_KEY.test(key)) return value == null ? value : '***';
-  if (Array.isArray(value)) return value.map(item => sanitize(item));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, sanitize(item, field)]));
-  if (typeof value === 'string' && urlLike(value)) return safeLink(value) || '（链接已隐藏）';
-  return value;
-}
-function FieldValue({ value }: { value: unknown }) {
-  if (value == null || value === '') return <span className="muted">--</span>;
-  if (typeof value === 'string') return urlLike(value) ? (safeLink(value) ? <a href={safeLink(value)} target="_blank" rel="noopener noreferrer">{safeLink(value)}</a> : <span className="muted">（链接已隐藏）</span>) : <span className="stream-text">{value}</span>;
-  if (typeof value === 'number' || typeof value === 'boolean') return <span>{String(value)}</span>;
-  if (Array.isArray(value)) {
-    if (!value.length) return <span className="muted">（空）</span>;
-    if (value.every(item => item == null || typeof item !== 'object')) return <span>{value.map(item => String(item ?? '')).join('、') || '--'}</span>;
-    return <details><summary>{value.length} 项</summary>{value.map((item, index) => <div className="subpanel" key={index}><FieldView value={item} /></div>)}</details>;
-  }
-  return <details><summary>展开</summary><FieldView value={value} /></details>;
-}
-function FieldView({ value }: { value: unknown }) {
-  const row = asRow(value);
-  const entries = Object.entries(row);
-  if (!entries.length) return <p className="empty">暂无字段。</p>;
-  return <dl className="field-list">{entries.map(([key, item]) => <div key={key}><dt>{key}</dt><dd><FieldValue value={item} /></dd></div>)}</dl>;
-}
-function DetailData({ value }: { value: unknown }) {
-  return <div className="stack"><FieldView value={value} /><details><summary>原始响应（凭证与链接参数已隐藏）</summary><pre tabIndex={0}>{JSON.stringify(sanitize(value), null, 2)}</pre></details></div>;
-}
 function Hint({ children }: { children: ReactNode }) {
   return <details className="hint"><summary aria-label="说明">?</summary><p>{children}</p></details>;
 }
 function Sheet({ rows, render, select }: { rows: Row[]; render?: (r: Row) => ReactNode; select?: (r: Row) => ReactNode }) {
   if (!rows.length) return <p className="empty">暂无符合条件的记录。</p>;
-  return <ul className="tile-list">{rows.map((r,i) => <li className="item" key={i}><div>{select?.(r)}{!select && <strong>{name(r) || '记录 ' + (i + 1)}</strong>}<div className="muted">{['status','score','update_time','date','class_name','tea_name','subject_name'].filter(k => scalar(r,k) && scalar(r,k) !== name(r)).map(k => scalar(r,k)).join(' · ')}</div></div><div className="actions">{render?.(r)}</div></li>)}</ul>;
+  return <ul className="tile-list">{rows.map((r,i) => <li className="item" key={i}><div>{select?.(r)}{!select && <strong>{name(r) || '记录 ' + (i + 1)}</strong>}<RowSummary row={r} /></div><div className="actions">{render?.(r)}</div></li>)}</ul>;
 }
 
 export function Workbench({ page, initialTab, client, classes, onExpired, onRefresh }: { page: string; initialTab?: string; client: Client; classes: Choice[]; onExpired: () => void; onRefresh: () => void }) {
@@ -239,7 +208,7 @@ export function Workbench({ page, initialTab, client, classes, onExpired, onRefr
     {tab === 'exams' && <button disabled={busy} onClick={() => { setEdit('exam'); setForm({ _new:true }); }}>新建考试</button>}
     {tab === 'notices' && loaded && <div className="actions"><span>未读 {str(asRow(data).unread)}</span><button disabled={busy} onClick={() => void request('notice-read', { all:true, type:kind }, '将本组消息全部标为已读？').then(v => { if (v !== undefined) void load(pageNo); })}>全部已读</button></div>}
     {tab === 'evaluation' && loaded && <div className="actions"><button disabled={busy} onClick={() => void exportEvaluation('summary')}>导出汇总</button><button disabled={busy} onClick={() => void exportEvaluation('current')}>导出当前列表</button></div>}
-    {loaded && (rows.length || Array.isArray(data) || childLists.some(k => k in asRow(data)) ? <Sheet rows={visible} render={rowActions} select={tab === 'score-list' ? r => <label className="check"><input type={type === 'group' ? 'radio' : 'checkbox'} name={type === 'group' ? 'score-group' : undefined} checked={selected.includes(rowId(r))} onChange={e => setSelected(type === 'group' ? [rowId(r)] : e.target.checked ? [...selected, rowId(r)] : selected.filter(x => x !== rowId(r)))} />{name(r)}</label> : undefined} /> : <Data data={data} />)}
+    {loaded && (rows.length || Array.isArray(data) || childLists.some(k => k in asRow(data)) ? <Sheet rows={visible} render={rowActions} select={tab === 'score-list' ? r => <label className="check"><input type={type === 'group' ? 'radio' : 'checkbox'} name={type === 'group' ? 'score-group' : undefined} checked={selected.includes(rowId(r))} onChange={e => setSelected(type === 'group' ? [rowId(r)] : e.target.checked ? [...selected, rowId(r)] : selected.filter(x => x !== rowId(r)))} />{name(r)}</label> : undefined} /> : <ReadableDetail value={data} />)}
     {loaded && !bare && tab !== 'score-list' && <div className="actions"><button disabled={busy || pageNo <= 1} onClick={() => void load(pageNo-1)}>上一页</button><span>第 {pageNo} 页{limit > 0 ? ' / ' + limit : ''}</span><button disabled={busy || !rows.length || (limit > 0 && pageNo >= limit)} onClick={() => void load(pageNo+1)}>下一页</button></div>}
     {!loaded && !busy && <p className="empty">选择条件后查询。</p>}</section>
     {tab === 'handouts' && resultsFor && <HandoutResults client={client} handout={resultsFor} onClose={() => setResultsFor(null)} onExpired={onExpired} />}
@@ -289,6 +258,6 @@ export function Workbench({ page, initialTab, client, classes, onExpired, onRefr
     {tab === 'evaluation' && <button disabled={busy || !detail} onClick={() => void exportEvaluation('detail')}>导出明细</button>}
     {detail != null && (tab === 'tasks' || tab === 'exams') && <GradingPanel key={tab + ':' + objectId(detailRow)} client={client} kind={tab === 'tasks' ? 'task' : 'exam'} row={detailRow} onExpired={onExpired} />}
     {detail != null && tab === 'moral' && <MoralEvaluateDetail client={client} detail={asRow(detail)} onExpired={onExpired} />}
-    {tab === 'assistants' ? <AssistantView key={str(detailRow.id)} client={client} assistant={detailRow} seed={aiSeed && aiSeed.assistant.id === detailRow.id ? aiSeed.prompt : undefined} onExpired={onExpired} /> : detail != null && <DetailData value={detail} />}</section>}</>}
+    {tab === 'assistants' ? <AssistantView key={str(detailRow.id)} client={client} assistant={detailRow} seed={aiSeed && aiSeed.assistant.id === detailRow.id ? aiSeed.prompt : undefined} onExpired={onExpired} /> : detail != null && <ReadableDetail value={detail} />}</section>}</>}
   </>;
 }

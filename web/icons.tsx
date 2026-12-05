@@ -25,12 +25,45 @@ import { MoreHorizontal20Regular, MoreHorizontal20Filled } from '@fluentui/react
 import { FullScreenMaximize20Regular } from '@fluentui/react-icons/svg/full-screen-maximize';
 import { Add20Regular } from '@fluentui/react-icons/svg/add';
 import { Subtract20Regular } from '@fluentui/react-icons/svg/subtract';
+import { BookOpen20Regular, BookOpen24Regular } from '@fluentui/react-icons/svg/book-open';
+import { People20Regular } from '@fluentui/react-icons/svg/people';
+import { Settings20Regular } from '@fluentui/react-icons/svg/settings';
+import { Person20Regular } from '@fluentui/react-icons/svg/person';
+import { Play20Filled } from '@fluentui/react-icons/svg/play';
+import { ArrowDownload20Regular } from '@fluentui/react-icons/svg/arrow-download';
+import { Document20Regular, Document24Regular } from '@fluentui/react-icons/svg/document';
+import { Clock20Regular } from '@fluentui/react-icons/svg/clock';
+import { SignOut20Regular } from '@fluentui/react-icons/svg/sign-out';
+import { Home20Regular, Home20Filled } from '@fluentui/react-icons/svg/home';
+import { Apps20Regular, Apps20Filled } from '@fluentui/react-icons/svg/apps';
+import { ArrowLeft20Regular } from '@fluentui/react-icons/svg/arrow-left';
+import { ShieldCheckmark20Regular } from '@fluentui/react-icons/svg/shield-checkmark';
+import { Open20Regular } from '@fluentui/react-icons/svg/open';
+import { ArrowSync20Regular } from '@fluentui/react-icons/svg/arrow-sync';
+import { Send20Regular, Send24Regular } from '@fluentui/react-icons/svg/send';
+import { Stop20Regular } from '@fluentui/react-icons/svg/stop';
+import { Presenter20Regular } from '@fluentui/react-icons/svg/presenter';
+import { DataBarVertical20Regular } from '@fluentui/react-icons/svg/data-bar-vertical';
+import { PersonAdd20Regular } from '@fluentui/react-icons/svg/person-add';
+import { Mail24Regular } from '@fluentui/react-icons/svg/mail';
+import { Video24Regular } from '@fluentui/react-icons/svg/video';
+import { Ribbon24Regular } from '@fluentui/react-icons/svg/ribbon';
+import { Star24Regular } from '@fluentui/react-icons/svg/star';
+import { ClipboardTask24Regular } from '@fluentui/react-icons/svg/clipboard-task';
+import { Settings24Regular } from '@fluentui/react-icons/svg/settings';
+import { People24Filled } from '@fluentui/react-icons/svg/people';
+import { WifiOff20Regular } from '@fluentui/react-icons/svg/wifi-off';
+import { Globe20Regular } from '@fluentui/react-icons/svg/globe';
+import { CalendarLtr20Regular } from '@fluentui/react-icons/svg/calendar-ltr';
 
 export type IconName =
   | 'roll' | 'race' | 'quick' | 'photo' | 'score' | 'more' | 'ink'
   | 'eraser' | 'undo' | 'clear' | 'close' | 'up' | 'down' | 'left' | 'right'
   | 'users' | 'chart' | 'trophy' | 'grid' | 'spark' | 'power' | 'alert' | 'check'
-  | 'camera' | 'fullscreen' | 'add' | 'subtract';
+  | 'camera' | 'fullscreen' | 'add' | 'subtract'
+  | 'book' | 'settings' | 'person' | 'play' | 'download' | 'doc' | 'clock' | 'signout' | 'home' | 'apps' | 'back'
+  | 'shield' | 'open' | 'sync' | 'send' | 'stop' | 'presenter' | 'personAdd' | 'mail' | 'video' | 'ribbon' | 'star'
+  | 'task' | 'offline' | 'online' | 'calendar';
 
 export type IconSize = 16 | 20 | 24 | 32;
 
@@ -54,8 +87,8 @@ const icons: IconSet = {
   down: { 16: { regular: ChevronDown16Regular }, 24: { regular: ChevronDown24Regular }, 32: { regular: ChevronDown32Regular } },
   left: { 16: { regular: ChevronLeft16Regular }, 20: { regular: ChevronLeft20Regular } },
   right: { 16: { regular: ChevronRight16Regular }, 20: { regular: ChevronRight20Regular } },
-  users: { 24: { regular: People24Regular } },
-  chart: { 24: { regular: DataBarVertical24Regular } },
+  users: { 20: { regular: People20Regular }, 24: { regular: People24Regular, filled: People24Filled } },
+  chart: { 20: { regular: DataBarVertical20Regular }, 24: { regular: DataBarVertical24Regular } },
   trophy: { 24: { regular: Trophy24Regular } },
   grid: { 20: { regular: Grid20Regular }, 24: { regular: Grid24Regular } },
   spark: { 24: { regular: Sparkle24Regular } },
@@ -66,10 +99,37 @@ const icons: IconSet = {
   fullscreen: { 20: { regular: FullScreenMaximize20Regular } },
   add: { 20: { regular: Add20Regular } },
   subtract: { 20: { regular: Subtract20Regular } },
+  book: { 20: { regular: BookOpen20Regular }, 24: { regular: BookOpen24Regular } },
+  settings: { 20: { regular: Settings20Regular }, 24: { regular: Settings24Regular } },
+  person: { 20: { regular: Person20Regular } },
+  play: { 20: { regular: Play20Filled } },
+  download: { 20: { regular: ArrowDownload20Regular } },
+  doc: { 20: { regular: Document20Regular }, 24: { regular: Document24Regular } },
+  clock: { 20: { regular: Clock20Regular } },
+  signout: { 20: { regular: SignOut20Regular } },
+  home: { 20: { regular: Home20Regular, filled: Home20Filled } },
+  apps: { 20: { regular: Apps20Regular, filled: Apps20Filled } },
+  back: { 20: { regular: ArrowLeft20Regular } },
+  shield: { 20: { regular: ShieldCheckmark20Regular } },
+  open: { 20: { regular: Open20Regular } },
+  sync: { 20: { regular: ArrowSync20Regular } },
+  send: { 20: { regular: Send20Regular }, 24: { regular: Send24Regular } },
+  stop: { 20: { regular: Stop20Regular } },
+  presenter: { 20: { regular: Presenter20Regular } },
+  personAdd: { 20: { regular: PersonAdd20Regular } },
+  mail: { 24: { regular: Mail24Regular } },
+  video: { 24: { regular: Video24Regular } },
+  ribbon: { 24: { regular: Ribbon24Regular } },
+  star: { 24: { regular: Star24Regular } },
+  task: { 24: { regular: ClipboardTask24Regular } },
+  offline: { 20: { regular: WifiOff20Regular } },
+  online: { 20: { regular: Globe20Regular } },
+  calendar: { 20: { regular: CalendarLtr20Regular } },
 };
 
 export function Icon({ name, size = 20, filled = false, className = 'ic' }: { name: IconName; size?: IconSize; filled?: boolean; className?: string }) {
-  const variants = icons[name][size] ?? icons[name][20];
+  const set = icons[name];
+  const variants = set[size] ?? set[20] ?? set[24] ?? set[16] ?? set[32];
   const Component = (filled ? variants?.filled : undefined) ?? variants?.regular;
   if (!Component) return null;
   return <Component className={className} aria-hidden="true" />;

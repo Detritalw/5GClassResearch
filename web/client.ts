@@ -1,3 +1,5 @@
+import { announceLessonChange, changesLesson } from './lesson-bus';
+
 export type Row = Record<string, unknown>;
 export type Choice = { id: number; name: string };
 export type Account = { id: string; name: string; expired: boolean };
@@ -55,7 +57,9 @@ export class Client {
       const error = await response.json().catch(() => ({}));
       throw new ClientError(error.error || '服务器请求失败', response.status, Number(error.code), error.uncertain);
     }
-    return (options.binary ? await response.blob() : await response.json()) as T;
+    const result = (options.binary ? await response.blob() : await response.json()) as T;
+    if (input && options.confirmed && changesLesson(path)) announceLessonChange(path);
+    return result;
   }
 }
 export const asRow = (data: unknown): Row => data && typeof data === 'object' && !Array.isArray(data) ? data as Row : {};

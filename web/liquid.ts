@@ -9,7 +9,10 @@
 
 const ROOT = document.documentElement;
 const NS = 'http://www.w3.org/2000/svg';
-const LENS = /Chrome\/\d/.test(navigator.userAgent) && !/Firefox\//.test(navigator.userAgent);
+// SVG 位移折射在 Windows 版 Chromium/Electron 上会把位移贴图本身渲染出来（侧栏、顶栏变成饱和蓝），
+// 大屏客户端与 Windows 浏览器一律退回模糊玻璃。
+const LENS = /Chrome\/\d/.test(navigator.userAgent) && !/Firefox\//.test(navigator.userAgent)
+  && !/Windows/.test(navigator.userAgent) && !(window as { fivegDesktop?: unknown }).fivegDesktop;
 
 /* ============================ 外观持久化 ============================ */
 export type Theme = 'system' | 'light' | 'dark';

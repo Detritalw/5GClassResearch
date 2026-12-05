@@ -1,0 +1,33 @@
+/* 教师可读详情与表格：替代原始 JSON / 英文蛇形字段展示。
+ * SPDX-License-Identifier: GPL-3.0-or-later */
+.rd-facts { display: grid; gap: 1rem; }
+.rd-grid {
+  margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .65rem;
+}
+.rd-cell {
+  background: var(--field); border-radius: var(--radius-md); padding: .65rem .85rem;
+  box-shadow: inset 0 0 0 .5px var(--line); display: grid; gap: .2rem; align-content: start;
+}
+.rd-cell.wide { grid-column: 1 / -1; }
+.rd-cell dt { font-size: .78rem; color: var(--text-2); font-weight: 600; }
+.rd-cell dd { margin: 0; font-size: .98rem; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.rd-block { display: grid; gap: .45rem; }
+.rd-block h4 { margin: 0; font-size: .88rem; color: var(--text-2); font-weight: 650; }
+.rd-block > .rd-facts { padding-left: .65rem; border-left: 2px solid var(--line-strong); }
+.rd-chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.rd-chip {
+  display: inline-flex; align-items: center; gap: .3rem; padding: .35rem .75rem; border-radius: 999px;
+  background: var(--field); color: var(--text); font-size: .88rem; font-weight: 550;
+  box-shadow: inset 0 0 0 .5px var(--line-strong); text-decoration: none;
+}
+.rd-chip.link { background: var(--accent-soft); color: var(--on-accent-soft); box-shadow: none; }
+.rd-chip.link:hover { filter: brightness(.96); }
+.rd-table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+.rd-table th { font-size: .8rem; color: var(--text-2); font-weight: 650; background: var(--field); }
+.rd-table th, .rd-table td { padding: .55rem .7rem; border-bottom: 1px solid var(--line); text-align: left; }
+.rd-text { margin: 0; color: var(--text); line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rd-meta { display: flex; flex-wrap: wrap; gap: .35rem .8rem; margin-top: .25rem; }
+.rd-meta > span { display: inline-flex; align-items: baseline; gap: .28rem; font-size: .84rem; color: var(--text-2); }
+.rd-meta small { color: var(--text-3); font-size: .76rem; }
+.rd-meta b { font-weight: 600; color: var(--text-2); }
+.button.mini { min-height: 32px; padding: .22rem .65rem; font-size: .84rem; }

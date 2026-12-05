@@ -15,6 +15,8 @@ import { Icon } from './icons';
 import { pageHash, parsePageHash, tabsForPage } from './navigation';
 import { initLiquid } from './liquid';
 import { AppearanceControls } from './appearance';
+import { DesktopShell, ManageLauncher } from './desktop-shell';
+import { onLessonChange } from './lesson-bus';
 
 initLiquid();
 
@@ -30,7 +32,7 @@ document.body.classList.toggle('ink-window', inkWindow);
 document.body.classList.toggle('nav-window', navWindow);
 function App() {
   const [session, setSession] = useState<Session | null>(null);
-  const knownPages = ['classroom', ...sections.map(section => section[0])];
+  const knownPages = ['classroom', 'manage', ...sections.map(section => section[0])];
   const initial = parsePageHash(location.hash, knownPages, tabsForPage);
   const [adding, setAdding] = useState(false), [page, setPageState] = useState(initial.page), [tab, setTab] = useState(initial.tab), [err, setErr] = useState('');
   const setPage = useCallback((nextPage: string, nextTab = '') => {
@@ -60,6 +62,8 @@ function App() {
   }, []);
   const onExpired = useCallback(() => { void refresh().catch(e => setErr(describe(e))); }, [refresh]);
   useEffect(() => { void refresh().catch(e => setErr(describe(e))); }, [refresh]);
+  // 放映浮条或其他窗口改变了课堂（下课、开课、互动、切换账号）：立即回读，保持两边一致。
+  useEffect(() => onLessonChange(() => { void refresh().catch(() => undefined); }), [refresh]);
   useEffect(() => {
     const onHash = () => {
       const next = parsePageHash(location.hash, knownPages, tabsForPage);
@@ -78,7 +82,15 @@ function App() {
       accept(next);
     } catch (e) { setErr(describe(e)); }
   };
-  return <div className={'layout' + (session.desktop ? ' desktop-layout' : '')}><aside className="sidebar"><a className="brand" href="/" aria-label="高效课堂首页"><span className="logo">5G</span><span><strong>高效课堂</strong>{!session.desktop && <small>教师工作台</small>}</span></a><nav aria-label="工作台"><button className={page === 'classroom' ? 'current' : ''} onClick={() => selectPage('classroom')}>上课工作台</button>{sections.map(([key, name]) => <button key={key} className={page === key ? 'current' : ''} onClick={() => selectPage(key)}>{name}</button>)}</nav></aside><main className="main"><header className="topbar"><span>{session.desktop ? '大屏课堂' : '教师空间'}</span>{session.desktop && <button onClick={() => void window.fivegDesktop?.toggleFullscreen()}>切换全屏</button>}<details className="account"><summary>{account.name}</summary><div className="account-pop panel"><label>切换账号<select value={account.id} onChange={e => void doAuth('select', { id: e.target.value })}>{session.accounts.map(a => <option key={a.id} value={a.id} disabled={a.expired}>{a.name}{a.expired ? '（已失效）' : ''}</option>)}</select></label><AppearanceControls /><button onClick={() => setAdding(true)}>添加账号</button>{session.accounts.filter(a => a.id !== account.id).map(a => <button key={a.id} onClick={() => { void confirmDialog('从浏览器移除 ' + a.name + '？').then(ok => { if (ok) void doAuth('remove', { id: a.id }, true); }); }}>移除 {a.name}</button>)}<button onClick={() => void doAuth('leave', {})}>退出本工作台</button><button className="danger" onClick={() => { void confirmDialog('服务端注销可能影响同账号其他设备，继续？').then(ok => { if (ok) void doAuth('leave', { remote: true }, true); }); }}>注销服务端会话</button></div></details></header><div className="content">{err && <p role="alert" className="message error">{err}</p>}{session.uncertain.length > 0 && (session.desktop ? <details className="uncertain"><summary><Icon name="alert" size={16} /> {session.uncertain.length} 项写入待核对</summary><p>请到学校原系统核对实际状态；相关写入已暂停。</p></details> : <p className="message error" role="status">有操作的提交结果未知。请到学校原系统核对实际状态；本工作台已暂停相关写入。</p>)}{session.desktop?.storageError && <p role="status" className="message">{session.desktop.storageError}</p>}{page === 'settings' && session.desktop && <DesktopSettings client={client} initial={session.desktop.prefs} device={session.desktop.device} onSave={accept} />}{page === 'classroom' ? <ClassroomView key={account.id} client={client} initial={session.lesson} defaults={session.desktop?.prefs} classes={session.classes} onRefresh={refresh} onExpired={onExpired} /> : <Workbench key={account.id + '/' + page} initialTab={tab} page={page} client={client} classes={session.classes} onExpired={onExpired} onRefresh={onExpired} />}</div></main></div>;
+  const notices = <>{err && <p role="alert" className="message error">{err}<button className="quiet" onClick={() => setErr('')}>知道了</button></p>}{session.uncertain.length > 0 && (session.desktop ? <details className="uncertain"><summary><Icon name="alert" size={16} /> {session.uncertain.length} 项写入待核对</summary><p>请到学校原系统核对实际状态；相关写入已暂停。</p></details> : <p className="message error" role="status">有操作的提交结果未知。请到学校原系统核对实际状态；本工作台已暂停相关写入。</p>)}{session.desktop?.storageError && <p role="status" className="message">{session.desktop.storageError}</p>}</>;
+  const classroom = <ClassroomView key={account.id} client={client} initial={session.lesson} defaults={session.desktop?.prefs} classes={session.classes} onRefresh={refresh} onExpired={onExpired} onSettings={session.desktop ? () => setPage('settings') : undefined} onSavePrefs={session.desktop ? accept : undefined} />;
+  if (session.desktop) {
+    const body = page === 'classroom' ? classroom
+      : page === 'manage' || page === 'catalog' ? <ManageLauncher onOpen={key => selectPage(key)} />
+      : <>{page === 'settings' && <DesktopSettings client={client} initial={session.desktop.prefs} device={session.desktop.device} onSave={accept} />}<Workbench key={account.id + '/' + page} initialTab={tab} page={page} client={client} classes={session.classes} onExpired={onExpired} onRefresh={onExpired} /></>;
+    return <DesktopShell session={session} page={page} onPage={selectPage} onAdd={() => setAdding(true)} onAuth={doAuth}><div className={'bs-content' + (page === 'classroom' ? ' classroom' : '')}>{notices}{body}</div></DesktopShell>;
+  }
+  return <div className="layout"><aside className="sidebar"><a className="brand" href="/" aria-label="高效课堂首页"><span className="logo">5G</span><span><strong>高效课堂</strong><small>教师工作台</small></span></a><nav aria-label="工作台"><button className={page === 'classroom' ? 'current' : ''} onClick={() => selectPage('classroom')}>上课工作台</button>{sections.map(([key, name]) => <button key={key} className={page === key ? 'current' : ''} onClick={() => selectPage(key)}>{name}</button>)}</nav></aside><main className="main"><header className="topbar"><span>教师空间</span><details className="account"><summary>{account.name}</summary><div className="account-pop panel"><label>切换账号<select value={account.id} onChange={e => void doAuth('select', { id: e.target.value })}>{session.accounts.map(a => <option key={a.id} value={a.id} disabled={a.expired}>{a.name}{a.expired ? '（已失效）' : ''}</option>)}</select></label><AppearanceControls /><button onClick={() => setAdding(true)}>添加账号</button>{session.accounts.filter(a => a.id !== account.id).map(a => <button key={a.id} onClick={() => { void confirmDialog('从浏览器移除 ' + a.name + '？').then(ok => { if (ok) void doAuth('remove', { id: a.id }, true); }); }}>移除 {a.name}</button>)}<button onClick={() => void doAuth('leave', {})}>退出本工作台</button><button className="danger" onClick={() => { void confirmDialog('服务端注销可能影响同账号其他设备，继续？').then(ok => { if (ok) void doAuth('leave', { remote: true }, true); }); }}>注销服务端会话</button></div></details></header><div className="content">{notices}{page === 'classroom' ? classroom : <Workbench key={account.id + '/' + page} initialTab={tab} page={page} client={client} classes={session.classes} onExpired={onExpired} onRefresh={onExpired} />}</div></main></div>;
 }
 const root = document.getElementById('app');
 if (root) {

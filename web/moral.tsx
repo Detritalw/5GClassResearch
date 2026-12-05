@@ -2,7 +2,7 @@ import { confirmDialog } from './dialog';
 import { useState } from 'react';
 import { asRow, Client, ClientError, describe, field, list, str } from './client';
 import type { Row } from './client';
-import { Data } from './classroom-view';
+import { ReadableDetail } from './readable';
 
 type Reload = () => Promise<boolean>;
 type RunCheck = <T>(work: () => Promise<T>, done?: string) => Promise<T | undefined>;
@@ -129,8 +129,8 @@ export function MoralEvaluateDetail({ client, detail, onExpired }: { client: Cli
   const eid = numeric(detail.eid), targetRows = list(detail.targets), classRows = list(detail.classes);
   return <div className="stack"><FormMessage error={error} notice={notice} /><div className="actions"><button disabled={busy} onClick={() => void run(async () => setExported(asRow(await client.request<Row>('workbench/moral-evaluate-export', { id: eid }))))}>预览导出表格</button></div>
     <div className="scroll-table"><table><thead><tr><th>班级</th>{targetRows.map(target => <th key={targetId(target)}>{nameOf(target)}</th>)}<th>合计</th><th>操作</th></tr></thead><tbody>{classRows.map((cls, index) => <tr key={numeric(cls.cls_id ?? cls.id) || index}><th>{nameOf(cls)}</th>{targetRows.map(target => { const hit = list(cls.target_list).find(item => numeric(item.target_id) === targetId(target)); return <td key={targetId(target)}>{str(hit?.score) || '0'}</td>; })}<td>{str(cls.sum_score) || '-'}</td><td><button disabled={busy} onClick={() => void run(async () => setClassDetail(asRow(await client.request<Row>('workbench/moral-evaluate-class-detail', { id: eid, classId: numeric(cls.cls_id ?? cls.id) }))))}>班级细项</button></td></tr>)}</tbody></table></div>
-    {classDetail && <section className="subpanel"><div className="between"><h3>班级细项</h3><button onClick={() => setClassDetail(null)}>关闭</button></div><Data data={classDetail} /></section>}
-    {exported && <section className="subpanel"><h3>导出表格预览</h3><p className="muted">这是服务端表格 JSON 预览，不是 XLSX 文件。</p><Data data={exported} /></section>}
+    {classDetail && <section className="subpanel"><div className="between"><h3>班级细项</h3><button onClick={() => setClassDetail(null)}>关闭</button></div><ReadableDetail value={classDetail} /></section>}
+    {exported && <section className="subpanel"><h3>导出表格预览</h3><ReadableDetail value={exported} /></section>}
   </div>;
 }
 

@@ -8,6 +8,7 @@ import { clearPage, pageStrokes, setPageStrokes, undoLast } from './ink-model';
 import type { LocalInkState } from './ink-model';
 import { ToolBubble, ToolIconButton } from './tool-bubble';
 import type { BubbleDetail, BubbleHandlers, InkControls, ToolStartKind } from './tool-bubble';
+import { onLessonChange } from './lesson-bus';
 
 const buttons: ToolKey[] = ['roll', 'race', 'quick', 'photo', 'score', 'ink', 'more'];
 const writes = new Set(['tool-start', 'tool-end', 'score', 'correction', 'assistant', 'analysis', 'end']);
@@ -51,7 +52,8 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
       if (running) timer = setTimeout(poll, current.current?.active ? 1000 : 6000);
     };
     void poll();
-    return () => { running = false; clearTimeout(timer); };
+    const off = onLessonChange(() => { void refresh().then(() => setErr('')).catch(() => undefined); });
+    return () => { running = false; clearTimeout(timer); off(); };
   }, [busy, client]);
 
   useEffect(() => {

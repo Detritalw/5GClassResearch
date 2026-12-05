@@ -92,10 +92,26 @@ function ensureInk() {
   ink.setMenu(null);
   ink.setAlwaysOnTop(true, 'screen-saver');
   ink.setIgnoreMouseEvents(true, { forward: true });
-  ink.webContents.once('did-finish-load', sendInkState);
+  ink.webContents.once('did-finish-load', () => {
+    sendInkState();
+    if (inkOn && slide) {
+      const bounds = inkWindowBounds(slide);
+      if (bounds) ink.setBounds(bounds);
+      ink.setAlwaysOnTop(true, 'screen-saver');
+      ink.showInactive();
+      overlay?.moveTop();
+    }
+  });
   ink.on('closed', () => { ink = null; });
   void ink.loadURL(origin + '/?desktop=ink').catch(() => {});
   return ink;
+}
+// Windows DWM 会把与显示器等大的透明置顶窗口当作独占全屏，透明合成失效后整屏变白（打开画笔即白屏）。
+// 批注层底部留 1 像素，窗口就不再与放映屏等大。
+function inkWindowBounds(windowInfo) {
+  const bounds = inkBounds(windowInfo, screen);
+  if (!bounds) return null;
+  return { ...bounds, height: Math.max(1, bounds.height - 1) };
 }
 function showInk(windowInfo) {
   if (!windowInfo || !windowInfo.active) {
@@ -105,11 +121,14 @@ function showInk(windowInfo) {
     return;
   }
   if (!inkOn && !ink) return;
+  const bounds = inkWindowBounds(windowInfo);
+  if (!bounds) return;
   const target = ensureInk();
   if (Number(windowInfo.page) > 0) inkPage = Number(windowInfo.page);
-  target.setBounds(inkBounds(windowInfo, screen));
+  target.setBounds(bounds);
+  target.setBackgroundColor('#00000000');
   target.setAlwaysOnTop(true, 'screen-saver');
-  target.showInactive();
+  if (!target.webContents.isLoading()) target.showInactive();
   target.setIgnoreMouseEvents(!inkOn, { forward: true });
   sendInkState();
 }
@@ -267,6 +286,14 @@ app.whenReady().then(async () => {
   ipcMain.handle('classroom:fullscreen',event => { requireTrusted(event); if (event.sender === root.webContents) root.setFullScreen(!root.isFullScreen()); });
   ipcMain.handle('classroom:collapse',event => { requireTrusted(event); if (!slide) return; collapsed = !collapsed; if (collapsed) detailsOpen = false; toolbar(slide); });
   ipcMain.handle('classroom:details',(event,open) => { requireTrusted(event); detailsOpen = open === true; if (detailsOpen) collapsed = false; if (slide) toolbar(slide); });
+  ipcMain.handle('classroom:changed', (event, reason) => {
+    requireTrusted(event);
+    // 任一窗口写入课堂后，通知其余窗口立即回读（浮条下课 → 客户端同步回到开课区，反之亦然）。
+    const text = typeof reason === 'string' ? reason.slice(0, 64) : '';
+    for (const win of [root, overlay, ink]) {
+      if (win && !win.isDestroyed() && win.webContents !== event.sender) win.webContents.send('classroom:changed', text);
+    }
+  });
   ipcMain.handle('ink:sync',event => {
     if (![overlay?.webContents, ink?.webContents].includes(event.sender)) throw new Error('当前窗口不能读取批注状态');
     return inkState();

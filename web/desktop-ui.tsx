@@ -34,6 +34,8 @@ export type DesktopBridge = {
   capturePhoto: () => Promise<{ name: string; bytes: Uint8Array } | null>;
   slideNav: (direction: 'prev' | 'next') => Promise<void>;
   inkCommand: (command: InkCommandMessage) => Promise<void>;
+  lessonChanged?: (reason: string) => Promise<void>;
+  onLessonChanged?: (cb: (reason: string) => void) => () => void;
   onInkState: (cb: (state: InkStateMessage) => void) => () => void;
   onInkCommand: (cb: (command: InkCommandMessage) => void) => () => void;
 };

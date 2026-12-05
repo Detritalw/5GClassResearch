@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('fivegDesktop', {
   capturePhoto: () => ipcRenderer.invoke('photo:capture'),
   slideNav: direction => ipcRenderer.invoke('slide:nav', direction),
   inkCommand: command => ipcRenderer.invoke('ink:command', command || {}),
+  lessonChanged: reason => ipcRenderer.invoke('classroom:changed', typeof reason === 'string' ? reason.slice(0, 64) : ''),
+  onLessonChanged: callback => { const listen = (_event, reason) => callback(reason); ipcRenderer.on('classroom:changed', listen); return () => ipcRenderer.removeListener('classroom:changed', listen); },
   onInkState: callback => { const listen = (_event, state) => callback(state); ipcRenderer.on('ink:state', listen); return () => ipcRenderer.removeListener('ink:state', listen); },
   onInkCommand: callback => { const listen = (_event, command) => callback(command); ipcRenderer.on('ink:command', listen); return () => ipcRenderer.removeListener('ink:command', listen); },
 });

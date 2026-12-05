@@ -4,6 +4,9 @@ import type { FormEvent } from 'react';
 import { Client, asRow, describe, list, str } from './client';
 import type { DesktopData, Row, Session } from './client';
 import { AppearanceControls } from './appearance';
+import { Icon } from './icons';
+
+const initials = (name: string) => (name || '师').replace(/\s+/g, '').slice(-2);
 
 const modes = [['password', '密码'], ['scan', 'APP 扫码'], ['link', '入口链接'], ['session', '业务会话'], ['recovery', '找回密码'], ['register', '注册']];
 export function Login({ client, onSession, onBack, desktop }: { client: Client; onSession: (s: Session) => void; onBack?: () => void; desktop?: DesktopData | null }) {
@@ -92,21 +95,36 @@ export function Login({ client, onSession, onBack, desktop }: { client: Client; 
   };
   const tabs = desktopClient ? [modes[1], modes[0], ...modes.slice(2)] : modes;
   return <main className={'login-screen' + (desktopClient ? ' desktop-login' : '')}>
-    <div className="login-brand"><div className="logo">5G</div><p className="eyebrow">教师工作台</p><h1>高效课堂</h1>{desktopClient ? <section className="saved-accounts" aria-label="历史登录"><h2>历史登录</h2>{saved.length > 0 && <p className="muted">点击账号直接登录</p>}{!saved.length && <p>还没有保存的账号。</p>}<ul className="tile-list">{saved.map(a => <li key={a.id} className="item"><button disabled={busy} title={'使用 ' + a.name + ' 登录'} onClick={() => void savedAction(a.id)}>{a.name}</button><button className="quiet" disabled={busy} aria-label={'移除 ' + a.name} onClick={() => void savedAction(a.id,true)}>移除</button></li>)}</ul></section> : <p>从备课、课中互动，到课后分析。</p>}<AppearanceControls compact /></div>
+    <div className="login-brand">
+      <div className="login-head"><div className="logo">5G</div><div><p className="eyebrow">{desktopClient ? 'TEACHER DESKTOP' : '教师工作台'}</p><h1>{desktopClient ? '高效课堂 · 大屏' : '高效课堂'}</h1></div></div>
+      {desktopClient ? <section className="saved-accounts" aria-label="历史登录">
+        <div className="between"><h2>本机已保存账号</h2>{saved.length > 0 && <span className="muted small">点击直接登录</span>}</div>
+        {!saved.length && <p className="empty">还没有保存的账号。扫码或登录后会保存在本机。</p>}
+        <ul className="saved-list">{saved.map(a => <li key={a.id} className="saved-card">
+          <button className="saved-enter" disabled={busy} title={'使用 ' + a.name + ' 登录'} onClick={() => void savedAction(a.id)}>
+            <span className="avatar">{initials(a.name)}</span>
+            <span className="saved-name"><b>{a.name}</b><small>点击进入工作台</small></span>
+            <span className="saved-go">进入</span>
+          </button>
+          <button className="quiet saved-remove" disabled={busy} aria-label={'移除 ' + a.name} onClick={() => void savedAction(a.id, true)}>移除</button>
+        </li>)}</ul>
+      </section> : <p className="muted">从备课、课中互动，到课后分析。</p>}
+      <AppearanceControls compact />
+    </div>
     <section className="panel login-panel"><h2>{onBack ? '添加账号' : '登录教师账号'}</h2>
       <div className="tabs" aria-label="登录方式">{tabs.map(([key, label]) => <button type="button" key={key} disabled={busy} className={key === mode ? 'selected' : ''} onClick={() => void choose(key)}>{label}</button>)}</div>
       <form key={mode} onSubmit={submit} className="stack">
         {mode === 'password' && <><label>手机号<input name="username" type="tel" autoComplete="username" required /></label><label>密码<input name="password" type="password" autoComplete="current-password" required /></label></>}
         {mode === 'link' && <label>教师端入口链接<input name="link" type="password" autoComplete="off" required /></label>}
         {mode === 'session' && <><label>教师 UID<input name="uid" required /></label><label>业务会话<input name="sessionid" type="password" autoComplete="off" required /></label></>}
-        {mode === 'scan' && <div className="scan">{scan && scan.expires > clock ? <><img alt="教师 APP 授权二维码" src={scan.image} width="240" height="240" onError={() => setMessage('二维码显示失败，请点击刷新。')} /><p>扫码后在教师 APP 确认 · {Math.max(0, Math.ceil((scan.expires - clock) / 1000))} 秒</p></> : <p>{scan ? '二维码已过期，请刷新。' : '使用教师 APP 扫码授权。'}</p>}</div>}
+        {mode === 'scan' && <div className="scan">{scan && scan.expires > clock ? <><img alt="教师 APP 授权二维码" src={scan.image} width="240" height="240" onError={() => setMessage('二维码显示失败，请点击刷新。')} /><div className="scan-info"><strong className="scan-timer">{Math.max(0, Math.ceil((scan.expires - clock) / 1000))} 秒</strong><p>打开教师 APP 扫一扫并确认授权，大屏会自动进入开课区。</p></div></> : <p className="empty">{scan ? '二维码已过期，请刷新。' : '使用教师 APP 扫码授权。'}</p>}</div>}
         {(mode === 'recovery' || mode === 'register') && <>
           {mode === 'register' && <><label>姓名<input name="name" maxLength={5} required /></label><label>学科与年级<select name="option" required><option value="">选择学科与年级</option>{registration.map(r => <option key={str(r.subjectId) + ':' + str(r.gradeId)} value={str(r.subjectId) + ':' + str(r.gradeId)}>{str(r.subjectName)} · {str(r.gradeName)}</option>)}</select></label></>}
           <label>手机号<input name="phone" type="tel" required /></label>
           <button type="submit" name="action" value="code" formNoValidate disabled={busy || remaining > 0}>{remaining ? '等待 ' + remaining + ' 秒' : '发送验证码'}</button>
           <label>短信验证码<input name="code" inputMode="numeric" required /></label><label>新密码<input name="password" type="password" autoComplete="new-password" minLength={6} maxLength={16} required /></label>
         </>}
-        <button className="primary" type="submit" name="action" value="submit" disabled={busy}>{busy ? '正在处理…' : mode === 'scan' ? scan ? '刷新二维码' : '生成二维码' : mode === 'recovery' ? '重置密码' : mode === 'register' ? '注册账号' : '登录'}</button>
+        <button className="primary" type="submit" name="action" value="submit" disabled={busy}><Icon name={mode === 'scan' ? 'sync' : 'play'} size={16} />{busy ? '正在处理…' : mode === 'scan' ? scan ? '刷新二维码' : '生成二维码' : mode === 'recovery' ? '重置密码' : mode === 'register' ? '注册账号' : '登录'}</button>
       </form>
       {message && <p role="status" className="message">{message}</p>}{onBack && <button onClick={onBack} className="quiet">返回工作台</button>}
     </section>
