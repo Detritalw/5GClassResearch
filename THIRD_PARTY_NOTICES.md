@@ -18,3 +18,13 @@
 ## ExcelJS
 
 历年学情使用 `exceljs` 4.4.0 在本地生成 XLSX。依赖许可（MIT）随 npm 包安装于 `node_modules/exceljs/LICENSE`。
+
+## Fluent UI System Icons
+
+网页端与验收台的界面图标来自 Microsoft Fluent UI System Icons：
+
+- `@fluentui/react-icons` 2.0.347（MIT），用于 `web/` 的 React 图标组件。
+- `@fluentui/svg-icons` 1.1.347（MIT），用于生成 `desktop/preview/index.html` 的内联静态 sprite。
+- 项目地址：<https://github.com/microsoft/fluentui-system-icons>。
+- 许可证：MIT，Copyright (c) Microsoft Corporation。
+- 图标颜色统一由 `currentColor` / `primaryFill` 继承，未写死色值；尺寸使用 Fluent 的定尺寸资产，不做跨尺寸缩放。

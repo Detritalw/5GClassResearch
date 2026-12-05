@@ -11,9 +11,11 @@
     "test": "node --test tests/*.test.js",
     "web:build": "tsc -p web/tsconfig.json && node web/build.js",
     "web:start": "node web/server.js",
-    "web": "npm run web:build && npm run web:start"
+    "web": "npm run web:build && npm run web:start",
+    "preview:icons": "node desktop/preview/build-icons.js"
   },
   "dependencies": {
+    "@fluentui/react-icons": "2.0.347",
     "ali-oss": "^6.23.0",
     "exceljs": "4.4.0",
     "jszip": "^3.10.2",
@@ -24,6 +26,7 @@
     "ws": "^8.23.1"
   },
   "devDependencies": {
+    "@fluentui/svg-icons": "1.1.347",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "acorn": "8.15.0",
