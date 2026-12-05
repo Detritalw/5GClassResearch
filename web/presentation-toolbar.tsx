@@ -166,6 +166,7 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
     },
     back: () => setDetail(null),
     start: (kind: ToolStartKind, file?: File | null) => {
+      setDetail(null);
       if (kind === 'photo') {
         if (!file) { setErr('请先选择 PNG 截图'); return; }
         void state('tool-start', new Blob([file], { type: 'image/png' }));
