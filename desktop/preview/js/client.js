@@ -290,7 +290,7 @@ window.CLIENT = (function () {
     const side = el('div', { class: 'col' });
     const gate = ENGINE.gateReason({ lesson: false });
     side.appendChild(el('div', { class: 'panel' }, [
-      el('h2', null, [icon('shield'), '写入门禁']),
+      el('h2', null, [icon('shield-20'), '写入门禁']),
       el('div', { class: 'note ' + (gate ? 'warn' : 'good') }, [icon(gate ? 'alert' : 'check'), el('span', { text: gate || '当前账号与班级满足真实写入门禁（授权测试账号 + 测试班）。' })]),
       el('p', { class: 'muted', style: { marginTop: '8px' }, text: '门禁模式：' + (S.env.gate === 'strict' ? '严格' : '宽松（仅演示）') + '。所有写入仍为本地模拟。' }),
     ]));
@@ -358,7 +358,7 @@ window.CLIENT = (function () {
     const rows = ENGINE.handoutRows();
     const wrap = el('div', { class: 'handout-grid' });
     const list = el('div', { class: 'panel' }, [
-      el('h2', null, [icon('book'), '全部讲义']),
+      el('h2', null, [icon('book-20'), '全部讲义']),
       el('p', { class: 'muted', style: { marginBottom: '9px' }, text: '按最近更新倒序；未知时间排末尾。缺时间的条目按稳定 object_id 从教学列表补齐。' }),
       el('div', { class: 'hlist' }, rows.map(h =>
         el('button', {
@@ -376,11 +376,11 @@ window.CLIENT = (function () {
     ]);
     const detail = el('div', { class: 'panel accent' });
     if (!S.handout) {
-      detail.appendChild(el('h2', null, [icon('doc'), '讲义详情']));
+      detail.appendChild(el('h2', null, [icon('doc-20'), '讲义详情']));
       detail.appendChild(el('p', { class: 'empty', text: '从左侧选择一份讲义，查看课件、原文件地址与题目。' }));
     } else {
       const h = S.handout;
-      detail.appendChild(el('h2', null, [icon('doc'), h.name]));
+      detail.appendChild(el('h2', null, [icon('doc-20'), h.name]));
       detail.appendChild(el('div', { class: 'row', style: { marginBottom: '10px' } }, [
         el('button', {
           class: 'btn primary', disabled: S.lesson.closed || S.lesson.sentHandout === h.id,
@@ -491,11 +491,11 @@ window.CLIENT = (function () {
 
   function analysisTab() {
     S.toolPanel = 'more'; T.more = 'analysis';
-    return el('div', { class: 'panel' }, [el('h2', null, [icon('chart'), '课堂分析']), TOOLS.render('more')]);
+    return el('div', { class: 'panel' }, [el('h2', null, [icon('chart-20'), '课堂分析']), TOOLS.render('more')]);
   }
   function permTab() {
     return el('div', { class: 'panel' }, [
-      el('h2', null, [icon('shield'), '课堂权限']),
+      el('h2', null, [icon('shield-20'), '课堂权限']),
       el('div', { class: 'col' }, S.lesson.permissions.map(p => el('div', { class: 'lesson-card' }, [
         el('span', { class: 'chip ' + (p.status === 1 ? 'li' : ''), text: 'id=' + p.id }),
         el('b', { text: { 10: '教学工具（教具）', 11: '吉仔助手与学生对话', 12: 'AI 助学授权状态' }[p.id] || '权限' }),
@@ -556,13 +556,13 @@ window.CLIENT = (function () {
       el('span', { class: 'pg', text: p.page + ' / ' + total }),
       el('button', { class: 'btn mini', onclick: () => page(-1), disabled: p.page <= 1 }, [icon('left')]),
       el('button', { class: 'btn mini', onclick: () => page(1), disabled: p.page >= total }, [icon('right')]),
-      el('button', { class: 'btn mini', onclick: toggleFullscreen }, [icon('max'), '全屏']),
+      el('button', { class: 'btn mini', onclick: toggleFullscreen }, [icon('max-20'), '全屏']),
       el('button', { class: 'btn mini ghost', onclick: () => ENGINE.closePresent() }, [icon('close'), '退出放映']),
     ]));
     const canvasBox = el('div', { class: 'stage-canvas' }, [
       el('canvas', { 'aria-label': '第 ' + p.page + ' 页' }),
-      el('button', { class: 'slide-nav prev', title: '上一页', onclick: () => page(-1) }, icon('left')),
-      el('button', { class: 'slide-nav next', title: '下一页', onclick: () => page(1) }, icon('right')),
+      el('button', { class: 'slide-nav prev', title: '上一页', onclick: () => page(-1) }, icon('left-32')),
+      el('button', { class: 'slide-nav next', title: '下一页', onclick: () => page(1) }, icon('right-32')),
     ]);
     root.appendChild(canvasBox);
     if (!S.env.net) root.appendChild(el('div', { class: 'note warn', style: { position: 'absolute', top: '52px', left: '12px', zIndex: 6 } }, [icon('wifioff'), el('span', { text: '断网中：正在放映本机已下载课件' })]));
@@ -609,10 +609,10 @@ window.CLIENT = (function () {
         acts.appendChild(el('button', {
           class: 'fb-btn' + (S.toolPanel === k ? ' on' : '') + (k === 'race' ? ' hot' : ''),
           onclick: () => choosePanel(k),
-        }, [icon(TOOLS.ICON[k]), TOOLS.LABEL[k], T.active && T.active.kind === k ? el('span', { class: 'live-dot' }) : null]));
+        }, [icon(TOOLS.ICON[k] + '-20'), TOOLS.LABEL[k], T.active && T.active.kind === k ? el('span', { class: 'live-dot' }) : null]));
       });
       acts.appendChild(el('span', { class: 'fb-sep' }));
-      acts.appendChild(el('button', { class: 'fb-btn' + (S.toolPanel === 'more' ? ' on' : ''), onclick: () => choosePanel('more') }, [icon('more'), '更多']));
+      acts.appendChild(el('button', { class: 'fb-btn' + (S.toolPanel === 'more' ? ' on' : ''), onclick: () => choosePanel('more') }, [icon('more-20'), '更多']));
     }
     const right = el('div', { class: 'fb-right' });
     if (!S.barCollapsed) {

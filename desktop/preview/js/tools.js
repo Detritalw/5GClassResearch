@@ -5,7 +5,7 @@ window.TOOLS = (function () {
   const { el, icon, esc, audio, toast, log, emit, clamp, mmss, avatarColor, rng } = FG;
   const S = ENGINE.S;
   const LABEL = { roll: '点名', race: '抢答', quick: '快速作答', photo: '拍照作答', score: '加减分', more: '更多' };
-  const ICON = { roll: 'hand', race: 'bolt', quick: 'pen', photo: 'camera', score: 'star', more: 'more' };
+  const ICON = { roll: 'hand', race: 'bolt', quick: 'clipboard-task', photo: 'camera', score: 'star', more: 'more' };
 
   const T = {
     active: null, results: null, poll: null, spin: null,
@@ -451,7 +451,7 @@ window.TOOLS = (function () {
   /* ---------------- 面板渲染 ---------------- */
   function head(kind, extra) {
     return el('div', { class: 'tool-head' }, [
-      el('div', { class: 'tool-title' }, [icon(ICON[kind] || 'grid'), LABEL[kind] || kind]),
+      el('div', { class: 'tool-title' }, [icon((ICON[kind] || 'grid') + '-20'), LABEL[kind] || kind]),
       extra || null,
     ]);
   }
@@ -522,7 +522,7 @@ window.TOOLS = (function () {
     }, DATA.quickQuestions.map(q => el('option', { value: q.id, selected: q.id === T.quick.q.id }, q.text.slice(0, 22) + '…')));
     box.appendChild(head('quick', el('div', { class: 'row' }, [el('label', { class: 'field', style: { minWidth: '210px' } }, [el('span', { text: '题目' }), sel]), startBtn('quick')])));
     const ab = activeBar('quick'); if (ab) box.appendChild(ab);
-    box.appendChild(el('div', { class: 'note info', style: { marginBottom: '10px' } }, [icon('pen'), el('span', { text: T.quick.q.text })]));
+    box.appendChild(el('div', { class: 'note info', style: { marginBottom: '10px' } }, [icon('clipboard-task'), el('span', { text: T.quick.q.text })]));
     const st = quickStats();
     box.appendChild(el('div', { class: 'optbars' }, T.quick.q.options.map((o, i) => {
       const c = st.counts[i], pct = st.done ? Math.round(c / st.done * 100) : 0;
@@ -625,10 +625,10 @@ window.TOOLS = (function () {
     const box = el('div');
     const items = [
       ['roster', '在线名册', 'users', true],
-      ['rank', '课堂排名', 'chart', true],
+      ['rank', '课堂排名', 'trophy', true],
       ['tools', '教学工具', 'grid', perm(10)],
       ['ai', '吉仔助手', 'spark', perm(11)],
-      ['analysis', '课堂分析', 'layers', true],
+      ['analysis', '课堂分析', 'chart', true],
       ['end', '下课', 'power', true],
     ];
     box.appendChild(el('div', { class: 'row', style: { marginBottom: '10px' } },
@@ -707,7 +707,7 @@ window.TOOLS = (function () {
       box.appendChild(el('div', { class: 'col', style: { alignItems: 'center', gap: '12px' } }, [
         el('div', { class: 'timerface', text: T.dice ? String(T.dice) : '—' }),
         el('div', { class: 'row' }, [
-          el('button', { class: 'btn hot', onclick: () => { T.dice = 1 + Math.floor(Math.random() * 6); audio.play('buzz'); emit('tool'); } }, [icon('dice'), '掷骰子']),
+          el('button', { class: 'btn hot', onclick: () => { T.dice = 1 + Math.floor(Math.random() * 6); audio.play('buzz'); emit('tool'); } }, [icon('board-games'), '掷骰子']),
           el('button', { class: 'btn', onclick: () => { const p = online(); const s = FG.pick(p.length ? p : students()); T.roll.picked = s; toast('抽中：' + s.name, 'ok'); emit('tool'); } }, '抽一名学生'),
           el('button', { class: 'btn ghost', onclick: () => { T.more = 'tools'; emit('tool'); } }, '返回教具'),
         ]),

@@ -194,11 +194,11 @@ window.LAB = (function () {
     const grid = el('div', { class: 'build-grid' });
     const left = el('div', { class: 'col' });
     left.appendChild(el('div', { class: 'panel' }, [
-      el('h2', null, [icon('settings'), '可复现步骤']),
+      el('h2', null, [icon('settings-20'), '可复现步骤']),
       el('div', { class: 'steps', id: 'buildSteps' }, DATA.buildSteps.map((s, i) => stepNode(s, i))),
     ]));
     left.appendChild(el('div', { class: 'panel' }, [
-      el('h2', null, [icon('alert'), '当前阻塞']),
+      el('h2', null, [icon('alert-20'), '当前阻塞']),
       el('div', { class: 'blockers' }, DATA.blockers.map(b => el('div', { class: 'blocker' }, [
         el('b', null, [icon('alert'), b.title]), el('div', { html: b.body }),
       ]))),
@@ -206,12 +206,12 @@ window.LAB = (function () {
     ]));
     const right = el('div', { class: 'col' });
     right.appendChild(el('div', { class: 'panel' }, [
-      el('h2', null, [icon('doc'), '构建输出（模拟）']),
+      el('h2', null, [icon('doc-20'), '构建输出（模拟）']),
       el('div', { class: 'console', id: 'buildConsole' }, B.lines.length ? B.lines.map(l => el('div', { class: 'l-' + l.k, text: l.t })) : [el('div', { class: 'l-dim', text: '尚未运行。点击「运行模拟构建」查看逐步产物检查。' })]),
     ]));
     const done = DATA.releaseChecks.filter(c => S.releaseDone[c.id]).length;
     right.appendChild(el('div', { class: 'panel' }, [
-      el('h2', null, [icon('check'), '发布检查清单 ', el('span', { class: 'muted', style: { marginLeft: 'auto', fontSize: '11px' }, text: done + '/' + DATA.releaseChecks.length })]),
+      el('h2', null, [icon('check-20'), '发布检查清单 ', el('span', { class: 'muted', style: { marginLeft: 'auto', fontSize: '11px' }, text: done + '/' + DATA.releaseChecks.length })]),
       el('div', { class: 'checklist' }, DATA.releaseChecks.map(c => el('div', {
         class: 'ck' + (S.releaseDone[c.id] ? ' done' : ''),
         onclick: () => { S.releaseDone[c.id] = !S.releaseDone[c.id]; store.set('releaseDone', S.releaseDone); audio.play('tap'); refreshBuild(); },

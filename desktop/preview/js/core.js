@@ -26,6 +26,10 @@ window.FG = (function () {
   const icon = (name, cls) => {
     const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     s.setAttribute('class', 'ic' + (cls ? ' ' + cls : ''));
+    const symbol = document.getElementById('i-' + name);
+    const size = Number((symbol?.getAttribute('viewBox') || '').split(/\s+/).pop()) || 20;
+    s.setAttribute('width', String(size));
+    s.setAttribute('height', String(size));
     const u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
     u.setAttribute('href', '#i-' + name);
     s.appendChild(u); return s;
@@ -126,11 +130,12 @@ window.FG = (function () {
 
   /* ---------- 模态 ---------- */
   let modalStack = [];
+  const modalIcons = { shield: 'shield-20', monitor: 'monitor-20', power: 'power', user: 'user-20', alert: 'alert-20', settings: 'settings-20' };
   function modal(opts) {
     return new Promise(resolve => {
       const root = $('#modalRoot');
       const box = el('div', { class: 'modal' + (opts.wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': opts.title || '确认' });
-      const head = el('header', null, [icon(opts.icon || 'alert'), el('h3', { text: opts.title || '请确认' })]);
+      const head = el('header', null, [icon(modalIcons[opts.icon] || 'alert-20'), el('h3', { text: opts.title || '请确认' })]);
       const closeBtn = el('button', { class: 'x', title: '关闭', 'aria-label': '关闭' }, icon('close'));
       head.appendChild(closeBtn);
       const body = el('div', { class: 'mbody' });

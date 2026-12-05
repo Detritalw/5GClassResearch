@@ -51,7 +51,7 @@ python3 -m http.server 8080
 # 浏览器打开 http://localhost:8080/
 ```
 
-任何静态服务器均可（`npx serve`、`caddy file-server` 等）。无需联网，无外部素材，音效由 WebAudio 合成。
+任何静态服务器均可（`npx serve`、`caddy file-server` 等）。无需联网；图标是从 `@fluentui/svg-icons`（MIT）生成并内联到 `index.html` 的静态资源，运行时没有外部素材请求；音效由 WebAudio 合成。重新生成图标使用 `npm run preview:icons`。
 
 ## 三个工作台
 
