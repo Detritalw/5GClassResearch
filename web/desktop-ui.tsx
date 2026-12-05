@@ -27,6 +27,7 @@ export type DesktopBridge = {
   setInkConfig: (config: { color?: string; width?: number; erasing?: boolean }) => Promise<void>;
   setInkPage: (page: number) => Promise<void>;
   requestInkState: () => Promise<InkStateMessage>;
+  raiseToolbar: () => Promise<void>;
   inkCommand: (command: InkCommandMessage) => Promise<void>;
   onInkState: (cb: (state: InkStateMessage) => void) => () => void;
   onInkCommand: (cb: (command: InkCommandMessage) => void) => () => void;

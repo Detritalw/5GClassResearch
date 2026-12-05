@@ -72,7 +72,7 @@ function ensureInk() {
   });
   restrict(ink);
   ink.setMenu(null);
-  ink.setAlwaysOnTop(true, 'floating');
+  ink.setAlwaysOnTop(true, 'screen-saver');
   ink.setIgnoreMouseEvents(true, { forward: true });
   ink.webContents.once('did-finish-load', sendInkState);
   ink.on('closed', () => { ink = null; });
@@ -89,7 +89,7 @@ function showInk(windowInfo) {
   const target = ensureInk();
   if (Number(windowInfo.page) > 0) inkPage = Number(windowInfo.page);
   target.setBounds(inkBounds(windowInfo, screen));
-  target.setAlwaysOnTop(true, 'floating');
+  target.setAlwaysOnTop(true, 'screen-saver');
   target.showInactive();
   target.setIgnoreMouseEvents(!inkOn, { forward: true });
   sendInkState();
@@ -222,6 +222,10 @@ app.whenReady().then(async () => {
     if (!Number.isSafeInteger(next) || next < 1) throw new Error('批注页码无效');
     inkPage = next;
     sendInkState();
+  });
+  ipcMain.handle('ink:raise',event => {
+    if (event.sender !== ink?.webContents) throw new Error('当前窗口不能调整浮条层级');
+    overlay?.moveTop();
   });
   ipcMain.handle('ink:command',(_event,command) => {
     requireTrusted(_event);

@@ -12,9 +12,10 @@ export type InkCanvasProps = {
   width: number;
   erasing: boolean;
   className?: string;
+  onStrokeStart?: () => void;
 };
 
-export function InkCanvas({ page, pages, setPages, active, color, width, erasing, className = '' }: InkCanvasProps) {
+export function InkCanvas({ page, pages, setPages, active, color, width, erasing, className = '', onStrokeStart }: InkCanvasProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef<number | null>(null);
   const latest = useRef({ pages, page, color, width, erasing });
@@ -76,6 +77,7 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
   const down = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (!active) return;
     event.preventDefault();
+    onStrokeStart?.();
     event.currentTarget.setPointerCapture(event.pointerId);
     const point = pointFrom(event);
     if (latest.current.erasing) { erase(point); return; }
