@@ -6,11 +6,12 @@ import type { ClassroomOption, DesktopPrefs, Session } from './client';
 import { InkCanvas } from './annotation';
 import type { InkPages, LocalInkState } from './ink-model';
 import { annotationColors, annotationWidths } from './toolbar-model';
+import { useInkSync } from './use-ink-sync';
 import { Icon } from './icons';
-export type LocalDeck = { name: string; bytes: number[] | Uint8Array | ArrayBuffer };
+export type LocalDeck = { name: string; bytes: number[] | Uint8Array | ArrayBuffer; key?: number };
 export type Download = { stage: string; name?: string; message?: string; received?: number; total?: number; open?: boolean };
 export type TrustInfo = { status: string; signed?: boolean; trusted?: boolean; subject?: string; thumbprint?: string; notAfter?: string; message?: string; installed?: boolean; removed?: boolean };
-export type InkStateMessage = { page?: number; active?: boolean; color?: string; width?: number; erasing?: boolean };
+export type InkStateMessage = { page?: number; active?: boolean; color?: string; width?: number; erasing?: boolean; key?: number };
 export type InkCommandMessage = { type: 'clear' | 'undo'; page?: number };
 export type DesktopBridge = {
   saveCourseware: (data: { handout: number; key: number }) => Promise<Partial<LocalDeck>>;
@@ -132,7 +133,7 @@ export function useDesktopCourseware() {
   useEffect(() => bridge?.onProgress(setProgress), [bridge]);
   const open = async (handout: number, key: number) => {
     if (!bridge) return;
-    try { const r = await bridge.saveCourseware({ handout, key }); if (r.bytes && r.name) setDeck({bytes:r.bytes,name:r.name}); }
+    try { const r = await bridge.saveCourseware({ handout, key }); if (r.bytes && r.name) setDeck({bytes:r.bytes,name:r.name,key:r.key}); }
     catch (e) { setProgress({ stage:'error',message:describe(e) }); }
   };
   const internal = async () => {
@@ -147,7 +148,7 @@ export function DownloadProgress({ progress, onCancel, onInternal }: { progress:
   return <div className="message" role="status"><strong>{progress.name || '课件'}</strong>{stage === 'downloading' ? <div className="actions">{total ? <progress max={total} value={received} /> : <progress />}<span>{total ? Math.round(received * 100 / total) + '% · ' : ''}{(received/1048576).toFixed(1)} MB</span><button onClick={onCancel}>取消下载</button></div> : <p>{progress.message || (stage === 'downloaded' ? '下载完成，正在打开…' : '')}</p>}{['office','ready'].includes(stage) && <button onClick={onInternal}>改用应用内放映</button>}</div>;
 }
 
-export function LocalSlides({ deck, close, renderToolbar }: { deck: LocalDeck; close: () => void; renderToolbar: (ink: LocalInkState) => React.ReactNode }) {
+export function LocalSlides({ deck, close, client, materialKey, writable = false, renderToolbar }: { deck: LocalDeck; close: () => void; client?: Client; materialKey?: number; writable?: boolean; renderToolbar: (ink: LocalInkState) => React.ReactNode }) {
   const [page, setPage] = useState(1), [total, setTotal] = useState(0), [err, setErr] = useState('');
   const [inkActive, setInkActive] = useState(false);
   const [inkColor, setInkColor] = useState<string>(annotationColors[0]);
@@ -157,9 +158,11 @@ export function LocalSlides({ deck, close, renderToolbar }: { deck: LocalDeck; c
   const canvas = useRef<HTMLCanvasElement>(null), frame = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({w:1,h:1});
   const [doc, setDoc] = useState<import('pdfjs-dist').PDFDocumentProxy | null>(null);
+  const key = deck.key ?? materialKey;
+  const sync = useInkSync({ client: client || null, materialKey: key, page, pages: inkPages, setPages: setInkPages });
   const localInk: LocalInkState = {
-    page, active: inkActive, color: inkColor, width: inkWidth, erasing: inkErasing, pages: inkPages,
-    setActive: setInkActive, setColor: setInkColor, setWidth: setInkWidth, setErasing: setInkErasing, setPages: setInkPages,
+    page, active: inkActive, color: inkColor, width: inkWidth, erasing: inkErasing, autoSave: Boolean(client && key && writable), pages: inkPages,
+    setActive: setInkActive, setColor: setInkColor, setWidth: setInkWidth, setErasing: setInkErasing, setPages: sync.update,
   };
   useEffect(() => {
     setPage(1); setErr(''); setInkActive(false); setInkErasing(false); setInkPages({});
@@ -216,7 +219,7 @@ export function LocalSlides({ deck, close, renderToolbar }: { deck: LocalDeck; c
     </div>
     <div ref={frame} className="slide-canvas">{err ? <p role="alert">{err}</p> : <>
       <canvas ref={canvas} aria-label={'第 '+page+' 页'} />
-      <InkCanvas page={page} pages={inkPages} setPages={setInkPages} active={inkActive} color={inkColor} width={inkWidth} erasing={inkErasing} />
+      <InkCanvas page={page} pages={inkPages} setPages={sync.update} active={inkActive} color={inkColor} width={inkWidth} erasing={inkErasing} />
     </>}</div>
     <button className="local-edge prev" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))} aria-label="上一页" title="上一页"><Icon name="up" /></button>
     <button className="local-edge next" disabled={page >= total} onClick={() => setPage(p => Math.min(total || 1, p + 1))} aria-label="下一页" title="下一页"><Icon name="down" /></button>

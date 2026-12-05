@@ -145,7 +145,7 @@ export function ClassroomView({ client, initial, defaults, classes, onRefresh, o
       {(tab === 'tasks' || tab === 'exams' || tab === 'permissions') && <section className="panel"><h2>{tabs.find(t => t[0] === tab)?.[1]}</h2><ul className="tile-list">{lesson[tab].map((r,i) => <li className="item" key={i}>{field(r,'name','title')}<span>{tab === 'permissions' ? Number(r.status) === 1 ? '已授权' : '未授权' : str(r.status)}</span></li>)}</ul>{!lesson[tab].length && <p className="empty">暂无内容</p>}</section>}
       {tab === 'analysis' && <section className="panel"><div className="between"><h2>课堂分析</h2><button className="primary" disabled={busy || !writable} onClick={() => void call<{ lesson: Lesson; analysis: unknown }>('analysis', {}, '确认生成课堂分析？', '分析请求已处理。').then(r => { if (r) setLesson(r.lesson); })}>生成分析</button></div>{lesson.analysis ? <><AnalysisMini value={lesson.analysis} /><details className="hint"><summary>原始数据</summary><Data data={lesson.analysis} /></details></> : <p className="empty">还没有课堂分析。</p>}</section>}
     </>}
-    {desktop.deck && <LocalSlides deck={desktop.deck} close={desktop.close} renderToolbar={ink => <PresentationToolbar client={client} localInk={ink}/>}/>}
+    {desktop.deck && <LocalSlides deck={desktop.deck} close={desktop.close} client={client} materialKey={desktop.deck.key} writable={Boolean(writable)} renderToolbar={ink => <PresentationToolbar client={client} localInk={ink}/>}/>}
   </>;
 }
 

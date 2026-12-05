@@ -3,6 +3,7 @@
 const { ApiError } = require('../api');
 const { uploadPhotoPng } = require('../oss-upload');
 const { parseSafeExternalUrl } = require('../safe-url');
+const { mergeDrawData } = require('./draw-merge');
 
 const day = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const id = value => {
@@ -12,6 +13,15 @@ const id = value => {
 };
 const items = value => Array.isArray(value) ? value : [];
 const safeLink = value => parseSafeExternalUrl(value)?.toString() || '';
+
+function drawContext(a, key) {
+  const material = a.materials?.find(item => Number(item.key) === Number(key));
+  if (!material?.id) throw new ApiError('课件缺少批注标识');
+  if (!a.handoutPublic?.id) throw new ApiError('请先打开课堂讲义');
+  const classId = Number(a.features.classroomContext?.classId);
+  if (!Number.isSafeInteger(classId) || classId <= 0) throw new ApiError('课堂班级信息不可用');
+  return { classId, objectId: a.handoutPublic.id, materialId: material.id, key: material.key };
+}
 
 function courseware(value) {
   const preview = safeLink(value);
@@ -116,6 +126,23 @@ const classroom = {
     const m = a.materials?.find(item => item.key === b.key);
     if (!m?.id || Number(b.objectId) !== a.handoutPublic?.id) throw new ApiError('课件缺少批注标识');
     return a.features.loadClassroomDraw({ classId: a.features.classroomContext?.classId, objectId: a.handoutPublic.id, materialId: m.id });
+  } },
+  'draw-state': { async run(a, b) {
+    live(a);
+    const context = drawContext(a, b.key);
+    const draw = await a.features.readClassroomDraw(context);
+    return { key: context.key, draw_data: draw?.draw_data && typeof draw.draw_data === 'object' ? draw.draw_data : {} };
+  } },
+  'draw-save': { write: true, lock: 'draw', allowStaleRevision: true, async run(a, b) {
+    live(a, true);
+    const context = drawContext(a, b.key);
+    if (!b.base || typeof b.base !== 'object' || Array.isArray(b.base) || !b.draw_data || typeof b.draw_data !== 'object' || Array.isArray(b.draw_data)) throw new ApiError('批注保存数据不完整');
+    const current = await a.features.readClassroomDraw(context);
+    const currentData = current?.draw_data && typeof current.draw_data === 'object' ? current.draw_data : {};
+    const merged = mergeDrawData(b.base, b.draw_data, currentData);
+    await a.features.saveClassroomDraw({ ...context, drawData: merged });
+    a.features.classroomLive.draw = { ...(current && typeof current === 'object' ? current : {}), draw_data: merged };
+    return { draw_data: merged };
   } },
   send: { write: true, async run(a, b) {
     const lessonId = live(a, true), next = id(b.objectId);

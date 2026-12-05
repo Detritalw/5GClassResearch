@@ -9,6 +9,7 @@ export type ToolStartKind = 'roll' | 'race' | 'quick' | 'photo';
 export type BubbleDetail = { kind: 'rank' | 'roster' | 'tools' | 'analysis' | 'correction'; value: unknown } | null;
 export type InkControls = {
   active: boolean; color: string; width: number; erasing: boolean; page: number;
+  autoSave?: boolean;
   setActive: (value: boolean) => void;
   setColor: (value: string) => void;
   setWidth: (value: number) => void;
@@ -269,7 +270,7 @@ function InkPanel({ ink }: { ink: InkControls }) {
     <div className="ink-colors" aria-label="画笔颜色">{annotationColors.map(color => <button key={color} className={'ink-color' + (ink.color === color ? ' on' : '')} style={{ background: color }} aria-label={'颜色 ' + color} onClick={() => { ink.setColor(color); ink.setErasing(false); ink.setActive(true); }} />)}</div>
     <div className="ink-widths" aria-label="画笔粗细">{annotationWidths.map(width => <button key={width} className={'ink-width' + (ink.width === width ? ' on' : '')} onClick={() => { ink.setWidth(width); if (!ink.active) ink.setActive(true); }}><i style={{ width: width * 2, height: width }} /></button>)}</div>
     {ink.setPage && <div className="ink-page"><button className="ink-page-btn" onClick={() => ink.setPage?.(Math.max(1, ink.page - 1))} aria-label="上一页批注"><Icon name="left" /></button><span>第 {ink.page || 1} 页</span><button className="ink-page-btn" onClick={() => ink.setPage?.((ink.page || 1) + 1)} aria-label="下一页批注"><Icon name="right" /></button><small>页码不同步时可手动切换</small></div>}
-    <p className="bubble-muted">{ink.setPage ? '板书只保存在本机，不写入学校系统。' : '第 ' + (ink.page || 1) + ' 页 · 板书只保存在本机，不写入学校系统。'}</p>
+    <p className="bubble-muted">{ink.autoSave ? (ink.setPage ? '批注会自动保存到课堂（学校端固定笔宽）。' : '第 ' + (ink.page || 1) + ' 页 · 批注会自动保存到课堂（学校端固定笔宽）。') : (ink.setPage ? '板书只保存在本机，不写入学校系统。' : '第 ' + (ink.page || 1) + ' 页 · 板书只保存在本机，不写入学校系统。')}</p>
   </div>;
 }
 

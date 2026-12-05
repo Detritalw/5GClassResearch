@@ -75,7 +75,7 @@ function restrict(win) {
 function external(raw) {
   try { const url = new URL(raw); if (['https:','http:'].includes(url.protocol) && url.origin !== origin && !url.username && !url.password) void shell.openExternal(url.href).catch(() => {}); } catch {}
 }
-const inkState = () => ({ page: inkPage, active: inkOn, ...inkSettings });
+const inkState = () => ({ page: inkPage, active: inkOn, key: Number(latest?.key) || 0, ...inkSettings });
 function sendInkState() {
   if (!ink || ink.isDestroyed()) return;
   ink.webContents.send('ink:state', inkState());
@@ -101,6 +101,7 @@ function showInk(windowInfo) {
   if (!windowInfo || !windowInfo.active) {
     inkOn = false;
     if (ink && !ink.isDestroyed()) ink.hide();
+    sendInkState();
     return;
   }
   if (!inkOn && !ink) return;
@@ -228,7 +229,7 @@ async function openInternal() {
   clearMonitor();
   const bytes = await internalPdf(latest);
   emit({stage:'internal',name:latest.name,message:'可在应用内全屏放映。',open:true});
-  return { name:latest.name, bytes };
+  return { name:latest.name, bytes, key:latest.key };
 }
 async function requestSession() {
   const response = await root.webContents.session.fetch(origin + '/api/session', { credentials:'include', headers:{ 'X-Fiveg-Desktop': token } });
@@ -357,11 +358,11 @@ app.whenReady().then(async () => {
       const state = await requestSession();
       if (state.lesson.handout?.id !== object || !state.lesson.handout.materials.some(m => m.key === key && m.downloadable)) throw new Error('课件已改变，请重新选择');
       const response = await local.fetch(origin + '/api/courseware/' + object + '/' + key, { signal:abort.signal, credentials:'include', headers:{'X-Fiveg-Desktop':token} });
-      latest = { ...await saveCourseware({ response, directory:cache, signal:abort.signal, progress:emit, owner:state.account.id }), account:state.account.id };
+      latest = { ...await saveCourseware({ response, directory:cache, signal:abort.signal, progress:emit, owner:state.account.id }), key, account:state.account.id };
       if ((await requestSession()).account.id !== latest.account) throw new Error('课堂账号已变化');
       await verifyCoursewareOwner(latest, state.account.id);
-      try { return await openAsset(latest, state.desktop.prefs?.office); }
-      catch (error) { emit({stage:'ready',name:latest.name,message:error.message}); return { name:latest.name }; }
+      try { return { ...await openAsset(latest, state.desktop.prefs?.office), key }; }
+      catch (error) { emit({stage:'ready',name:latest.name,message:error.message}); return { name:latest.name, key }; }
     } catch (error) { emit({stage:abort.signal.aborted ? 'cancelled' : 'error', message:abort.signal.aborted ? '下载已取消' : error.message}); return {error:true}; }
     finally { if (activeJob === abort) activeJob = null; }
   });

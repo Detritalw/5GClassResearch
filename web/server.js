@@ -325,7 +325,8 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
         if (action.write && req.method === 'POST') {
           confirm(req, input);
           const staleAllowed = action.allowStale && input?.force === true;
-          if (!staleAllowed && Number(req.headers['x-classroom-revision']) !== a.revision) throw fail(409, '页面状态已变化，请核对后重新操作');
+          const staleRevision = action.allowStaleRevision === true;
+          if (!staleAllowed && !staleRevision && Number(req.headers['x-classroom-revision']) !== a.revision) throw fail(409, '页面状态已变化，请核对后重新操作');
           const key = action.lock || (area === 'classroom' ? 'classroom' : name);
           if (!staleAllowed && a.uncertain.has(key)) throw fail(409, '上次写入结果未知，请先核对实际状态');
           a.revision++;

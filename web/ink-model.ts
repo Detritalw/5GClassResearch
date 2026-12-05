@@ -1,5 +1,5 @@
 export type InkPoint = { x: number; y: number };
-export type InkStroke = { id: number; color: string; width: number; points: InkPoint[] };
+export type InkStroke = { id: number; color: string; width: number; points: InkPoint[]; raw?: unknown };
 export type InkPages = Record<number, InkStroke[]>;
 export type LocalInkState = {
   page: number;
@@ -7,6 +7,7 @@ export type LocalInkState = {
   color: string;
   width: number;
   erasing: boolean;
+  autoSave?: boolean;
   pages: InkPages;
   setActive: (value: boolean) => void;
   setColor: (value: string) => void;

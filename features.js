@@ -1150,15 +1150,25 @@ class FeatureStore {
     return data;
   }
 
+  async readClassroomDraw({ classId, objectId, materialId }) {
+    const params = { class_id: String(classId), object_id: String(objectId), object_type: '3', material_type: 2, material_id: String(materialId) };
+    return this.client.request('/tea/test/draw/get/', { body: params });
+  }
+
   async loadClassroomDraw({ classId, objectId, materialId }) {
     const params = { class_id: String(classId), object_id: String(objectId), object_type: '3', material_type: 2, material_id: String(materialId) };
     const [students, draw] = await Promise.all([
       this.client.request('/tea/test/draw/get_stu_list/', { body: params }),
-      this.client.request('/tea/test/draw/get/', { body: params }),
+      this.readClassroomDraw({ classId, objectId, materialId }),
     ]);
     this.classroomLive.drawStudents = Array.isArray(students) ? students : [];
     this.classroomLive.draw = draw && typeof draw === 'object' ? draw : null;
     return this.classroomLive.draw;
+  }
+
+  async saveClassroomDraw({ classId, objectId, materialId, drawData }) {
+    const params = { class_id: String(classId), object_id: String(objectId), object_type: '3', material_type: 2, material_id: String(materialId), draw_data: drawData };
+    return this.client.request('/tea/test/draw/save/', { body: params, writeIntent: true });
   }
 
   async getPreviewToken(filePath, fileName) {

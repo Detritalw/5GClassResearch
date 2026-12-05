@@ -28,6 +28,7 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
   const [inkWidth, setInkWidth] = useState<number>(annotationWidths[1]);
   const [inkErasing, setInkErasing] = useState(false);
   const [inkPage, setInkPage] = useState(1);
+  const [inkKey, setInkKey] = useState(0);
   const current = useRef<Lesson | null>(null);
   const set = (value: Lesson | null) => { current.current = value; setLesson(value); };
 
@@ -55,8 +56,9 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
 
   useEffect(() => {
     if (!separate) return;
-    const apply = (state: { page?: number; active?: boolean; color?: string; width?: number; erasing?: boolean }) => {
+    const apply = (state: { page?: number; active?: boolean; color?: string; width?: number; erasing?: boolean; key?: number }) => {
       if (state.page && state.page > 0) setInkPage(state.page);
+      if (state.key && state.key > 0) setInkKey(state.key);
       if (typeof state.active === 'boolean') setInkOn(state.active);
       if (state.color) setInkColor(state.color);
       if (state.width) setInkWidth(state.width);
@@ -122,6 +124,7 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
     color: localInk.color,
     width: localInk.width,
     erasing: localInk.erasing,
+    autoSave: Boolean(localInk.autoSave),
     setActive: localInk.setActive,
     setColor: localInk.setColor,
     setWidth: localInk.setWidth,
@@ -134,6 +137,7 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
     color: inkColor,
     width: inkWidth,
     erasing: inkErasing,
+    autoSave: inkKey > 0 && Boolean(lesson?.writable),
     setActive: value => { setInkOn(value); quiet(bridge()?.setInkMode(value)); },
     setColor: value => {
       setInkColor(value);
