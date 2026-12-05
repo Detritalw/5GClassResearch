@@ -114,6 +114,10 @@ function CorrectionStats({ value }: { value: unknown }) {
   </div>;
 }
 
+const ipcMessage = (error: unknown) => error instanceof Error
+    ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+    : '无法读取图片';
+
 function PhotoPanel({ active, busy, detail, handlers }: { active: Tool | null; busy: boolean; detail: BubbleDetail; handlers: BubbleHandlers }) {
   const [file, setFile] = useState<File | null>(null);
   const [pickErr, setPickErr] = useState('');
@@ -126,7 +130,7 @@ function PhotoPanel({ active, busy, detail, handlers }: { active: Tool | null; b
         const picked = await handlers.choosePhoto();
         if (picked) setFile(picked);
       } catch (error) {
-        setPickErr(error instanceof Error ? error.message : '无法读取图片');
+        setPickErr(ipcMessage(error));
       }
       return;
     }
