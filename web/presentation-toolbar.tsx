@@ -13,6 +13,7 @@ const buttons: ToolKey[] = ['roll', 'race', 'quick', 'photo', 'score', 'ink', 'm
 const writes = new Set(['tool-start', 'tool-end', 'score', 'correction', 'assistant', 'analysis', 'end']);
 const bridge = () => window.fivegDesktop;
 const quiet = (promise: Promise<unknown> | undefined) => { void promise?.catch(() => undefined); };
+const hasPhotoBridge = () => typeof window !== 'undefined' && Boolean(window.fivegDesktop?.choosePhoto);
 
 export function PresentationToolbar({ client, separate = false, localInk }: { client: Client; separate?: boolean; localInk?: LocalInkState }) {
   const [panel, setPanel] = useState<ToolKey | null>(null);
@@ -172,8 +173,8 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
       }
       void state('tool-start', { kind });
     },
-    choosePhoto: separate ? async () => {
-      const picked = await bridge()?.choosePhoto();
+    choosePhoto: separate && hasPhotoBridge() ? async () => {
+      const picked = await bridge()?.choosePhoto?.();
       if (!picked) return null;
       const bytes = new Uint8Array(picked.bytes.byteLength);
       bytes.set(picked.bytes);
