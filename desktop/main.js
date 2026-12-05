@@ -2,7 +2,7 @@
 'use strict';
 const { app, BrowserWindow, dialog, ipcMain, safeStorage, screen, shell, session } = require('electron');
 const { randomUUID } = require('node:crypto');
-const { join } = require('node:path');
+const { basename, join } = require('node:path');
 const { mkdir, rm, readFile } = require('node:fs/promises');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
@@ -11,6 +11,7 @@ const { preferences } = require('./preferences');
 const { saveCourseware, verifyCoursewareOwner } = require('./courseware');
 const { openNative, monitorOffice, internalPdf } = require('./office');
 const { toolbarBounds, inkBounds } = require('./toolbar-layout');
+const { validatePhoto } = require('./photo');
 const trust = require('./trust');
 const dir = __dirname;
 const token = randomUUID();
@@ -233,6 +234,18 @@ app.whenReady().then(async () => {
     if (!['clear', 'undo'].includes(command?.type)) throw new Error('未知批注操作');
     const page = Number(command?.page) > 0 ? Number(command.page) : inkPage;
     if (ink && !ink.isDestroyed()) ink.webContents.send('ink:command', { type: command.type, page });
+  });
+  ipcMain.handle('photo:choose', async event => {
+    requireTrusted(event);
+    if (event.sender !== overlay?.webContents) throw new Error('请在放映浮条中选择题目截图');
+    const result = await dialog.showOpenDialog(root && !root.isDestroyed() ? root : undefined, {
+      title: '选择题目截图',
+      filters: [{ name: 'PNG 图片', extensions: ['png'] }],
+      properties: ['openFile'],
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    const bytes = validatePhoto(await readFile(result.filePaths[0]));
+    return { name: basename(result.filePaths[0]), bytes };
   });
   ipcMain.handle('classroom:reset',async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('不能从此窗口重置课堂'); await resetClassroom(); });
   ipcMain.handle('courseware:cancel',event => { requireTrusted(event); if (event.sender === root.webContents) activeJob?.abort(); });

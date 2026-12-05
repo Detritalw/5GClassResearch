@@ -21,9 +21,14 @@ test('toolbar stays inside 1080p, 4K and scaled displays without covering the sl
     assert.ok(compact.y >= height / scale / 2, 'compact toolbar starts below the slide midpoint');
     const details = toolbarBounds(slide, screenAt(width / scale, height / scale, scale), { detailsOpen:true });
     assert.ok(details.height <= 340);
+    assert.ok(details.width <= width / scale - 24);
+    assert.equal(details.width, 780, 'expanded toolbar only needs the bubble width');
     assert.ok(details.y + details.height <= height / scale);
     assert.ok(details.height >= compact.height);
     assert.ok(details.y >= height / scale / 2, 'details start below the slide midpoint');
+    const collapsed = toolbarBounds(slide, screenAt(width / scale, height / scale, scale), { collapsed:true });
+    assert.equal(collapsed.width, 96, 'collapsed toolbar only covers the expand button');
+    assert.equal(collapsed.height, 74);
   }
 });
 

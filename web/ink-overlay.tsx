@@ -37,7 +37,7 @@ export function InkOverlay() {
       color={state.color || '#e23b3b'}
       width={Number(state.width) || 5}
       erasing={Boolean(state.erasing)}
-      onStrokeStart={() => void window.fivegDesktop?.raiseToolbar()}
+      onStrokeStart={() => { const bridge = window.fivegDesktop; if (bridge) void bridge.raiseToolbar().catch(() => undefined); }}
     />
   </div>;
 }

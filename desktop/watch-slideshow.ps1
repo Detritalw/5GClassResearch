@@ -27,27 +27,41 @@ public static class ClassroomWindows {
 }
 '@
 [void][ClassroomWindows]::SetThreadDpiAwarenessContext([IntPtr](-4))
-function Get-SlidePage {
-  foreach ($prog in @('PowerPoint.Application','Kwpp.Application','KWPP.Application','WPP.Application')) {
+$script:officeCache = @{}
+function Get-OfficeApp([string]$app) {
+  if ($script:officeCache.ContainsKey($app)) { return $script:officeCache[$app] }
+  $progs = if ($app -match 'POWERPNT') { @('PowerPoint.Application') } else { @('Kwpp.Application','KWPP.Application','WPP.Application') }
+  foreach ($prog in $progs) {
     try {
       $office = [Runtime.InteropServices.Marshal]::GetActiveObject($prog)
-      try {
-        $windows = $office.SlideShowWindows
-        if ($windows -and $windows.Count -gt 0) {
-          $position = [int]$windows.Item(1).View.CurrentShowPosition
-          if ($position -gt 0) { return $position }
-        }
-      } catch {}
-      try {
-        $presentations = $office.Presentations
-        if ($presentations -and $presentations.Count -gt 0 -and $presentations.Item(1).SlideShowWindow) {
-          $position = [int]$presentations.Item(1).SlideShowWindow.View.CurrentShowPosition
-          if ($position -gt 0) { return $position }
-        }
-      } catch {}
+      if ($office) { $script:officeCache[$app] = $office; return $office }
     } catch {}
   }
-  return 0
+  return $null
+}
+function Get-SlidePage([string]$app) {
+  $office = Get-OfficeApp $app
+  if (!$office) { return 0 }
+  try {
+    try {
+      $windows = $office.SlideShowWindows
+      if ($windows -and $windows.Count -gt 0) {
+        $position = [int]$windows.Item(1).View.CurrentShowPosition
+        if ($position -gt 0) { return $position }
+      }
+    } catch {}
+    try {
+      $presentations = $office.Presentations
+      if ($presentations -and $presentations.Count -gt 0 -and $presentations.Item(1).SlideShowWindow) {
+        $position = [int]$presentations.Item(1).SlideShowWindow.View.CurrentShowPosition
+        if ($position -gt 0) { return $position }
+      }
+    } catch {}
+    return 0
+  } catch {
+    $script:officeCache.Remove($app)
+    return 0
+  }
 }
 $deck = $env:FIVEG_DECK
 $owner = [IntPtr]([long]$env:FIVEG_OWNER)

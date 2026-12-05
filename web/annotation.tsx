@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import { appendPoint, eraseStrokes, normalizePoint, pageStrokes, setPageStrokes } from './ink-model';
+import { eraseStrokes, normalizePoint, pageStrokes, setPageStrokes, shouldAppend } from './ink-model';
 import type { InkPoint, InkPages, InkStroke } from './ink-model';
 
 export type InkCanvasProps = {
@@ -20,6 +20,9 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
   const drawing = useRef<number | null>(null);
   const latest = useRef({ pages, page, color, width, erasing });
   latest.current = { pages, page, color, width, erasing };
+  const working = useRef<InkPages | null>(null);
+  const lastPoint = useRef<InkPoint | null>(null);
+  const surface = useRef<{ ctx: CanvasRenderingContext2D; rect: DOMRect } | null>(null);
 
   const redraw = () => {
     const element = canvas.current;
@@ -38,15 +41,21 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
     context.clearRect(0, 0, rect.width, rect.height);
     for (const stroke of pageStrokes(latest.current.pages, latest.current.page)) {
       if (!stroke.points.length) continue;
+      const [first, ...rest] = stroke.points;
+      if (!rest.length) {
+        context.beginPath();
+        context.fillStyle = stroke.color;
+        context.arc(first.x * rect.width, first.y * rect.height, Math.max(1, stroke.width / 2), 0, Math.PI * 2);
+        context.fill();
+        continue;
+      }
       context.beginPath();
       context.lineCap = 'round';
       context.lineJoin = 'round';
       context.strokeStyle = stroke.color;
       context.lineWidth = stroke.width;
-      const [first, ...rest] = stroke.points;
       context.moveTo(first.x * rect.width, first.y * rect.height);
       for (const point of rest) context.lineTo(point.x * rect.width, point.y * rect.height);
-      if (!rest.length) context.lineTo(first.x * rect.width + 0.1, first.y * rect.height + 0.1);
       context.stroke();
     }
   };
@@ -67,11 +76,54 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
     return normalizePoint(event.clientX, event.clientY, rect);
   };
 
+  const beginSurface = () => {
+    const element = canvas.current;
+    if (!element) return null;
+    const rect = element.getBoundingClientRect();
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    const pixelWidth = Math.max(1, Math.round(rect.width * ratio));
+    const pixelHeight = Math.max(1, Math.round(rect.height * ratio));
+    if (element.width !== pixelWidth || element.height !== pixelHeight) {
+      element.width = pixelWidth;
+      element.height = pixelHeight;
+      redraw();
+    }
+    const context = element.getContext('2d');
+    if (!context) return null;
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    return { ctx: context, rect };
+  };
+
+  const segment = (from: InkPoint, to: InkPoint, stroke: InkStroke) => {
+    const state = surface.current;
+    if (!state) return;
+    state.ctx.beginPath();
+    state.ctx.lineCap = 'round';
+    state.ctx.lineJoin = 'round';
+    state.ctx.strokeStyle = stroke.color;
+    state.ctx.lineWidth = stroke.width;
+    state.ctx.moveTo(from.x * state.rect.width, from.y * state.rect.height);
+    state.ctx.lineTo(to.x * state.rect.width, to.y * state.rect.height);
+    state.ctx.stroke();
+  };
+
+  const dot = (point: InkPoint, stroke: InkStroke) => {
+    const state = surface.current;
+    if (!state) return;
+    state.ctx.beginPath();
+    state.ctx.fillStyle = stroke.color;
+    state.ctx.arc(point.x * state.rect.width, point.y * state.rect.height, Math.max(1, stroke.width / 2), 0, Math.PI * 2);
+    state.ctx.fill();
+  };
+
   const erase = (point: InkPoint) => {
     const state = latest.current;
     const strokes = pageStrokes(state.pages, state.page);
     const next = eraseStrokes(strokes, point);
-    if (next.length !== strokes.length) setPages(setPageStrokes(state.pages, state.page, next));
+    if (next.length !== strokes.length) {
+      working.current = null;
+      setPages(setPageStrokes(state.pages, state.page, next));
+    }
   };
 
   const down = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -79,30 +131,46 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
     event.preventDefault();
     onStrokeStart?.();
     event.currentTarget.setPointerCapture(event.pointerId);
+    surface.current = beginSurface();
     const point = pointFrom(event);
-    if (latest.current.erasing) { erase(point); return; }
+    const state = latest.current;
+    if (state.erasing) { erase(point); return; }
     const stroke: InkStroke = {
       id: Date.now() + Math.floor(Math.random() * 1000),
-      color: latest.current.color,
-      width: latest.current.width,
+      color: state.color,
+      width: state.width,
       points: [point],
     };
     drawing.current = stroke.id;
-    setPages(setPageStrokes(latest.current.pages, latest.current.page, [...pageStrokes(latest.current.pages, latest.current.page), stroke]));
+    lastPoint.current = point;
+    working.current = setPageStrokes(state.pages, state.page, [...pageStrokes(state.pages, state.page), stroke]);
+    dot(point, stroke);
   };
 
   const move = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (!active) return;
     const point = pointFrom(event);
-    if (latest.current.erasing) { if (event.buttons) erase(point); return; }
-    if (drawing.current == null) return;
+    const state = latest.current;
+    if (state.erasing) { if (event.buttons) erase(point); return; }
+    if (drawing.current == null || !working.current) return;
+    const strokes = pageStrokes(working.current, state.page);
+    const stroke = strokes.find(item => item.id === drawing.current);
+    if (!stroke || !shouldAppend(stroke, point)) return;
     event.preventDefault();
-    setPages(setPageStrokes(latest.current.pages, latest.current.page, appendPoint(pageStrokes(latest.current.pages, latest.current.page), drawing.current, point)));
+    const previous = lastPoint.current || stroke.points[stroke.points.length - 1];
+    stroke.points.push(point);
+    lastPoint.current = point;
+    segment(previous, point, stroke);
   };
 
   const up = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (drawing.current == null) return;
     drawing.current = null;
+    lastPoint.current = null;
+    surface.current = null;
+    const next = working.current;
+    working.current = null;
+    if (next) setPages(next);
     try { event.currentTarget.releasePointerCapture(event.pointerId); } catch {}
   };
 
@@ -114,9 +182,6 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
     onPointerMove={move}
     onPointerUp={up}
     onPointerCancel={up}
+    onLostPointerCapture={up}
   />;
-}
-
-export function resetInkPages(): InkPages {
-  return {};
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Lesson, Row, Student, Tool } from './client';
 import { list, field, str } from './client';
 import { Icon } from './icons';
@@ -21,6 +21,7 @@ export type BubbleHandlers = {
   close: () => void;
   back: () => void;
   start: (kind: ToolStartKind, file?: File | null) => void;
+  choosePhoto?: () => Promise<File | null>;
   end: () => void;
   score: (students: number[], score: number, objectId?: number) => void;
   correction: (active: boolean, type: number) => void;
@@ -115,9 +116,26 @@ function CorrectionStats({ value }: { value: unknown }) {
 
 function PhotoPanel({ active, busy, detail, handlers }: { active: Tool | null; busy: boolean; detail: BubbleDetail; handlers: BubbleHandlers }) {
   const [file, setFile] = useState<File | null>(null);
+  const [pickErr, setPickErr] = useState('');
   const [mode, setMode] = useState(1);
+  const input = useRef<HTMLInputElement>(null);
+  const choose = async () => {
+    setPickErr('');
+    if (handlers.choosePhoto) {
+      try {
+        const picked = await handlers.choosePhoto();
+        if (picked) setFile(picked);
+      } catch (error) {
+        setPickErr(error instanceof Error ? error.message : '无法读取图片');
+      }
+      return;
+    }
+    input.current?.click();
+  };
   if (!active || active.kind !== 'photo') return <div className="bubble-body">
-    <label className="bubble-file"><Icon name="camera" /><span>{file ? file.name : '选择题目截图（PNG）'}</span><input type="file" accept="image/png,.png" onChange={event => setFile(event.target.files?.[0] || null)} /></label>
+    <button className="bubble-file" type="button" onClick={() => void choose()}><Icon name="camera" /><span>{file ? file.name : '选择题目截图（PNG）'}</span></button>
+    <input ref={input} hidden type="file" accept="image/png,.png" onChange={event => setFile(event.target.files?.[0] || null)} />
+    {pickErr && <p className="bubble-error" role="alert">{pickErr}</p>}
     <button className="bubble-primary" disabled={busy || !file} onClick={() => handlers.start('photo', file)}><Icon name="camera" />发起拍照作答</button>
   </div>;
   const summary = photoSummary(active.results);
@@ -206,7 +224,7 @@ function MorePanel({ lesson, busy, detail, handlers }: { lesson: Lesson | null; 
     else content = <CorrectionStats value={detail.value} />;
     return <div className="bubble-body"><div className="bubble-subhead">{back}<strong>{title}</strong></div>{content}</div>;
   }
-  const actions: { key: string; label: string; icon: Parameters<typeof Icon>[0]['name']; run: () => void; hidden?: boolean; danger?: boolean }[] = [
+  const actions: { key: string; label: string; icon: Parameters<typeof Icon>[0]['name']; run: () => void; hidden?: boolean }[] = [
     { key: 'roster', label: '在线名册', icon: 'users', run: handlers.roster },
     { key: 'rank', label: '课堂排名', icon: 'chart', run: handlers.rank },
     { key: 'tools', label: '教学工具', icon: 'grid', run: handlers.tools, hidden: !permission(lesson, 10) },
@@ -220,7 +238,7 @@ function MorePanel({ lesson, busy, detail, handlers }: { lesson: Lesson | null; 
   </div>;
 }
 
-function InkPanel({ ink, handlers }: { ink: InkControls; handlers: BubbleHandlers }) {
+function InkPanel({ ink }: { ink: InkControls }) {
   return <div className="bubble-body">
     <div className="ink-modes">
       <button className={'ink-mode' + (ink.active && !ink.erasing ? ' on' : '')} onClick={() => { if (ink.active && !ink.erasing) { ink.setActive(false); return; } ink.setErasing(false); ink.setActive(true); }}><Icon name="ink" /><span>画笔</span></button>
@@ -251,7 +269,7 @@ export function ToolBubble({ panel, lesson, detail, busy, error, ink, handlers }
   else if (panel === 'quick') content = <QuickPanel active={active} busy={busy} handlers={handlers} />;
   else if (panel === 'photo') content = <PhotoPanel active={active} busy={busy} detail={detail} handlers={handlers} />;
   else if (panel === 'score') content = <ScorePanel lesson={lesson} busy={busy} handlers={handlers} />;
-  else if (panel === 'ink') content = <InkPanel ink={ink} handlers={handlers} />;
+  else if (panel === 'ink') content = <InkPanel ink={ink} />;
   else content = <MorePanel lesson={lesson} busy={busy} detail={detail} handlers={handlers} />;
   return <section className="toolbar-bubble" role="dialog" aria-label={bubbleTitles[panel]}>
     <Head panel={panel} lesson={lesson} onClose={handlers.close} />

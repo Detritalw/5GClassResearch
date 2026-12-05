@@ -12,6 +12,7 @@ import type { BubbleDetail, BubbleHandlers, InkControls, ToolStartKind } from '.
 const buttons: ToolKey[] = ['roll', 'race', 'quick', 'photo', 'score', 'ink', 'more'];
 const writes = new Set(['tool-start', 'tool-end', 'score', 'correction', 'assistant', 'analysis', 'end']);
 const bridge = () => window.fivegDesktop;
+const quiet = (promise: Promise<unknown> | undefined) => { void promise?.catch(() => undefined); };
 
 export function PresentationToolbar({ client, separate = false, localInk }: { client: Client; separate?: boolean; localInk?: LocalInkState }) {
   const [panel, setPanel] = useState<ToolKey | null>(null);
@@ -88,13 +89,13 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
   const choose = (next: ToolKey) => {
     const opening = panel !== next;
     if (panel === 'ink' && next !== 'ink') {
-      if (separate) void bridge()?.setInkMode(false);
+      if (separate) quiet(bridge()?.setInkMode(false));
       else localInk?.setActive(false);
     }
     setDetail(null);
     setErr('');
     setPanel(opening ? next : null);
-    if (separate) void bridge()?.openToolbarDetails(opening);
+    if (separate) quiet(bridge()?.openToolbarDetails(opening));
     if (next === 'score' || next === 'more') void run<Lesson>('students', {}).then(value => { if (value) set(value); });
   };
 
@@ -104,12 +105,12 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
     if (next) {
       setPanel(null);
       setDetail(null);
-      if (separate) void bridge()?.setInkMode(false);
+      if (separate) quiet(bridge()?.setInkMode(false));
       else localInk?.setActive(false);
     }
     if (separate) {
-      void bridge()?.minimizeToolbar();
-      if (next) void bridge()?.openToolbarDetails(false);
+      quiet(bridge()?.minimizeToolbar());
+      if (next) quiet(bridge()?.openToolbarDetails(false));
     }
   };
 
@@ -131,36 +132,36 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
     color: inkColor,
     width: inkWidth,
     erasing: inkErasing,
-    setActive: value => { setInkOn(value); void bridge()?.setInkMode(value); },
+    setActive: value => { setInkOn(value); quiet(bridge()?.setInkMode(value)); },
     setColor: value => {
       setInkColor(value);
       setInkErasing(false);
-      void bridge()?.setInkConfig({ color: value, width: inkWidth, erasing: false });
+      quiet(bridge()?.setInkConfig({ color: value, width: inkWidth, erasing: false }));
     },
     setWidth: value => {
       setInkWidth(value);
-      void bridge()?.setInkConfig({ color: inkColor, width: value, erasing: inkErasing });
+      quiet(bridge()?.setInkConfig({ color: inkColor, width: value, erasing: inkErasing }));
     },
     setErasing: value => {
       setInkErasing(value);
       if (value) setInkOn(true);
-      if (value) void bridge()?.setInkMode(true);
-      void bridge()?.setInkConfig({ color: inkColor, width: inkWidth, erasing: value });
+      if (value) quiet(bridge()?.setInkMode(true));
+      quiet(bridge()?.setInkConfig({ color: inkColor, width: inkWidth, erasing: value }));
     },
-    setPage: value => { setInkPage(value); void bridge()?.setInkPage(value); },
-    undo: () => void bridge()?.inkCommand({ type: 'undo', page: inkPage }),
-    clear: () => void bridge()?.inkCommand({ type: 'clear', page: inkPage }),
+    setPage: value => { setInkPage(value); quiet(bridge()?.setInkPage(value)); },
+    undo: () => quiet(bridge()?.inkCommand({ type: 'undo', page: inkPage })),
+    clear: () => quiet(bridge()?.inkCommand({ type: 'clear', page: inkPage })),
   };
 
   const handlers: BubbleHandlers = {
     close: () => {
       if (panel === 'ink') {
-        if (separate) void bridge()?.setInkMode(false);
+        if (separate) quiet(bridge()?.setInkMode(false));
         else localInk?.setActive(false);
       }
       setPanel(null);
       setDetail(null);
-      if (separate) void bridge()?.openToolbarDetails(false);
+      if (separate) quiet(bridge()?.openToolbarDetails(false));
     },
     back: () => setDetail(null),
     start: (kind: ToolStartKind, file?: File | null) => {
@@ -171,6 +172,13 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
       }
       void state('tool-start', { kind });
     },
+    choosePhoto: separate ? async () => {
+      const picked = await bridge()?.choosePhoto();
+      if (!picked) return null;
+      const bytes = new Uint8Array(picked.bytes.byteLength);
+      bytes.set(picked.bytes);
+      return new File([bytes], picked.name, { type: 'image/png' });
+    } : undefined,
     end: () => { if (lesson?.active) void state('tool-end', { objectId: lesson.active.objectId }); },
     score: (students, points, objectId) => {
       const body: Row = { students, score: points };

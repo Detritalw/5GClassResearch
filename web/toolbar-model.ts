@@ -123,16 +123,11 @@ const analysisLabels: Record<string, string> = {
 };
 export function analysisSummary(value: unknown): AnalysisItem[] {
   const row = asRecord(value);
-  const source = Object.keys(row).length ? row : asRecord(value);
   return Object.entries(analysisLabels).flatMap(([key, label]) => {
-    const raw = source[key];
+    const raw = row[key];
     if (typeof raw === 'number' || (typeof raw === 'string' && raw.trim())) {
       return [{ label, value: typeof raw === 'number' && key.includes('rate') ? Math.round(raw) + '%' : String(raw) }];
     }
     return [];
   }).slice(0, 6);
-}
-
-export function toolButtonLabel(key: ToolKey) {
-  return toolLabels[key];
 }
