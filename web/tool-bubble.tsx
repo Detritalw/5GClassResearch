@@ -43,7 +43,7 @@ function Head({ panel, lesson, onClose }: { panel: ToolKey; lesson: Lesson | nul
   return <header className="bubble-head">
     <span className="bubble-icon"><Icon name={panel === 'score' ? 'score' : panel} /></span>
     <div><strong>{bubbleTitles[panel]}</strong><small>{subtitle}</small></div>
-    <button className="bubble-close" onClick={onClose} aria-label="收起"><Icon name="close" /></button>
+    <button className="bubble-close" onClick={onClose} aria-label="收起"><Icon name="close" size={16} /></button>
   </header>;
 }
 
@@ -61,7 +61,7 @@ function RollPanel({ active, busy, handlers }: { active: Tool | null; busy: bool
     <button className="bubble-primary" disabled={busy} onClick={() => handlers.start('roll')}><Icon name="roll" />开始点名</button>
   </div>;
   return <div className="bubble-body">
-    <div className="bubble-hero"><span className="bubble-hero-mark"><Icon name="roll" /></span><strong>{active.studentName || '未选到学生'}</strong><small>请判定是否到场</small></div>
+    <div className="bubble-hero"><span className="bubble-hero-mark"><Icon name="roll" size={24} /></span><strong>{active.studentName || '未选到学生'}</strong><small>请判定是否到场</small></div>
     <div className="bubble-row">
       {[1, 2].map(points => <button key={points} className="bubble-action" disabled={busy || !active.studentId} onClick={() => active.studentId && handlers.score([active.studentId], points, active.objectId)}><Icon name="score" />加 {points} 分</button>)}
     </div>
@@ -76,7 +76,7 @@ function RacePanel({ active, busy, handlers }: { active: Tool | null; busy: bool
   </div>;
   const winner = active.studentName;
   return <div className="bubble-body">
-    {winner ? <div className="bubble-hero"><span className="bubble-hero-mark hot"><Icon name="race" /></span><strong>{winner}</strong><small>抢答成功</small></div> : <Waiting>{active.stopped ? '本轮抢答已结束' : '等待学生抢答…'}</Waiting>}
+    {winner ? <div className="bubble-hero"><span className="bubble-hero-mark hot"><Icon name="race" size={24} /></span><strong>{winner}</strong><small>抢答成功</small></div> : <Waiting>{active.stopped ? '本轮抢答已结束' : '等待学生抢答…'}</Waiting>}
     {winner && active.studentId && <div className="bubble-row">{[1, 2].map(points => <button key={points} className="bubble-action" disabled={busy} onClick={() => handlers.score([active.studentId!], points, active.objectId)}><Icon name="score" />加 {points} 分</button>)}</div>}
     <button className="bubble-quiet" disabled={busy} onClick={handlers.end}>结束抢答</button>
   </div>;
@@ -185,9 +185,9 @@ function ScorePanel({ lesson, busy, handlers }: { lesson: Lesson | null; busy: b
   const toggle = (id: number) => setChecked(previous => previous.includes(id) ? previous.filter(item => item !== id) : [...previous, id]);
   return <div className="bubble-body">
     <div className="bubble-scoreline">
-      <button className="bubble-round" disabled={busy || points <= -999} onClick={() => setPoints(value => value - 1)} aria-label="减少分值">−</button>
+      <button className="bubble-round" disabled={busy || points <= -999} onClick={() => setPoints(value => value - 1)} aria-label="减少分值"><Icon name="subtract" /></button>
       <div className="bubble-score-value"><strong>{points}</strong><span>分</span></div>
-      <button className="bubble-round" disabled={busy || points >= 999} onClick={() => setPoints(value => value + 1)} aria-label="增加分值">＋</button>
+      <button className="bubble-round" disabled={busy || points >= 999} onClick={() => setPoints(value => value + 1)} aria-label="增加分值"><Icon name="add" /></button>
       <button className="bubble-action" disabled={busy} onClick={() => setPoints(1)}>1 分</button>
       <button className="bubble-action" disabled={busy} onClick={() => setPoints(2)}>2 分</button>
       <button className="bubble-primary" disabled={busy || !checked.length} onClick={async () => { if (await handlers.score(checked, points) !== undefined) setChecked([]); }}>提交</button>
@@ -235,7 +235,7 @@ function MorePanel({ lesson, busy, detail, handlers }: { lesson: Lesson | null; 
     return () => clearTimeout(timer);
   }, [confirmEnd]);
   if (detail) {
-    const back = <button className="bubble-back" onClick={handlers.back}><Icon name="left" />返回</button>;
+    const back = <button className="bubble-back" onClick={handlers.back}><Icon name="left" size={16} />返回</button>;
     const title = { rank: '课堂排名', roster: '在线名册', tools: '教学工具', analysis: '课堂分析', correction: '批改进度' }[detail.kind];
     let content: React.ReactNode;
     if (detail.kind === 'rank') content = <RankPanel entries={rankEntries(detail.value)} />;
@@ -247,13 +247,13 @@ function MorePanel({ lesson, busy, detail, handlers }: { lesson: Lesson | null; 
   }
   const actions: { key: string; label: string; icon: Parameters<typeof Icon>[0]['name']; run: () => void; hidden?: boolean }[] = [
     { key: 'roster', label: '在线名册', icon: 'users', run: handlers.roster },
-    { key: 'rank', label: '课堂排名', icon: 'chart', run: handlers.rank },
+    { key: 'rank', label: '课堂排名', icon: 'trophy', run: handlers.rank },
     { key: 'tools', label: '教学工具', icon: 'grid', run: handlers.tools, hidden: !permission(lesson, 10) },
     { key: 'assistant', label: lesson?.assistant ? '关闭吉仔' : '吉仔助手', icon: 'spark', run: handlers.assistant, hidden: !permission(lesson, 11) },
     { key: 'analysis', label: '课堂分析', icon: 'chart', run: handlers.analysis },
   ];
   return <div className="bubble-body">
-    <div className="more-grid">{actions.filter(action => !action.hidden).map(action => <button key={action.key} className="more-action" disabled={busy} onClick={action.run}><Icon name={action.icon} /><span>{action.label}</span></button>)}</div>
+    <div className="more-grid">{actions.filter(action => !action.hidden).map(action => <button key={action.key} className="more-action" disabled={busy} onClick={action.run}><Icon name={action.icon} size={24} /><span>{action.label}</span></button>)}</div>
     <button className={'bubble-end' + (confirmEnd ? ' on' : '')} onClick={() => { if (!confirmEnd) { setConfirmEnd(true); return; } setConfirmEnd(false); handlers.endLesson(); }}><Icon name="power" />{confirmEnd ? '再点一次确认下课' : '下课'}</button>
     {Boolean(lesson?.active) && <p className="bubble-muted">下课会一并结束进行中的互动。</p>}
   </div>;
@@ -262,14 +262,14 @@ function MorePanel({ lesson, busy, detail, handlers }: { lesson: Lesson | null; 
 function InkPanel({ ink }: { ink: InkControls }) {
   return <div className="bubble-body">
     <div className="ink-modes">
-      <button className={'ink-mode' + (ink.active && !ink.erasing ? ' on' : '')} onClick={() => { if (ink.active && !ink.erasing) { ink.setActive(false); return; } ink.setErasing(false); ink.setActive(true); }}><Icon name="ink" /><span>画笔</span></button>
-      <button className={'ink-mode' + (ink.erasing ? ' on' : '')} onClick={() => { if (ink.erasing) { ink.setActive(false); return; } ink.setErasing(true); ink.setActive(true); }}><Icon name="eraser" /><span>橡皮</span></button>
+      <button className={'ink-mode' + (ink.active && !ink.erasing ? ' on' : '')} onClick={() => { if (ink.active && !ink.erasing) { ink.setActive(false); return; } ink.setErasing(false); ink.setActive(true); }}><Icon name="ink" filled={ink.active && !ink.erasing} /><span>画笔</span></button>
+      <button className={'ink-mode' + (ink.erasing ? ' on' : '')} onClick={() => { if (ink.erasing) { ink.setActive(false); return; } ink.setErasing(true); ink.setActive(true); }}><Icon name="eraser" filled={ink.erasing} /><span>橡皮</span></button>
       <button className="ink-mode" onClick={ink.undo}><Icon name="undo" /><span>撤销</span></button>
       <button className="ink-mode" onClick={ink.clear}><Icon name="clear" /><span>清页</span></button>
     </div>
     <div className="ink-colors" aria-label="画笔颜色">{annotationColors.map(color => <button key={color} className={'ink-color' + (ink.color === color ? ' on' : '')} style={{ background: color }} aria-label={'颜色 ' + color} onClick={() => { ink.setColor(color); ink.setErasing(false); ink.setActive(true); }} />)}</div>
     <div className="ink-widths" aria-label="画笔粗细">{annotationWidths.map(width => <button key={width} className={'ink-width' + (ink.width === width ? ' on' : '')} onClick={() => { ink.setWidth(width); if (!ink.active) ink.setActive(true); }}><i style={{ width: width * 2, height: width }} /></button>)}</div>
-    {ink.setPage && <div className="ink-page"><button className="ink-page-btn" onClick={() => ink.setPage?.(Math.max(1, ink.page - 1))} aria-label="上一页批注"><Icon name="left" /></button><span>第 {ink.page || 1} 页</span><button className="ink-page-btn" onClick={() => ink.setPage?.((ink.page || 1) + 1)} aria-label="下一页批注"><Icon name="right" /></button><small>页码不同步时可手动切换</small></div>}
+    {ink.setPage && <div className="ink-page"><button className="ink-page-btn" onClick={() => ink.setPage?.(Math.max(1, ink.page - 1))} aria-label="上一页批注"><Icon name="left" size={16} /></button><span>第 {ink.page || 1} 页</span><button className="ink-page-btn" onClick={() => ink.setPage?.((ink.page || 1) + 1)} aria-label="下一页批注"><Icon name="right" size={16} /></button><small>页码不同步时可手动切换</small></div>}
     <p className="bubble-muted">{ink.autoSave ? (ink.setPage ? '批注会自动保存到课堂（学校端固定笔宽）。' : '第 ' + (ink.page || 1) + ' 页 · 批注会自动保存到课堂（学校端固定笔宽）。') : (ink.setPage ? '板书只保存在本机，不写入学校系统。' : '第 ' + (ink.page || 1) + ' 页 · 板书只保存在本机，不写入学校系统。')}</p>
   </div>;
 }
@@ -301,7 +301,7 @@ export function ToolBubble({ panel, lesson, detail, busy, error, ink, handlers }
 
 export function ToolIconButton({ panel, selected, live, onClick }: { panel: ToolKey; selected: boolean; live?: boolean; onClick: () => void }) {
   return <button className={'toolbar-icon' + (selected ? ' selected' : '')} aria-label={toolLabels[panel]} title={toolLabels[panel]} onClick={onClick}>
-    <Icon name={panel === 'score' ? 'score' : panel} />
+    <Icon name={panel === 'score' ? 'score' : panel} filled={selected || Boolean(live)} />
     {live && <span className="live-dot" />}
   </button>;
 }

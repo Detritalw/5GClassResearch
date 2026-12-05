@@ -6,6 +6,7 @@ import type { Choice, DesktopPrefs, HandoutDetail, Lesson, Material, Row } from 
 
 import { DownloadProgress, LocalSlides, useDesktopCourseware } from './desktop-ui';
 import { PresentationToolbar } from './presentation-toolbar';
+import { Icon } from './icons';
 import { analysisSummary, photoSummary, quickSummary } from './toolbar-model';
 
 const toolNames = { roll: '点名', race: '抢答', quick: '快速作答', photo: '拍照作答' };
@@ -173,7 +174,7 @@ function PhotoCounts({ value }: { value: unknown }) {
 
 function AnalysisMini({ value }: { value: unknown }) {
   const items = analysisSummary(value);
-  if (!items.length) return <p className="bubble-ok"><span className="check-mark">✓</span>分析已生成</p>;
+  if (!items.length) return <p className="bubble-ok"><span className="check-mark"><Icon name="check" size={16} /></span>分析已生成</p>;
   return <div className="bubble-stats">{items.map(item => <div key={item.label}><strong>{item.value}</strong><span>{item.label}</span></div>)}</div>;
 }
 function CorrectionCounts({ value }: { value: unknown }) {
