@@ -235,6 +235,7 @@ a { color: var(--accent-ink); }
 /* 透明覆盖窗：只让圆角 dock 和气泡可见 */
 body.toolbar-window, body.ink-window, body.nav-window { background: transparent; overflow: hidden; }
 body.toolbar-window #app, body.ink-window #app, body.nav-window #app { background: transparent; height: 100vh; }
+body.toolbar-window .wallpaper, body.ink-window .wallpaper, body.nav-window .wallpaper { display: none; }
 .slide-nav-stage { position: fixed; inset: 0; display: grid; place-items: center; background: transparent; }
 .slide-nav-btn { width: 64px; height: 64px; min-height: 0; padding: 0; display: grid; place-items: center; border-radius: 50%; background: var(--sheet); color: var(--text); opacity: .74; box-shadow: 0 10px 30px -10px oklch(0 0 0 / .5), 0 0 0 .5px var(--line-strong); transition: opacity .15s, scale .3s var(--spring); }
 .slide-nav-btn:hover { opacity: 1; scale: 1.04; }
