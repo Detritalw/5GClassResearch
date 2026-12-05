@@ -17,6 +17,7 @@ function renderEntry() {
         import { ToolBubble } from './web/tool-bubble';
         import { PresentationToolbar } from './web/presentation-toolbar';
         import { InkOverlay } from './web/ink-overlay';
+        import { SlideNav } from './web/slide-nav';
         import { Client } from './web/client';
         const noop = () => undefined;
         const handlers = {
@@ -57,6 +58,8 @@ function renderEntry() {
           ink: bubble('ink', null),
           analysis: bubble('more', null, { kind: 'analysis', value: { all_times: 14, correct_rate: 82 } }),
           inkOverlay: renderToStaticMarkup(React.createElement(InkOverlay)),
+          navPrev: renderToStaticMarkup(React.createElement(SlideNav, { side: 'left' })),
+          navNext: renderToStaticMarkup(React.createElement(SlideNav, { side: 'right' })),
         };
       `,
       resolveDir: root,
@@ -101,6 +104,8 @@ test('toolbar and teacher bubbles render without raw JSON', () => {
     assert.match(markup.analysis, /82%/);
     assert.match(markup.inkOverlay, /ink-stage/);
     assert.match(markup.inkOverlay, /ink-canvas/);
+    assert.match(markup.navPrev, /上一页/);
+    assert.match(markup.navNext, /下一页/);
     for (const value of Object.values(markup)) assert.doesNotMatch(value, /<pre>/);
   } finally {
     try { fs.unlinkSync(outfile); } catch {}
