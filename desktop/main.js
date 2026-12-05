@@ -238,11 +238,14 @@ app.whenReady().then(async () => {
   ipcMain.handle('photo:choose', async event => {
     requireTrusted(event);
     if (event.sender !== overlay?.webContents) throw new Error('请在放映浮条中选择题目截图');
-    const result = await dialog.showOpenDialog(root && !root.isDestroyed() ? root : undefined, {
+    const options = {
       title: '选择题目截图',
       filters: [{ name: 'PNG 图片', extensions: ['png'] }],
       properties: ['openFile'],
-    });
+    };
+    const result = root && !root.isDestroyed()
+      ? await dialog.showOpenDialog(root, options)
+      : await dialog.showOpenDialog(options);
     if (result.canceled || !result.filePaths[0]) return null;
     const bytes = validatePhoto(await readFile(result.filePaths[0]));
     return { name: basename(result.filePaths[0]), bytes };
