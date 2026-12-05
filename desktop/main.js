@@ -10,11 +10,12 @@ const { createWebServer } = require('../web/server');
 const { preferences } = require('./preferences');
 const { saveCourseware, verifyCoursewareOwner } = require('./courseware');
 const { openNative, monitorOffice, internalPdf } = require('./office');
-const { toolbarBounds } = require('./toolbar-layout');
+const { toolbarBounds, inkBounds } = require('./toolbar-layout');
 const trust = require('./trust');
 const dir = __dirname;
 const token = randomUUID();
 let server, origin, root, overlay, activeJob, latest, monitorStop, collapsed = false, detailsOpen = false, slide = null, cache, profile;
+let ink = null, inkOn = false, inkPage = 0, inkSettings = { color: '#e23b3b', width: 5, erasing: false };
 const webPrefs = partition => ({ partition, preload: join(dir,'preload.js'), nodeIntegration: false, contextIsolation: true, sandbox: true });
 const emit = state => { if (root && !root.isDestroyed()) root.webContents.send('courseware:progress', state); };
 const trusted = event => [root?.webContents,overlay?.webContents].includes(event.sender) && new URL(event.senderFrame.url).origin === origin;
@@ -56,11 +57,58 @@ function restrict(win) {
 function external(raw) {
   try { const url = new URL(raw); if (['https:','http:'].includes(url.protocol) && url.origin !== origin && !url.username && !url.password) void shell.openExternal(url.href).catch(() => {}); } catch {}
 }
+const inkState = () => ({ page: inkPage, active: inkOn, ...inkSettings });
+function sendInkState() {
+  if (!ink || ink.isDestroyed()) return;
+  ink.webContents.send('ink:state', inkState());
+  ink.setIgnoreMouseEvents(!inkOn, { forward: true });
+}
+function ensureInk() {
+  if (ink && !ink.isDestroyed()) return ink;
+  ink = new BrowserWindow({
+    width:900, height:600, show:false, frame:false, transparent:true, backgroundColor:'#00000000',
+    alwaysOnTop:true, skipTaskbar:true, hasShadow:false, resizable:false, movable:false, fullscreenable:false, focusable:false,
+    webPreferences:webPrefs(profile),
+  });
+  restrict(ink);
+  ink.setMenu(null);
+  ink.setAlwaysOnTop(true, 'floating');
+  ink.setIgnoreMouseEvents(true, { forward: true });
+  ink.webContents.once('did-finish-load', sendInkState);
+  ink.on('closed', () => { ink = null; });
+  void ink.loadURL(origin + '/?desktop=ink').catch(() => {});
+  return ink;
+}
+function showInk(windowInfo) {
+  if (!windowInfo || !windowInfo.active) {
+    inkOn = false;
+    if (ink && !ink.isDestroyed()) ink.hide();
+    return;
+  }
+  const target = ensureInk();
+  if (Number(windowInfo.page) > 0) inkPage = Number(windowInfo.page);
+  target.setBounds(inkBounds(windowInfo, screen));
+  target.setAlwaysOnTop(true, 'floating');
+  target.showInactive();
+  target.setIgnoreMouseEvents(!inkOn, { forward: true });
+  sendInkState();
+}
+function resetInk() {
+  inkOn = false;
+  inkPage = 0;
+  if (ink && !ink.isDestroyed()) ink.destroy();
+  ink = null;
+}
 function toolbar(windowInfo) {
   slide = windowInfo.active ? windowInfo : null;
-  if (!slide) { if (overlay && !overlay.isDestroyed()) overlay.hide(); return; }
+  if (!slide) {
+    if (overlay && !overlay.isDestroyed()) overlay.hide();
+    inkOn = false;
+    if (ink && !ink.isDestroyed()) ink.hide();
+    return;
+  }
   if (!overlay || overlay.isDestroyed()) {
-    overlay = new BrowserWindow({ width:900, height:150, show:false, frame:false, alwaysOnTop:true, skipTaskbar:true, hasShadow:false, resizable:false, movable:false, fullscreenable:false, backgroundColor:'#21292a', webPreferences:webPrefs(profile) });
+    overlay = new BrowserWindow({ width:900, height:150, show:false, frame:false, transparent:true, backgroundColor:'#00000000', alwaysOnTop:true, skipTaskbar:true, hasShadow:false, resizable:false, movable:false, fullscreenable:false, focusable:false, webPreferences:webPrefs(profile) });
     restrict(overlay);
     overlay.setMenu(null);
     overlay.webContents.on('before-input-event',(e,input) => { if (input.key === 'Escape') { e.preventDefault(); collapsed = true; toolbar(slide || {active:false}); } });
@@ -69,12 +117,15 @@ function toolbar(windowInfo) {
   }
   overlay.setBounds(toolbarBounds(slide, screen, { collapsed, detailsOpen }));
   overlay.setAlwaysOnTop(true,'screen-saver'); overlay.showInactive();
+  showInk(slide);
+  overlay.moveTop();
   if (collapsed) overlay.blur();
 }
 function clearMonitor() { monitorStop?.(); monitorStop = null; toolbar({active:false}); }
 async function resetClassroom() {
   activeJob?.abort();
   clearMonitor();
+  resetInk();
   latest = null; slide = null; collapsed = false; detailsOpen = false;
   if (cache) {
     await rm(cache, { recursive:true, force:true }).catch(() => {});
@@ -83,6 +134,7 @@ async function resetClassroom() {
 }
 async function openAsset(asset, pref) {
   clearMonitor();
+  resetInk();
   collapsed = false; detailsOpen = false;
   if (await openNative(shell, asset, pref)) {
     if (process.platform === 'win32') {
@@ -116,7 +168,7 @@ async function requestSession() {
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance',() => { if (root?.isMinimized()) root.restore(); root?.focus(); });
 app.on('window-all-closed',() => app.quit());
-app.on('before-quit',() => { activeJob?.abort(); clearMonitor(); server?.close(); });
+app.on('before-quit',() => { activeJob?.abort(); clearMonitor(); ink?.destroy(); ink = null; server?.close(); });
 app.whenReady().then(async () => {
   await mkdir(app.getPath('userData'),{recursive:true});
   cache = join(app.getPath('userData'),'courseware');
@@ -135,13 +187,47 @@ app.whenReady().then(async () => {
   const d = screen.getPrimaryDisplay().workArea;
   root = new BrowserWindow({ width:Math.min(1500,d.width), height:Math.min(980,d.height), minWidth:640,minHeight:520,show:false, webPreferences:webPrefs(profile) });
   restrict(root); root.setMenu(null); root.maximize(); root.once('ready-to-show',() => root.show());
-  root.on('closed',() => { overlay?.destroy(); overlay = null; app.quit(); });
+  root.on('closed',() => { overlay?.destroy(); overlay = null; ink?.destroy(); ink = null; app.quit(); });
   ipcMain.handle('trust:status', async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('请在设置页查看证书状态'); return certificateStatus(); });
   ipcMain.handle('trust:install', async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('请在设置页配置证书信任'); return certificateAction('install'); });
   ipcMain.handle('trust:uninstall', async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('请在设置页移除证书信任'); return certificateAction('uninstall'); });
   ipcMain.handle('classroom:fullscreen',event => { requireTrusted(event); if (event.sender === root.webContents) root.setFullScreen(!root.isFullScreen()); });
   ipcMain.handle('classroom:collapse',event => { requireTrusted(event); if (!slide) return; collapsed = !collapsed; if (collapsed) detailsOpen = false; toolbar(slide); });
   ipcMain.handle('classroom:details',(event,open) => { requireTrusted(event); detailsOpen = open === true; if (detailsOpen) collapsed = false; if (slide) toolbar(slide); });
+  ipcMain.handle('ink:sync',event => {
+    if (![overlay?.webContents, ink?.webContents].includes(event.sender)) throw new Error('当前窗口不能读取批注状态');
+    return inkState();
+  });
+  ipcMain.handle('ink:mode',(_event,active) => {
+    requireTrusted(_event);
+    if (_event.sender !== overlay?.webContents || !slide) throw new Error('请在放映浮条中切换批注');
+    inkOn = active === true;
+    if (inkOn) ensureInk();
+    sendInkState();
+  });
+  ipcMain.handle('ink:config',(_event,config) => {
+    requireTrusted(_event);
+    if (_event.sender !== overlay?.webContents) throw new Error('请在放映浮条中设置批注');
+    if (typeof config?.color === 'string' && /^#[0-9a-f]{6}$/i.test(config.color)) inkSettings.color = config.color;
+    if (Number.isFinite(Number(config?.width))) inkSettings.width = Math.max(1, Math.min(20, Number(config.width)));
+    if (typeof config?.erasing === 'boolean') inkSettings.erasing = config.erasing;
+    sendInkState();
+  });
+  ipcMain.handle('ink:page',(_event,page) => {
+    requireTrusted(_event);
+    if (_event.sender !== overlay?.webContents) throw new Error('请在放映浮条中切换批注页码');
+    const next = Number(page);
+    if (!Number.isSafeInteger(next) || next < 1) throw new Error('批注页码无效');
+    inkPage = next;
+    sendInkState();
+  });
+  ipcMain.handle('ink:command',(_event,command) => {
+    requireTrusted(_event);
+    if (_event.sender !== overlay?.webContents) throw new Error('请在放映浮条中操作批注');
+    if (!['clear', 'undo'].includes(command?.type)) throw new Error('未知批注操作');
+    const page = Number(command?.page) > 0 ? Number(command.page) : inkPage;
+    if (ink && !ink.isDestroyed()) ink.webContents.send('ink:command', { type: command.type, page });
+  });
   ipcMain.handle('classroom:reset',async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('不能从此窗口重置课堂'); await resetClassroom(); });
   ipcMain.handle('courseware:cancel',event => { requireTrusted(event); if (event.sender === root.webContents) activeJob?.abort(); });
   ipcMain.handle('courseware:internal', async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('请在课堂工作台打开放映'); const state = await requestSession(); if (state.account.id !== latest?.account) throw new Error('请下载当前账号的课件'); await verifyCoursewareOwner(latest, state.account.id); return openInternal(); });

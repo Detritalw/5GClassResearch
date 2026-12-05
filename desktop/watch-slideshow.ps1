@@ -27,6 +27,28 @@ public static class ClassroomWindows {
 }
 '@
 [void][ClassroomWindows]::SetThreadDpiAwarenessContext([IntPtr](-4))
+function Get-SlidePage {
+  foreach ($prog in @('PowerPoint.Application','Kwpp.Application','KWPP.Application','WPP.Application')) {
+    try {
+      $office = [Runtime.InteropServices.Marshal]::GetActiveObject($prog)
+      try {
+        $windows = $office.SlideShowWindows
+        if ($windows -and $windows.Count -gt 0) {
+          $position = [int]$windows.Item(1).View.CurrentShowPosition
+          if ($position -gt 0) { return $position }
+        }
+      } catch {}
+      try {
+        $presentations = $office.Presentations
+        if ($presentations -and $presentations.Count -gt 0 -and $presentations.Item(1).SlideShowWindow) {
+          $position = [int]$presentations.Item(1).SlideShowWindow.View.CurrentShowPosition
+          if ($position -gt 0) { return $position }
+        }
+      } catch {}
+    } catch {}
+  }
+  return 0
+}
 $deck = $env:FIVEG_DECK
 $owner = [IntPtr]([long]$env:FIVEG_OWNER)
 $last = ''
@@ -56,7 +78,7 @@ while ($owner -eq [IntPtr]::Zero -or [ClassroomWindows]::IsWindow($owner)) {
     $best = @{ active=$true; x=$r.L; y=$r.T; width=$r.R-$r.L; height=$r.B-$r.T; handle=$hwnd.ToInt64(); app=$app }
     if ($hwnd -eq $foreground) { break }
   }
-  if (!$best) { $best = @{ active=$false } }
+  if (!$best) { $best = @{ active=$false } } elseif ($best.active) { $best.page = Get-SlidePage }
   $next = ConvertTo-Json -Compress -InputObject $best
   if ($next -ne $last) { [Console]::WriteLine($next); $last=$next }
   Start-Sleep -Milliseconds 600

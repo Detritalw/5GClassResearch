@@ -2,10 +2,35 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Client, describe } from './client';
 import type { ClassroomOption, DesktopPrefs, Session } from './client';
+import { InkCanvas } from './annotation';
+import type { InkPages, LocalInkState } from './ink-model';
+import { annotationColors, annotationWidths } from './toolbar-model';
+import { Icon } from './icons';
 export type LocalDeck = { name: string; bytes: number[] | Uint8Array | ArrayBuffer };
 export type Download = { stage: string; name?: string; message?: string; received?: number; total?: number; open?: boolean };
 export type TrustInfo = { status: string; signed?: boolean; trusted?: boolean; subject?: string; thumbprint?: string; notAfter?: string; message?: string; installed?: boolean; removed?: boolean };
-export type DesktopBridge = { saveCourseware: (data: { handout: number; key: number }) => Promise<Partial<LocalDeck>>; cancelCourseware: () => Promise<void>; openInternal: () => Promise<LocalDeck>; onProgress: (cb: (state: Download) => void) => () => void; toggleFullscreen: () => Promise<void>; minimizeToolbar: () => Promise<void>; openToolbarDetails: (open: boolean) => Promise<void>; resetClassroom: () => Promise<void>; certificateTrustStatus: () => Promise<TrustInfo>; trustCertificate: () => Promise<TrustInfo>; untrustCertificate: () => Promise<TrustInfo> };
+export type InkStateMessage = { page?: number; active?: boolean; color?: string; width?: number; erasing?: boolean };
+export type InkCommandMessage = { type: 'clear' | 'undo'; page?: number };
+export type DesktopBridge = {
+  saveCourseware: (data: { handout: number; key: number }) => Promise<Partial<LocalDeck>>;
+  cancelCourseware: () => Promise<void>;
+  openInternal: () => Promise<LocalDeck>;
+  onProgress: (cb: (state: Download) => void) => () => void;
+  toggleFullscreen: () => Promise<void>;
+  minimizeToolbar: () => Promise<void>;
+  openToolbarDetails: (open: boolean) => Promise<void>;
+  resetClassroom: () => Promise<void>;
+  certificateTrustStatus: () => Promise<TrustInfo>;
+  trustCertificate: () => Promise<TrustInfo>;
+  untrustCertificate: () => Promise<TrustInfo>;
+  setInkMode: (active: boolean) => Promise<void>;
+  setInkConfig: (config: { color?: string; width?: number; erasing?: boolean }) => Promise<void>;
+  setInkPage: (page: number) => Promise<void>;
+  requestInkState: () => Promise<InkStateMessage>;
+  inkCommand: (command: InkCommandMessage) => Promise<void>;
+  onInkState: (cb: (state: InkStateMessage) => void) => () => void;
+  onInkCommand: (cb: (command: InkCommandMessage) => void) => () => void;
+};
 declare global { interface Window { fivegDesktop?: DesktopBridge } }
 const emptyPrefs: DesktopPrefs = { autoStart:false, classId:0, subjectId:0, office:'system' };
 export function CertificateTrust() {
@@ -42,7 +67,7 @@ export function CertificateTrust() {
     } catch (e) { setErr(describe(e)); } finally { setBusy(false); }
   };
   return <div className="subpanel"><h3>本机信任证书</h3>
-    <p className="muted">安装器与程序使用内部代码签名证书。把该证书加入本机受信任存储后，UAC 和安装器会显示发布者而不是“未知发布者”。此操作需要管理员权限，只信任当前应用自身的签名证书。</p>
+    <details className="hint"><summary>为什么需要信任</summary><p>安装器与程序使用内部代码签名证书。把该证书加入本机受信任存储后，UAC 和安装器会显示发布者而不是“未知发布者”。此操作需要管理员权限，只信任当前应用自身的签名证书。</p></details>
     {err && <p role="alert" className="message error">{err}</p>}{note && <p role="status" className="message">{note}</p>}
     {!info ? <p className="muted">{busy ? '正在读取证书状态…' : '无法读取证书状态。'}</p> : info.signed === false ? <p className="message">当前应用未签名，没有可信任的发布者证书。请使用签名后的安装包。</p> : <>
       <p>证书：{info.subject || '--'}</p>
@@ -84,7 +109,7 @@ export function DesktopSettings({ client, initial, device, onSave }: { client: C
     } catch (e) { setErr(describe(e)); } finally { setBusy(false); }
   };
   return <section className="panel"><h2>大屏与开课设置</h2>
-    <div className="subpanel"><h3>本机教室班级</h3><p className="muted">这台教室电脑所属的班级。保存在本机（DPAPI 加密），所有在本机登录的老师默认使用该班级；学科跟随老师账号。</p>
+    <div className="subpanel"><h3>本机教室班级</h3><details className="hint"><summary>说明</summary><p>这台教室电脑所属的班级。保存在本机（DPAPI 加密），所有在本机登录的老师默认使用该班级；学科跟随老师账号。</p></details>
       <div className="form-row"><label>本机班级<select value={deviceClassId} onChange={e => { const next = Number(e.target.value); setDeviceClassId(next); if (!next) return; set(p => ({ ...p, classId: next, subjectId: options.some(o => o.classId === next && o.subjectId === p.subjectId) ? p.subjectId : 0 })); }}><option value={0}>未设置（按账号选择）</option>{classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><button disabled={busy} onClick={() => void saveDevice()}>保存本机班级</button></div>
     </div>
     <form className="stack" onSubmit={save}><h3>本账号开课设置</h3>
@@ -117,11 +142,23 @@ export function DownloadProgress({ progress, onCancel, onInternal }: { progress:
   return <div className="message" role="status"><strong>{progress.name || '课件'}</strong>{stage === 'downloading' ? <div className="actions">{total ? <progress max={total} value={received} /> : <progress />}<span>{total ? Math.round(received * 100 / total) + '% · ' : ''}{(received/1048576).toFixed(1)} MB</span><button onClick={onCancel}>取消下载</button></div> : <p>{progress.message || (stage === 'downloaded' ? '下载完成，正在打开…' : '')}</p>}{['office','ready'].includes(stage) && <button onClick={onInternal}>改用应用内放映</button>}</div>;
 }
 
-export function LocalSlides({ deck, close, toolbar }: { deck: LocalDeck; close: () => void; toolbar: React.ReactNode }) {
+export function LocalSlides({ deck, close, renderToolbar }: { deck: LocalDeck; close: () => void; renderToolbar: (ink: LocalInkState) => React.ReactNode }) {
   const [page, setPage] = useState(1), [total, setTotal] = useState(0), [err, setErr] = useState('');
+  const [inkActive, setInkActive] = useState(false);
+  const [inkColor, setInkColor] = useState<string>(annotationColors[0]);
+  const [inkWidth, setInkWidth] = useState<number>(annotationWidths[1]);
+  const [inkErasing, setInkErasing] = useState(false);
+  const [inkPages, setInkPages] = useState<InkPages>({});
   const canvas = useRef<HTMLCanvasElement>(null), frame = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({w:1,h:1});
   const [doc, setDoc] = useState<import('pdfjs-dist').PDFDocumentProxy | null>(null);
+  const localInk: LocalInkState = {
+    page, active: inkActive, color: inkColor, width: inkWidth, erasing: inkErasing, pages: inkPages,
+    setActive: setInkActive, setColor: setInkColor, setWidth: setInkWidth, setErasing: setInkErasing, setPages: setInkPages,
+  };
+  useEffect(() => {
+    setPage(1); setErr(''); setInkActive(false); setInkErasing(false); setInkPages({});
+  }, [deck]);
   useEffect(() => {
     let ended = false;
     const task = import('pdfjs-dist/legacy/build/pdf.mjs').then(pdf => {
@@ -161,5 +198,21 @@ export function LocalSlides({ deck, close, toolbar }: { deck: LocalDeck; close: 
     };
     window.addEventListener('keydown',key); return () => window.removeEventListener('keydown',key);
   }, [total,close]);
-  return <section className="local-stage" aria-label="应用内放映"><div className="local-head"><strong>{deck.name}</strong><div className="actions"><button disabled={page<=1} onClick={() => setPage(p=>p-1)}>上一页</button><span>{page} / {total || '…'}</span><button disabled={page>=total} onClick={() => setPage(p=>p+1)}>下一页</button><button onClick={() => void window.fivegDesktop?.toggleFullscreen()}>切换全屏</button><button onClick={close}>退出放映</button></div></div><div ref={frame} className="slide-canvas">{err ? <p role="alert">{err}</p> : <canvas ref={canvas} aria-label={'第 '+page+' 页'} />}</div>{toolbar}</section>;
+  return <section className="local-stage" aria-label="应用内放映">
+    <div className="local-head">
+      <strong>{deck.name}</strong>
+      <div className="local-controls">
+        <button className="local-btn" disabled={page<=1} onClick={() => setPage(p=>p-1)} aria-label="上一页"><Icon name="left" /></button>
+        <span className="local-page">{page} / {total || '…'}</span>
+        <button className="local-btn" disabled={page>=total} onClick={() => setPage(p=>p+1)} aria-label="下一页"><Icon name="right" /></button>
+        <button className="local-btn" onClick={() => void window.fivegDesktop?.toggleFullscreen()} aria-label="切换全屏"><Icon name="fullscreen" /></button>
+        <button className="local-btn" onClick={close} aria-label="退出放映"><Icon name="close" /></button>
+      </div>
+    </div>
+    <div ref={frame} className="slide-canvas">{err ? <p role="alert">{err}</p> : <>
+      <canvas ref={canvas} aria-label={'第 '+page+' 页'} />
+      <InkCanvas page={page} pages={inkPages} setPages={setInkPages} active={inkActive} color={inkColor} width={inkWidth} erasing={inkErasing} />
+    </>}</div>
+    {renderToolbar(localInk)}
+  </section>;
 }

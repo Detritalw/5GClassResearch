@@ -77,6 +77,9 @@ function FieldView({ value }: { value: unknown }) {
 function DetailData({ value }: { value: unknown }) {
   return <div className="stack"><FieldView value={value} /><details><summary>原始响应（凭证与链接参数已隐藏）</summary><pre tabIndex={0}>{JSON.stringify(sanitize(value), null, 2)}</pre></details></div>;
 }
+function Hint({ children }: { children: ReactNode }) {
+  return <details className="hint"><summary aria-label="说明">?</summary><p>{children}</p></details>;
+}
 function Sheet({ rows, render, select }: { rows: Row[]; render?: (r: Row) => ReactNode; select?: (r: Row) => ReactNode }) {
   if (!rows.length) return <p className="empty">暂无符合条件的记录。</p>;
   return <ul className="tile-list">{rows.map((r,i) => <li className="item" key={i}><div>{select?.(r)}{!select && <strong>{name(r) || '记录 ' + (i + 1)}</strong>}<div className="muted">{['status','score','update_time','date','class_name','tea_name','subject_name'].filter(k => scalar(r,k) && scalar(r,k) !== name(r)).map(k => scalar(r,k)).join(' · ')}</div></div><div className="actions">{render?.(r)}</div></li>)}</ul>;
@@ -241,12 +244,12 @@ export function Workbench({ page, initialTab, client, classes, onExpired, onRefr
     {tab === 'handouts' && resultsFor && <HandoutResults client={client} handout={resultsFor} onClose={() => setResultsFor(null)} onExpired={onExpired} />}
     {tab === 'recordings' && <RecordedUploadPanel client={client} onExpired={onExpired} onDone={() => void load(pageNo)} />}
     {tab === 'resource-plaza' && <MaterialUploadPanel client={client} onExpired={onExpired} onDone={() => void load(pageNo)} />}
-    {tab === 'roster' && classId > 0 && <section className="panel"><div className="between"><h2>{classes.find(row => row.id === classId)?.name || '班级名单'}管理</h2><span className="muted">所有写入会先显示目标，再提交并重新读取名单。</span></div><RosterPanel key={classId} client={client} classId={classId} rows={rows} onReload={() => load(pageNo)} onExpired={onExpired} /></section>}
+    {tab === 'roster' && classId > 0 && <section className="panel"><div className="between"><h2>{classes.find(row => row.id === classId)?.name || '班级名单'}管理</h2><Hint>所有写入会先显示目标，再提交并重新读取名单。</Hint></div><RosterPanel key={classId} client={client} classId={classId} rows={rows} onReload={() => load(pageNo)} onExpired={onExpired} /></section>}
     {edit === 'handout' && <section className="panel"><div className="between"><h2>{form.id ? '编辑讲义' : '新建讲义'}</h2><button onClick={() => setEdit(null)}>关闭表单</button></div><form className="stack" onSubmit={save}><label>名称<input name="name" defaultValue={str(form.name)} required /></label><label>上课时间<input type="date" name="startTime" defaultValue={str(form.start_time).slice(0,10)} required /></label><label>共享范围<select name="shareType" defaultValue={str(form.share_type) || '0'}><option value="0">不共享</option><option value="1">共享</option></select></label><div>适用班级{classes.map(c => <label className="check" key={c.id}><input type="checkbox" name="classIds" value={c.id} defaultChecked={list(form.class_list).some(r => Number(r.id) === c.id && Boolean(r.is_select))} />{c.name}</label>)}</div><button className="primary" disabled={busy}>保存</button></form></section>}
-    {tab === 'moral' && <section className="panel"><div className="between"><h2>德育考评录入</h2><span className="muted">网格只提交已有或修改过的单元格。</span></div><MoralEvaluatePanel client={client} rows={rows} onReload={() => load(pageNo)} onExpired={onExpired} /></section>}
-    {tab === 'moral-praise' && <section className="panel"><div className="between"><h2>表扬与警示</h2><span className="muted">学生可不填，指标仅来自当前德育指标树。</span></div><MoralPraisePanel client={client} rows={rows} onReload={() => load(pageNo)} onExpired={onExpired} /></section>}
-    {tab === 'moral-templates' && <section className="panel"><div className="between"><h2>考评模板</h2><span className="muted">删除和启用模板会影响后续考评录入。</span></div><MoralTemplatePanel client={client} rows={rows} onReload={() => load(pageNo)} onExpired={onExpired} /></section>}
-    {tab === 'moral-settings' && <section className="panel"><div className="between"><h2>全校德育设置</h2><span className="muted">教师授权和全校命名变更需二次确认。</span></div><MoralSettingsPanel client={client} onExpired={onExpired} /></section>}
+    {tab === 'moral' && <section className="panel"><div className="between"><h2>德育考评录入</h2><Hint>网格只提交已有或修改过的单元格。</Hint></div><MoralEvaluatePanel client={client} rows={rows} onReload={() => load(pageNo)} onExpired={onExpired} /></section>}
+    {tab === 'moral-praise' && <section className="panel"><div className="between"><h2>表扬与警示</h2><Hint>学生可不填，指标仅来自当前德育指标树。</Hint></div><MoralPraisePanel client={client} rows={rows} onReload={() => load(pageNo)} onExpired={onExpired} /></section>}
+    {tab === 'moral-templates' && <section className="panel"><div className="between"><h2>考评模板</h2><Hint>删除和启用模板会影响后续考评录入。</Hint></div><MoralTemplatePanel client={client} rows={rows} onReload={() => load(pageNo)} onExpired={onExpired} /></section>}
+    {tab === 'moral-settings' && <section className="panel"><div className="between"><h2>全校德育设置</h2><Hint>教师授权和全校命名变更需二次确认。</Hint></div><MoralSettingsPanel client={client} onExpired={onExpired} /></section>}
     {tab === 'lessons' && <LessonAnalysis client={client} classes={classes} onExpired={onExpired} />}
     {(edit === 'task' || edit === 'exam') && <TaskEditor client={client} kind={edit} row={form._new ? null : form} onClose={() => setEdit(null)} onSaved={async (expected, returnedId) => {
       const fresh = await readRows(pageNo, edit, true);

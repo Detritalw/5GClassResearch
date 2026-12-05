@@ -1,56 +1,210 @@
 import { useEffect, useRef, useState } from 'react';
-import { Client, describe, field, list } from './client';
+import { Client, describe } from './client';
 import type { Lesson, Row, Session } from './client';
-import { Data } from './classroom-view';
+import { Icon } from './icons';
+import { annotationColors, annotationWidths } from './toolbar-model';
+import type { ToolKey } from './toolbar-model';
+import { clearPage, pageStrokes, setPageStrokes, undoLast } from './ink-model';
+import type { LocalInkState } from './ink-model';
+import { ToolBubble, ToolIconButton } from './tool-bubble';
+import type { BubbleDetail, BubbleHandlers, InkControls, ToolStartKind } from './tool-bubble';
 
-const labels = { roll:'点名', race:'抢答', quick:'快速作答', photo:'拍照作答', score:'加减分', more:'更多' };
-type Panel = keyof typeof labels;
-export function PresentationToolbar({ client, separate = false }: { client: Client; separate?: boolean }) {
-  const [panel, setPanel] = useState<Panel | null>(null), [collapsed, setCollapsed] = useState(false);
-  const [lesson, setLesson] = useState<Lesson | null>(null), [busy, setBusy] = useState(false), [err, setErr] = useState('');
-  const [checked, setChecked] = useState<number[]>([]), [points, setPoints] = useState(1), [file, setFile] = useState<File | null>(null), [details, setDetails] = useState<unknown>();
+const buttons: ToolKey[] = ['roll', 'race', 'quick', 'photo', 'score', 'ink', 'more'];
+const writes = new Set(['tool-start', 'tool-end', 'score', 'correction', 'assistant', 'analysis', 'end']);
+const bridge = () => window.fivegDesktop;
+
+export function PresentationToolbar({ client, separate = false, localInk }: { client: Client; separate?: boolean; localInk?: LocalInkState }) {
+  const [panel, setPanel] = useState<ToolKey | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const [lesson, setLesson] = useState<Lesson | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [detail, setDetail] = useState<BubbleDetail>(null);
+  const [inkOn, setInkOn] = useState(false);
+  const [inkColor, setInkColor] = useState<string>(annotationColors[0]);
+  const [inkWidth, setInkWidth] = useState<number>(annotationWidths[1]);
+  const [inkErasing, setInkErasing] = useState(false);
+  const [inkPage, setInkPage] = useState(1);
   const current = useRef<Lesson | null>(null);
-  const set = (l: Lesson | null) => { current.current = l; setLesson(l); };
+  const set = (value: Lesson | null) => { current.current = value; setLesson(value); };
+
   const refresh = async () => {
-    const s = client.accept(await client.request<Session>('session')); set(s.lesson); return s.lesson;
+    const session = client.accept(await client.request<Session>('session'));
+    set(session.lesson);
+    return session.lesson;
   };
+
   useEffect(() => {
-    let running = true; let timer: ReturnType<typeof setTimeout>;
+    let running = true;
+    let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       if (!running) return;
       try {
-        const cur = current.current;
-        if (!busy && cur?.writable && cur.active && !cur.active.stopped) set(await client.request<Lesson>('classroom/tool-poll',{}));
+        const now = current.current;
+        if (!busy && now?.writable && now.active && !now.active.stopped) set(await client.request<Lesson>('classroom/tool-poll', {}));
         else if (!busy) await refresh();
-      } catch (e) { if (running) setErr(describe(e)); }
+      } catch (error) { if (running) setErr(describe(error)); }
       if (running) timer = setTimeout(poll, current.current?.active ? 1000 : 6000);
     };
-    void poll(); return () => {running=false;clearTimeout(timer);};
-  }, [busy,client]);
-  const run = async <T,>(action: string,b: Row | Blob, confirmText = '') => {
-    if (busy || confirmText && !confirm(confirmText)) return;
-    setBusy(true); setErr('');
-    try { return await client.request<T>('classroom/' + action,b,{confirmed:Boolean(confirmText)}); }
-    catch (e) { setErr(describe(e)); await refresh().catch(() => undefined); }
-    finally { setBusy(false); }
+    void poll();
+    return () => { running = false; clearTimeout(timer); };
+  }, [busy, client]);
+
+  useEffect(() => {
+    if (!separate) return;
+    const apply = (state: { page?: number; active?: boolean; color?: string; width?: number; erasing?: boolean }) => {
+      if (state.page && state.page > 0) setInkPage(state.page);
+      if (typeof state.active === 'boolean') setInkOn(state.active);
+      if (state.color) setInkColor(state.color);
+      if (state.width) setInkWidth(state.width);
+      if (typeof state.erasing === 'boolean') setInkErasing(state.erasing);
+    };
+    const off = bridge()?.onInkState(apply);
+    void bridge()?.requestInkState().then(apply).catch(() => undefined);
+    return off;
+  }, [separate]);
+
+  const run = async <T,>(action: string, body: Row | Blob = {}) => {
+    if (busy) return undefined;
+    setBusy(true);
+    setErr('');
+    try {
+      return await client.request<T>('classroom/' + action, body, { confirmed: writes.has(action) });
+    } catch (error) {
+      setErr(describe(error));
+      await refresh().catch(() => undefined);
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
   };
-  const state = async (action: string,b: Row | Blob, text: string) => { const changed = await run<Lesson>(action,b,text); if (changed) set(changed); };
-  const choose = (next: Panel) => {
-    const opening = panel !== next || !panel;
-    setDetails(undefined); setChecked([]); setErr(''); setPanel(opening ? next : null);
-    if (separate) void window.fivegDesktop?.openToolbarDetails(opening);
-    if (next === 'score' || next === 'more') void run<Lesson>('students',{}).then(value => { if(value) set(value); });
+
+  const state = async (action: string, body: Row | Blob = {}) => {
+    const next = await run<Lesson>(action, body);
+    if (next) set(next);
+    return next;
   };
-  const collapse = () => { const next = !collapsed; setCollapsed(next); if (separate) { void window.fivegDesktop?.minimizeToolbar(); if (next) void window.fivegDesktop?.openToolbarDetails(false); } };
-  const active = lesson?.active;
-  const mayWrite = Boolean(lesson?.writable);
-  const permission = (id: number) => lesson?.permissions.some(p => Number(p.id) === id && Number(p.status) === 1);
-  return <div className={'presentation-tools' + (separate ? ' external-tools' : '') + (collapsed ? ' collapsed' : '')}><div className="toolbar-actions" aria-label="放映课堂工具">{!collapsed && (Object.entries(labels) as [Panel,string][]).map(([key,text]) => <button key={key} className={panel === key ? 'selected' : ''} onClick={() => choose(key)}>{text}{active?.kind === key ? ' ●' : ''}</button>)}<button onClick={collapse}>{collapsed ? '展开课堂工具' : '收起'}</button></div>
-  {!collapsed && <div className="toolbar-panel">{err && <p role="alert" className="message error">{err}</p>}{!lesson && <p>当前没有可恢复的课堂。</p>}{lesson?.closed && <p>课堂已结束。</p>}{lesson && panel && <>
-  {['roll','race','quick','photo'].includes(panel) && <><div className="actions">{panel === 'photo' && <label>拍照作答图片<input type="file" accept="image/png,.png" onChange={e => setFile(e.target.files?.[0] || null)} /></label>}<button className="primary" disabled={busy || !mayWrite || Boolean(active) || panel === 'photo' && !file} onClick={() => void state('tool-start',panel === 'photo' && file ? new Blob([file],{type:'image/png'}) : { kind:panel },'确认发起' + labels[panel] + '？')}>发起{labels[panel]}</button>{active && <button disabled={busy || !mayWrite} onClick={() => void state('tool-end',{objectId:active.objectId},'确认结束当前互动？')}>结束{labels[active.kind]}</button>}</div>{active?.studentName && <div className="actions"><strong>{active.studentName}</strong>{[1,2].map(n => <button disabled={busy || !mayWrite} key={n} onClick={() => void run('score',{students:[active.studentId],score:n,objectId:active.objectId},'确认为 ' + active.studentName + ' 加 ' + n + ' 分？')}>+{n} 分</button>)}</div>}{active?.timedOut && <p>等待已到时限，请结束互动。</p>}{active && !active.stopped && <p>等待学生参与…</p>}{active?.results && <Data data={active.results} />}</>}
-  {panel === 'score' && <><div className="actions"><label>分值<input type="number" min="-999" max="999" value={points} onChange={e => setPoints(Number(e.target.value))} /></label><button className="primary" disabled={busy || !mayWrite || !checked.length} onClick={() => void run('score',{students:checked,score:points},'确认给 ' + checked.length + ' 名学生记 ' + points + ' 分？').then(r => {if(r!==undefined)setChecked([]);})}>提交评分</button></div><div className="toolbar-students">{lesson.students.map(s => <label className="check" key={s.id}><input type="checkbox" checked={checked.includes(s.id)} onChange={e => setChecked(e.target.checked ? [...checked,s.id] : checked.filter(k => k!==s.id))} />{s.name}</label>)}</div></>}
-  {panel === 'more' && <div className="actions"><button disabled={busy} onClick={() => setDetails(lesson.students.filter(s => s.online).map(s => s.name))}>在线名册</button><button disabled={busy || !mayWrite} onClick={() => void run('rank',{}).then(setDetails)}>排名</button>{permission(10) && <button disabled={busy} onClick={() => void run('tools',{}).then(r => setDetails({tools:r}))}>教学工具</button>}{permission(11) && <button disabled={busy || !mayWrite} onClick={() => void state('assistant',{active:!lesson.assistant},'切换吉仔助手状态？')}>{lesson.assistant?'关闭吉仔助手':'开启吉仔助手'}</button>}<button disabled={busy || !mayWrite} onClick={() => void run<{lesson:Lesson;analysis:unknown}>('analysis',{},'确认生成分析？').then(r=>{if(r){set(r.lesson);setDetails(r.analysis);}})}>生成课堂分析</button><button className="danger" disabled={busy || !mayWrite || Boolean(active)} onClick={() => void state('end',{},'确认下课？')}>下课</button></div>}
-  {details !== undefined && (typeof details === 'object' && details && 'tools' in details ? <ul>{list(details.tools).map((t,i) => <li key={i}><a href={field(t,'url')} target="_blank" rel="noopener noreferrer">{field(t,'name')}</a></li>)}</ul> : <Data data={details} />)}
-  </>}</div>}
+
+  const choose = (next: ToolKey) => {
+    const opening = panel !== next;
+    if (panel === 'ink' && next !== 'ink') {
+      if (separate) void bridge()?.setInkMode(false);
+      else localInk?.setActive(false);
+    }
+    setDetail(null);
+    setErr('');
+    setPanel(opening ? next : null);
+    if (separate) void bridge()?.openToolbarDetails(opening);
+    if (next === 'score' || next === 'more') void run<Lesson>('students', {}).then(value => { if (value) set(value); });
+  };
+
+  const collapse = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    if (next) {
+      setPanel(null);
+      setDetail(null);
+      if (separate) void bridge()?.setInkMode(false);
+      else localInk?.setActive(false);
+    }
+    if (separate) {
+      void bridge()?.minimizeToolbar();
+      if (next) void bridge()?.openToolbarDetails(false);
+    }
+  };
+
+  const ink: InkControls = localInk ? {
+    page: localInk.page,
+    active: localInk.active,
+    color: localInk.color,
+    width: localInk.width,
+    erasing: localInk.erasing,
+    setActive: localInk.setActive,
+    setColor: localInk.setColor,
+    setWidth: localInk.setWidth,
+    setErasing: localInk.setErasing,
+    undo: () => localInk.setPages(setPageStrokes(localInk.pages, localInk.page, undoLast(pageStrokes(localInk.pages, localInk.page)))),
+    clear: () => localInk.setPages(clearPage(localInk.pages, localInk.page)),
+  } : {
+    page: inkPage,
+    active: inkOn,
+    color: inkColor,
+    width: inkWidth,
+    erasing: inkErasing,
+    setActive: value => { setInkOn(value); void bridge()?.setInkMode(value); },
+    setColor: value => {
+      setInkColor(value);
+      setInkErasing(false);
+      void bridge()?.setInkConfig({ color: value, width: inkWidth, erasing: false });
+    },
+    setWidth: value => {
+      setInkWidth(value);
+      void bridge()?.setInkConfig({ color: inkColor, width: value, erasing: inkErasing });
+    },
+    setErasing: value => {
+      setInkErasing(value);
+      if (value) setInkOn(true);
+      if (value) void bridge()?.setInkMode(true);
+      void bridge()?.setInkConfig({ color: inkColor, width: inkWidth, erasing: value });
+    },
+    setPage: value => { setInkPage(value); void bridge()?.setInkPage(value); },
+    undo: () => void bridge()?.inkCommand({ type: 'undo', page: inkPage }),
+    clear: () => void bridge()?.inkCommand({ type: 'clear', page: inkPage }),
+  };
+
+  const handlers: BubbleHandlers = {
+    close: () => {
+      if (panel === 'ink') {
+        if (separate) void bridge()?.setInkMode(false);
+        else localInk?.setActive(false);
+      }
+      setPanel(null);
+      setDetail(null);
+      if (separate) void bridge()?.openToolbarDetails(false);
+    },
+    back: () => setDetail(null),
+    start: (kind: ToolStartKind, file?: File | null) => {
+      if (kind === 'photo') {
+        if (!file) { setErr('请先选择 PNG 截图'); return; }
+        void state('tool-start', new Blob([file], { type: 'image/png' }));
+        return;
+      }
+      void state('tool-start', { kind });
+    },
+    end: () => { if (lesson?.active) void state('tool-end', { objectId: lesson.active.objectId }); },
+    score: (students, points, objectId) => {
+      const body: Row = { students, score: points };
+      if (objectId) body.objectId = objectId;
+      void run('score', body);
+    },
+    correction: (active, type) => { if (lesson?.active) void state('correction', { active, objectId: lesson.active.objectId, correctType: type }); },
+    correctionStatus: () => {
+      if (!lesson?.active) return;
+      void run<Row>('correction-status', { objectId: lesson.active.objectId }).then(value => { if (value) setDetail({ kind: 'correction', value }); });
+    },
+    rank: () => void run<Row[]>('rank', {}).then(value => { if (value) setDetail({ kind: 'rank', value }); }),
+    roster: () => setDetail({ kind: 'roster', value: lesson?.students || [] }),
+    tools: () => void run<Row[]>('tools', {}).then(value => { if (value) setDetail({ kind: 'tools', value }); }),
+    assistant: () => void state('assistant', { active: !lesson?.assistant }),
+    analysis: () => void run<{ lesson: Lesson; analysis: unknown }>('analysis', {}).then(value => {
+      if (!value) return;
+      set(value.lesson);
+      setDetail({ kind: 'analysis', value: value.analysis });
+    }),
+    endLesson: () => void run<Lesson>('end', {}).then(value => { if (value) set(value); }),
+  };
+
+  return <div className={'presentation-tools' + (separate ? ' external-tools' : '') + (collapsed ? ' collapsed' : '')}>
+    {!collapsed && panel && <div className="toolbar-bubble-slot">
+      <ToolBubble panel={panel} lesson={lesson} detail={detail} busy={busy} error={err} ink={ink} handlers={handlers} />
+    </div>}
+    <div className="toolbar-dock">
+      <div className="toolbar-actions" aria-label="放映课堂工具">
+        {!collapsed && buttons.map(key => <ToolIconButton key={key} panel={key} selected={panel === key} live={lesson?.active?.kind === key} onClick={() => choose(key)} />)}
+        <button className="toolbar-collapse" onClick={collapse} aria-label={collapsed ? '展开课堂工具' : '收起课堂工具'} title={collapsed ? '展开课堂工具' : '收起课堂工具'}>
+          <Icon name={collapsed ? 'up' : 'down'} />
+        </button>
+      </div>
+    </div>
   </div>;
 }

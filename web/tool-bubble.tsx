@@ -1,0 +1,268 @@
+import { useEffect, useState } from 'react';
+import type { Lesson, Row, Student, Tool } from './client';
+import { list, field, str } from './client';
+import { Icon } from './icons';
+import { analysisSummary, annotationColors, annotationWidths, bubbleTitles, photoSummary, quickSummary, rankEntries, rosterSummary, toolLabels } from './toolbar-model';
+import type { AnalysisItem, RankEntry, ToolKey } from './toolbar-model';
+
+export type ToolStartKind = 'roll' | 'race' | 'quick' | 'photo';
+export type BubbleDetail = { kind: 'rank' | 'roster' | 'tools' | 'analysis' | 'correction'; value: unknown } | null;
+export type InkControls = {
+  active: boolean; color: string; width: number; erasing: boolean; page: number;
+  setActive: (value: boolean) => void;
+  setColor: (value: string) => void;
+  setWidth: (value: number) => void;
+  setErasing: (value: boolean) => void;
+  setPage?: (value: number) => void;
+  undo: () => void;
+  clear: () => void;
+};
+export type BubbleHandlers = {
+  close: () => void;
+  back: () => void;
+  start: (kind: ToolStartKind, file?: File | null) => void;
+  end: () => void;
+  score: (students: number[], score: number, objectId?: number) => void;
+  correction: (active: boolean, type: number) => void;
+  correctionStatus: () => void;
+  rank: () => void;
+  roster: () => void;
+  tools: () => void;
+  assistant: () => void;
+  analysis: () => void;
+  endLesson: () => void;
+};
+
+const permission = (lesson: Lesson | null, id: number) => Boolean(lesson?.permissions.some((item: Row) => Number(item.id) === id && Number(item.status) === 1));
+
+function Head({ panel, lesson, onClose }: { panel: ToolKey; lesson: Lesson | null; onClose: () => void }) {
+  const subtitle = lesson?.info?.name || '当前课堂';
+  return <header className="bubble-head">
+    <span className="bubble-icon"><Icon name={panel === 'score' ? 'score' : panel} /></span>
+    <div><strong>{bubbleTitles[panel]}</strong><small>{subtitle}</small></div>
+    <button className="bubble-close" onClick={onClose} aria-label="收起"><Icon name="close" /></button>
+  </header>;
+}
+
+function Empty({ children }: { children: React.ReactNode }) {
+  return <p className="bubble-empty">{children}</p>;
+}
+
+function Waiting({ children }: { children: React.ReactNode }) {
+  return <p className="bubble-waiting"><span className="pulse" />{children}</p>;
+}
+
+function RollPanel({ active, busy, handlers }: { active: Tool | null; busy: boolean; handlers: BubbleHandlers }) {
+  if (!active || active.kind !== 'roll') return <div className="bubble-body">
+    <Empty>从当前在线学生中随机选一名。</Empty>
+    <button className="bubble-primary" disabled={busy} onClick={() => handlers.start('roll')}><Icon name="roll" />开始点名</button>
+  </div>;
+  return <div className="bubble-body">
+    <div className="bubble-hero"><span className="bubble-hero-mark"><Icon name="roll" /></span><strong>{active.studentName || '未选到学生'}</strong><small>请判定是否到场</small></div>
+    <div className="bubble-row">
+      {[1, 2].map(points => <button key={points} className="bubble-action" disabled={busy || !active.studentId} onClick={() => active.studentId && handlers.score([active.studentId], points, active.objectId)}><Icon name="score" />加 {points} 分</button>)}
+    </div>
+    <button className="bubble-quiet" disabled={busy} onClick={handlers.end}>结束本轮点名</button>
+  </div>;
+}
+
+function RacePanel({ active, busy, handlers }: { active: Tool | null; busy: boolean; handlers: BubbleHandlers }) {
+  if (!active || active.kind !== 'race') return <div className="bubble-body">
+    <Empty>学生按下抢答后，这里显示第一名。</Empty>
+    <button className="bubble-primary" disabled={busy} onClick={() => handlers.start('race')}><Icon name="race" />发起抢答</button>
+  </div>;
+  const winner = active.studentName;
+  return <div className="bubble-body">
+    {winner ? <div className="bubble-hero"><span className="bubble-hero-mark hot"><Icon name="race" /></span><strong>{winner}</strong><small>抢答成功</small></div> : <Waiting>{active.stopped ? '本轮抢答已结束' : '等待学生抢答…'}</Waiting>}
+    {winner && active.studentId && <div className="bubble-row">{[1, 2].map(points => <button key={points} className="bubble-action" disabled={busy} onClick={() => handlers.score([active.studentId!], points, active.objectId)}><Icon name="score" />加 {points} 分</button>)}</div>}
+    <button className="bubble-quiet" disabled={busy} onClick={handlers.end}>结束抢答</button>
+  </div>;
+}
+
+function QuickPanel({ active, busy, handlers }: { active: Tool | null; busy: boolean; handlers: BubbleHandlers }) {
+  if (!active || active.kind !== 'quick') return <div className="bubble-body">
+    <Empty>发起后学生端会出现选项作答。</Empty>
+    <button className="bubble-primary" disabled={busy} onClick={() => handlers.start('quick')}><Icon name="quick" />发起快速作答</button>
+  </div>;
+  const summary = quickSummary(active.results);
+  const max = Math.max(1, ...summary.options.map(option => option.count));
+  return <div className="bubble-body">
+    <div className="bubble-stats">
+      <div><strong>{summary.submitted}</strong><span>已作答</span></div>
+      <div><strong>{summary.ended ? '已结束' : '进行中'}</strong><span>状态</span></div>
+    </div>
+    {summary.options.length ? <div className="quick-options">{summary.options.map(option => <div className="quick-option" key={option.key}>
+      <span className="quick-key">{option.key}</span>
+      <div className="quick-bar"><i style={{ width: Math.max(4, option.count / max * 100) + '%' }} /></div>
+      <strong>{option.count}</strong>
+    </div>)}</div> : <Waiting>{summary.ended ? '本轮已结束' : '等待学生作答…'}</Waiting>}
+    {summary.students.length > 0 && <div className="quick-students">{summary.students.slice(0, 12).map((student, index) => <div className="quick-student" key={student.id || 'student-' + index}>
+      <span>{student.name}</span>
+      {student.id > 0 && <><button className="quick-score" disabled={busy} onClick={() => handlers.score([student.id], 1, active.objectId)}>+1</button><button className="quick-score" disabled={busy} onClick={() => handlers.score([student.id], 2, active.objectId)}>+2</button></>}
+    </div>)}{summary.students.length > 12 && <p className="bubble-muted">等 {summary.students.length} 人</p>}</div>}
+    <button className="bubble-quiet" disabled={busy} onClick={handlers.end}>结束快速作答</button>
+  </div>;
+}
+
+function CorrectionStats({ value }: { value: unknown }) {
+  const row = value as Row || {};
+  return <div className="bubble-stats">
+    <div><strong>{str(row.complete) || '0'}</strong><span>已批改</span></div>
+    <div><strong>{str(row.incomplete) || '0'}</strong><span>未完成</span></div>
+    <div><strong>{str(row.notSubmitted) || '0'}</strong><span>未提交</span></div>
+  </div>;
+}
+
+function PhotoPanel({ active, busy, detail, handlers }: { active: Tool | null; busy: boolean; detail: BubbleDetail; handlers: BubbleHandlers }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [mode, setMode] = useState(1);
+  if (!active || active.kind !== 'photo') return <div className="bubble-body">
+    <label className="bubble-file"><Icon name="camera" /><span>{file ? file.name : '选择题目截图（PNG）'}</span><input type="file" accept="image/png,.png" onChange={event => setFile(event.target.files?.[0] || null)} /></label>
+    <button className="bubble-primary" disabled={busy || !file} onClick={() => handlers.start('photo', file)}><Icon name="camera" />发起拍照作答</button>
+  </div>;
+  const summary = photoSummary(active.results);
+  return <div className="bubble-body">
+    <div className="bubble-stats">
+      <div><strong>{summary.submitted}<small> / {summary.total || '—'}</small></strong><span>已提交</span></div>
+      <div><strong>{summary.percent}%</strong><span>提交率</span></div>
+      <div><strong>{summary.corrected}</strong><span>已批改</span></div>
+    </div>
+    <div className="bubble-progress"><i style={{ width: summary.percent + '%' }} /></div>
+    {detail?.kind === 'correction' && <CorrectionStats value={detail.value} />}
+    {!summary.ended && <Waiting>等待学生拍照提交…</Waiting>}
+    <div className="bubble-row">
+      <div className="bubble-choice" role="group" aria-label="批改方式"><button className={'bubble-action' + (mode === 1 ? ' on' : '')} disabled={busy} onClick={() => setMode(1)}>方式 1</button><button className={'bubble-action' + (mode === 2 ? ' on' : '')} disabled={busy} onClick={() => setMode(2)}>方式 2</button></div>
+      <button className="bubble-action" disabled={busy} onClick={() => handlers.correction(!active.correcting, mode)}>{active.correcting ? '结束批改' : '开始批改'}</button>
+      <button className="bubble-quiet" disabled={busy} onClick={handlers.correctionStatus}>批改进度</button>
+    </div>
+    <button className="bubble-quiet" disabled={busy} onClick={handlers.end}>结束拍照作答</button>
+  </div>;
+}
+
+function ScorePanel({ lesson, busy, handlers }: { lesson: Lesson | null; busy: boolean; handlers: BubbleHandlers }) {
+  const [checked, setChecked] = useState<number[]>([]);
+  const [points, setPoints] = useState(1);
+  const students = lesson?.students || [];
+  const toggle = (id: number) => setChecked(previous => previous.includes(id) ? previous.filter(item => item !== id) : [...previous, id]);
+  return <div className="bubble-body">
+    <div className="bubble-scoreline">
+      <button className="bubble-round" disabled={busy || points <= -999} onClick={() => setPoints(value => value - 1)} aria-label="减少分值">−</button>
+      <div className="bubble-score-value"><strong>{points}</strong><span>分</span></div>
+      <button className="bubble-round" disabled={busy || points >= 999} onClick={() => setPoints(value => value + 1)} aria-label="增加分值">＋</button>
+      <button className="bubble-action" disabled={busy} onClick={() => setPoints(1)}>1 分</button>
+      <button className="bubble-action" disabled={busy} onClick={() => setPoints(2)}>2 分</button>
+      <button className="bubble-primary" disabled={busy || !checked.length} onClick={() => { handlers.score(checked, points); setChecked([]); }}>提交</button>
+    </div>
+    <div className="bubble-row">
+      <button className="bubble-quiet" onClick={() => setChecked(students.map(student => student.id))}>全选</button>
+      <button className="bubble-quiet" onClick={() => setChecked([])}>清空</button>
+      <span className="bubble-muted">已选 {checked.length} 人</span>
+    </div>
+    <div className="bubble-students">{students.map(student => <button key={student.id} className={'student-chip' + (checked.includes(student.id) ? ' on' : '')} onClick={() => toggle(student.id)}><span className={'dot' + (student.online ? ' online' : '')} />{student.name || '学生 ' + student.id}</button>)}{!students.length && <Empty>当前名册没有学生。</Empty>}</div>
+  </div>;
+}
+
+function RankPanel({ entries }: { entries: RankEntry[] }) {
+  if (!entries.length) return <Empty>本轮课堂还没有排名数据。</Empty>;
+  return <ol className="rank-list">{entries.slice(0, 12).map((entry, index) => <li key={entry.id} className={index < 3 ? 'top' : ''}><span className="rank-no">{index + 1}</span><span className="rank-name">{entry.name}</span><strong>{entry.score}</strong></li>)}</ol>;
+}
+
+function RosterPanel({ students }: { students: Student[] }) {
+  const roster = rosterSummary(students);
+  return <div className="roster-panel">
+    <div className="roster-group"><strong>在线 {roster.online.length}</strong><div className="bubble-names">{roster.online.map((name, index) => <span key={name + index} className="online">{name}</span>)}{!roster.online.length && <span>暂无</span>}</div></div>
+    <div className="roster-group"><strong>离线 {roster.offline.length}</strong><div className="bubble-names">{roster.offline.map((name, index) => <span key={name + index}>{name}</span>)}{!roster.offline.length && <span>暂无</span>}</div></div>
+  </div>;
+}
+
+function ToolsPanel({ tools }: { tools: Row[] }) {
+  if (!tools.length) return <Empty>当前课堂没有可用的教学工具。</Empty>;
+  return <div className="tool-list">{tools.map((tool, index) => <a key={index} href={str(tool.url)} target="_blank" rel="noopener noreferrer"><Icon name="grid" /><span>{field(tool, 'name') || '教学工具'}</span></a>)}</div>;
+}
+
+function AnalysisPanel({ items }: { items: AnalysisItem[] }) {
+  return <div className="analysis-panel">
+    <p className="bubble-ok"><Icon name="check" />课堂分析已生成</p>
+    {items.length > 0 && <div className="bubble-stats">{items.map(item => <div key={item.label}><strong>{item.value}</strong><span>{item.label}</span></div>)}</div>}
+  </div>;
+}
+
+function MorePanel({ lesson, busy, detail, handlers }: { lesson: Lesson | null; busy: boolean; detail: BubbleDetail; handlers: BubbleHandlers }) {
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  useEffect(() => { setConfirmEnd(false); }, [detail]);
+  useEffect(() => {
+    if (!confirmEnd) return;
+    const timer = setTimeout(() => setConfirmEnd(false), 4000);
+    return () => clearTimeout(timer);
+  }, [confirmEnd]);
+  if (detail) {
+    const back = <button className="bubble-back" onClick={handlers.back}><Icon name="left" />返回</button>;
+    const title = { rank: '课堂排名', roster: '在线名册', tools: '教学工具', analysis: '课堂分析', correction: '批改进度' }[detail.kind];
+    let content: React.ReactNode;
+    if (detail.kind === 'rank') content = <RankPanel entries={rankEntries(detail.value)} />;
+    else if (detail.kind === 'roster') content = <RosterPanel students={lesson?.students || []} />;
+    else if (detail.kind === 'tools') content = <ToolsPanel tools={list(detail.value)} />;
+    else if (detail.kind === 'analysis') content = <AnalysisPanel items={analysisSummary(detail.value)} />;
+    else content = <CorrectionStats value={detail.value} />;
+    return <div className="bubble-body"><div className="bubble-subhead">{back}<strong>{title}</strong></div>{content}</div>;
+  }
+  const actions: { key: string; label: string; icon: Parameters<typeof Icon>[0]['name']; run: () => void; hidden?: boolean; danger?: boolean }[] = [
+    { key: 'roster', label: '在线名册', icon: 'users', run: handlers.roster },
+    { key: 'rank', label: '课堂排名', icon: 'chart', run: handlers.rank },
+    { key: 'tools', label: '教学工具', icon: 'grid', run: handlers.tools, hidden: !permission(lesson, 10) },
+    { key: 'assistant', label: lesson?.assistant ? '关闭吉仔' : '吉仔助手', icon: 'spark', run: handlers.assistant, hidden: !permission(lesson, 11) },
+    { key: 'analysis', label: '课堂分析', icon: 'chart', run: handlers.analysis },
+  ];
+  return <div className="bubble-body">
+    <div className="more-grid">{actions.filter(action => !action.hidden).map(action => <button key={action.key} className="more-action" disabled={busy} onClick={action.run}><Icon name={action.icon} /><span>{action.label}</span></button>)}</div>
+    <button className={'bubble-end' + (confirmEnd ? ' on' : '')} disabled={busy || Boolean(lesson?.active)} onClick={() => { if (!confirmEnd) { setConfirmEnd(true); return; } setConfirmEnd(false); handlers.endLesson(); }}><Icon name="power" />{confirmEnd ? '再点一次确认下课' : '下课'}</button>
+    {Boolean(lesson?.active) && <p className="bubble-muted">请先结束当前互动。</p>}
+  </div>;
+}
+
+function InkPanel({ ink, handlers }: { ink: InkControls; handlers: BubbleHandlers }) {
+  return <div className="bubble-body">
+    <div className="ink-modes">
+      <button className={'ink-mode' + (ink.active && !ink.erasing ? ' on' : '')} onClick={() => { ink.setErasing(false); if (!ink.active) ink.setActive(true); }}><Icon name="ink" /><span>画笔</span></button>
+      <button className={'ink-mode' + (ink.erasing ? ' on' : '')} onClick={() => { ink.setErasing(true); ink.setActive(true); }}><Icon name="eraser" /><span>橡皮</span></button>
+      <button className="ink-mode" onClick={ink.undo}><Icon name="undo" /><span>撤销</span></button>
+      <button className="ink-mode" onClick={ink.clear}><Icon name="clear" /><span>清页</span></button>
+    </div>
+    <div className="ink-colors" aria-label="画笔颜色">{annotationColors.map(color => <button key={color} className={'ink-color' + (ink.color === color ? ' on' : '')} style={{ background: color }} aria-label={'颜色 ' + color} onClick={() => { ink.setColor(color); ink.setErasing(false); ink.setActive(true); }} />)}</div>
+    <div className="ink-widths" aria-label="画笔粗细">{annotationWidths.map(width => <button key={width} className={'ink-width' + (ink.width === width ? ' on' : '')} onClick={() => { ink.setWidth(width); if (!ink.active) ink.setActive(true); }}><i style={{ width: width * 2, height: width }} /></button>)}</div>
+    {ink.setPage && <div className="ink-page"><button className="ink-page-btn" onClick={() => ink.setPage?.(Math.max(1, ink.page - 1))} aria-label="上一页批注"><Icon name="left" /></button><span>第 {ink.page || 1} 页</span><button className="ink-page-btn" onClick={() => ink.setPage?.((ink.page || 1) + 1)} aria-label="下一页批注"><Icon name="right" /></button><small>页码不同步时可手动切换</small></div>}
+    <p className="bubble-muted">{ink.setPage ? '板书只保存在本机，不写入学校系统。' : '第 ' + (ink.page || 1) + ' 页 · 板书只保存在本机，不写入学校系统。'}</p>
+  </div>;
+}
+
+export function ToolBubble({ panel, lesson, detail, busy, error, ink, handlers }: {
+  panel: ToolKey;
+  lesson: Lesson | null;
+  detail: BubbleDetail;
+  busy: boolean;
+  error: string;
+  ink: InkControls;
+  handlers: BubbleHandlers;
+}) {
+  const active = lesson?.active || null;
+  let content: React.ReactNode;
+  if (panel === 'roll') content = <RollPanel active={active} busy={busy} handlers={handlers} />;
+  else if (panel === 'race') content = <RacePanel active={active} busy={busy} handlers={handlers} />;
+  else if (panel === 'quick') content = <QuickPanel active={active} busy={busy} handlers={handlers} />;
+  else if (panel === 'photo') content = <PhotoPanel active={active} busy={busy} detail={detail} handlers={handlers} />;
+  else if (panel === 'score') content = <ScorePanel lesson={lesson} busy={busy} handlers={handlers} />;
+  else if (panel === 'ink') content = <InkPanel ink={ink} handlers={handlers} />;
+  else content = <MorePanel lesson={lesson} busy={busy} detail={detail} handlers={handlers} />;
+  return <section className="toolbar-bubble" role="dialog" aria-label={bubbleTitles[panel]}>
+    <Head panel={panel} lesson={lesson} onClose={handlers.close} />
+    {error && <p className="bubble-error" role="alert">{error}</p>}
+    {!lesson ? <Empty>课堂未开始。</Empty> : lesson.closed && panel !== 'ink' ? <Empty>课堂已结束。</Empty> : content}
+  </section>;
+}
+
+export function ToolIconButton({ panel, selected, live, onClick }: { panel: ToolKey; selected: boolean; live?: boolean; onClick: () => void }) {
+  return <button className={'toolbar-icon' + (selected ? ' selected' : '')} aria-label={toolLabels[panel]} title={toolLabels[panel]} onClick={onClick}>
+    <Icon name={panel === 'score' ? 'score' : panel} />
+    {live && <span className="live-dot" />}
+  </button>;
+}

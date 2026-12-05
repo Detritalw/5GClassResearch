@@ -13,9 +13,15 @@ function toolbarBounds(slide, screen, { collapsed = false, detailsOpen = false }
   const area = display.bounds;
   const horizontalInset = 12;
   const bottomInset = 8;
-  const width = Math.max(Math.min(320, area.width), Math.min(area.width - horizontalInset * 2, 1450));
-  const maxHeight = Math.max(Math.min(58, area.height), Math.round(area.height / 3));
-  const desiredHeight = collapsed ? 58 : detailsOpen ? 340 : 112;
+  const available = Math.max(1, area.width - horizontalInset * 2);
+  const width = Math.min(available, !collapsed && detailsOpen ? 1450 : 540);
+  const perRow = Math.max(1, Math.floor((width - 28 + 6) / 58));
+  const rows = Math.max(1, Math.ceil(8 / perRow));
+  const dockHeight = rows * 50 + (rows - 1) * 6 + 24;
+  const maxHeight = !collapsed && detailsOpen
+    ? Math.max(1, area.height - bottomInset * 2)
+    : Math.max(Math.min(58, area.height), Math.round(area.height / 3));
+  const desiredHeight = !collapsed && detailsOpen ? Math.max(dockHeight, 340) : dockHeight;
   const height = Math.min(maxHeight, desiredHeight);
   return {
     x: area.x + Math.floor((area.width - width) / 2),
@@ -25,4 +31,17 @@ function toolbarBounds(slide, screen, { collapsed = false, detailsOpen = false }
   };
 }
 
-module.exports = { toolbarBounds };
+function inkBounds(slide, screen) {
+  if (!slide?.active) return null;
+  const convert = typeof screen.screenToDipPoint === 'function';
+  const topLeft = convert ? screen.screenToDipPoint({ x: slide.x, y: slide.y }) : { x: slide.x, y: slide.y };
+  const bottomRight = convert ? screen.screenToDipPoint({ x: slide.x + slide.width, y: slide.y + slide.height }) : { x: slide.x + slide.width, y: slide.y + slide.height };
+  return {
+    x: Math.round(topLeft.x),
+    y: Math.round(topLeft.y),
+    width: Math.max(1, Math.round(bottomRight.x - topLeft.x)),
+    height: Math.max(1, Math.round(bottomRight.y - topLeft.y)),
+  };
+}
+
+module.exports = { toolbarBounds, inkBounds };

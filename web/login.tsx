@@ -53,11 +53,7 @@ export function Login({ client, onSession, onBack, desktop }: { client: Client; 
     e.preventDefault();
     const data = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
     const input: Row = Object.fromEntries(data);
-    if (mode === 'scan') {
-      if (scan) { setScan(null); setScanGeneration(value => value + 1); return; }
-      if (!confirm('教师 APP 扫码登录可能影响其他设备会话，继续？')) return;
-    }
-    if (['password', 'link'].includes(mode) && !confirm('此操作可能影响其他设备会话，确认登录？')) return;
+    if (mode === 'scan' && scan) { setScan(null); setScanGeneration(value => value + 1); return; }
     if (['recovery', 'register'].includes(mode) && !confirm(input.action === 'code' ? '确认发送短信验证码？' : mode === 'register' ? '确认注册教师账号？' : '确认重置账号密码？')) return;
     setBusy(true); setMessage('');
     try {

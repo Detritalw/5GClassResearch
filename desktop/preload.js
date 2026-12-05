@@ -13,4 +13,11 @@ contextBridge.exposeInMainWorld('fivegDesktop', {
   certificateTrustStatus: () => ipcRenderer.invoke('trust:status'),
   trustCertificate: () => ipcRenderer.invoke('trust:install'),
   untrustCertificate: () => ipcRenderer.invoke('trust:uninstall'),
+  setInkMode: active => ipcRenderer.invoke('ink:mode', active === true),
+  setInkConfig: config => ipcRenderer.invoke('ink:config', config || {}),
+  setInkPage: page => ipcRenderer.invoke('ink:page', page),
+  requestInkState: () => ipcRenderer.invoke('ink:sync'),
+  inkCommand: command => ipcRenderer.invoke('ink:command', command || {}),
+  onInkState: callback => { const listen = (_event, state) => callback(state); ipcRenderer.on('ink:state', listen); return () => ipcRenderer.removeListener('ink:state', listen); },
+  onInkCommand: callback => { const listen = (_event, command) => callback(command); ipcRenderer.on('ink:command', listen); return () => ipcRenderer.removeListener('ink:command', listen); },
 });

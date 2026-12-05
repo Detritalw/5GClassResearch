@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { toolbarBounds } = require('../desktop/toolbar-layout');
+const { toolbarBounds, inkBounds } = require('../desktop/toolbar-layout');
 
 function screenAt(width, height, scale = 1) {
   return {
@@ -17,6 +17,7 @@ test('toolbar stays inside 1080p, 4K and scaled displays without covering the sl
     assert.ok(compact.width <= width / scale - 24);
     assert.ok(compact.y + compact.height <= height / scale);
     assert.ok(compact.height <= 112);
+    assert.equal(compact.height, 74, 'compact toolbar only covers the icon dock');
     assert.ok(compact.y >= height / scale / 2, 'compact toolbar starts below the slide midpoint');
     const details = toolbarBounds(slide, screenAt(width / scale, height / scale, scale), { detailsOpen:true });
     assert.ok(details.height <= 340);
@@ -42,4 +43,12 @@ test('toolbar follows the presentation monitor in a mixed-DPI dual-screen setup'
 
 test('toolbar returns no bounds after the slideshow ends', () => {
   assert.equal(toolbarBounds({ active:false }, screenAt(1920,1080)), null);
+  assert.equal(inkBounds({ active:false }, screenAt(1920,1080)), null);
+});
+
+test('annotation overlay covers the slide rectangle in DIP coordinates', () => {
+  const scaled = inkBounds({ active:true, x:1920, y:0, width:3840, height:2160 }, screenAt(5760,2160,1.5));
+  assert.deepEqual(scaled, { x:1280, y:0, width:2560, height:1440 });
+  const native = inkBounds({ active:true, x:0, y:0, width:1920, height:1080 }, screenAt(1920,1080));
+  assert.deepEqual(native, { x:0, y:0, width:1920, height:1080 });
 });
