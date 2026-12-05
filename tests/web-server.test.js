@@ -114,14 +114,20 @@ function upstream({ existingSheet = null, mutateSheet = null } = {}) {
 function memoryDesktop() {
   const entries = new Map();
   const blank = value => ({ autoStart: value?.autoStart === true, classId: Number(value?.classId) || 0, subjectId: Number(value?.subjectId) || 0, office: ['system', 'powerpoint', 'wps', 'internal'].includes(value?.office) ? value.office : 'system' });
+  const zeroPrefs = () => blank(null);
   return {
     token: 'desktop-test-token',
     accounts: {
       async load() {},
-      list: () => [...entries.values()].map(({ id, name }) => ({ id, name })),
-      lookup: id => entries.get(id),
+      list: () => [...entries.values()].filter(e => e.id !== '__device__').map(({ id, name }) => ({ id, name })),
+      lookup: id => id === '__device__' ? undefined : entries.get(id),
       get: id => blank(entries.get(id)?.prefs),
-      async remember(a) { entries.set(a.key, { ...(entries.get(a.key) || {}), id: a.key, name: a.store.user, uid: a.client.uid, sessionid: a.client.sessionid, uuid: a.client.uuid }); },
+      device: () => ({ classId: Number(entries.get('__device__')?.classId) || 0 }),
+      async setDevice(value) { entries.set('__device__', { classId: blank(value).classId }); return { classId: blank(value).classId }; },
+      async remember(a) {
+        const existing = entries.get(a.key);
+        entries.set(a.key, { ...(existing || {}), id: a.key, name: a.store.user, uid: a.client.uid, sessionid: a.client.sessionid, uuid: a.client.uuid, prefs: blank(existing?.prefs?.classId ? existing.prefs : { ...existing?.prefs, classId: Number(entries.get('__device__')?.classId) || 0 }) });
+      },
       async set(id, value) { const entry = entries.get(id); if (!entry) throw new Error('missing account'); entry.prefs = blank(value); return entry.prefs; },
       async forget(id) { entries.delete(id); },
     },
@@ -807,4 +813,20 @@ test('malformed upstream responses become generic 422 errors without echoing the
   const history = await read('push-history', { startDate: '2026-11-01', endDate: '2026-11-30', page: 1 });
   assert.equal(history.response.status, 422);
   assert.equal(history.data.error, '推送历史响应格式不符合预期');
+});
+
+test('desktop device class is stored per machine and prefills accounts', async t => {
+  const f = upstream(), desktop = memoryDesktop();
+  const base = await listen(t, { desktop, fetchImpl: f.fetchImpl });
+  const { cookie } = await login(base, { 'X-Fiveg-Desktop': 'desktop-test-token' });
+  const desktopHeaders = { 'X-Fiveg-Desktop': 'desktop-test-token' };
+  const saved = await request(base, '/api/auth/device-preferences', { method: 'POST', cookie, headers: { ...desktopHeaders, 'X-Classroom-Confirm': 'yes' }, body: { classId: 20 } });
+  assert.equal(saved.response.status, 200, JSON.stringify(saved.data));
+  assert.deepEqual(saved.data.desktop.device, { classId: 20 });
+  const unconfirmed = await request(base, '/api/auth/device-preferences', { method: 'POST', cookie, headers: desktopHeaders, body: { classId: 20 } });
+  assert.equal(unconfirmed.response.status, 409);
+  const invalid = await request(base, '/api/auth/device-preferences', { method: 'POST', cookie, headers: { ...desktopHeaders, 'X-Classroom-Confirm': 'yes' }, body: { classId: 999 } });
+  assert.equal(invalid.response.status, 422);
+  const overviewAgain = await request(base, '/api/session', { cookie, headers: desktopHeaders });
+  assert.equal(overviewAgain.data.desktop.device.classId, 20);
 });

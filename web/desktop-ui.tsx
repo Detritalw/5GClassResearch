@@ -53,14 +53,47 @@ export function CertificateTrust() {
   </div>;
 }
 
-export function DesktopSettings({ client, initial, onSave }: { client: Client; initial: DesktopPrefs | null; onSave: (s: Session) => void }) {
-  const [prefs, set] = useState(initial || emptyPrefs), [options, setOptions] = useState<ClassroomOption[]>([]), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
+export function DesktopSettings({ client, initial, device, onSave }: { client: Client; initial: DesktopPrefs | null; device?: { classId: number } | null; onSave: (s: Session) => void }) {
+  const firstSetup = !initial || (!initial.classId && !initial.subjectId);
+  const [prefs, set] = useState<DesktopPrefs>(initial || { ...emptyPrefs, autoStart: true });
+  const [deviceClassId, setDeviceClassId] = useState(device?.classId || initial?.classId || 0);
+  const [options, setOptions] = useState<ClassroomOption[]>([]), [err, setErr] = useState(''), [note, setNote] = useState(''), [busy, setBusy] = useState(false);
+  const pickedFor = useRef<number | null>(null);
   useEffect(() => { void client.request<ClassroomOption[]>('desktop/classroom-options').then(setOptions).catch(e => setErr(describe(e))); }, [client]);
-  const save = async (e: FormEvent) => {
-    e.preventDefault(); setErr(''); setBusy(true);
-    try { onSave(await client.request<Session>('auth/preferences', prefs)); } catch (e) { setErr(describe(e)); } finally { setBusy(false); }
+  const classes = [...new Map(options.map(o => [o.classId, o.className])).entries()].map(([id, name]) => ({ id, name }));
+  const subjects = [...new Map(options.filter(o => !deviceClassId || o.classId === deviceClassId).map(o => [o.subjectId, o.subjectName])).entries()].map(([id, name]) => ({ id, name }));
+  // 教师只有一个学科时自动选中；每个本机班级只自动填一次，避免覆盖用户选择。
+  useEffect(() => {
+    if (!options.length || pickedFor.current === deviceClassId) return;
+    pickedFor.current = deviceClassId;
+    if (subjects.length === 1 && !prefs.subjectId) set(p => ({ ...p, subjectId: subjects[0].id, autoStart: firstSetup ? true : p.autoStart }));
+  }, [options, deviceClassId]);
+  const saveDevice = async () => {
+    setErr(''); setNote(''); setBusy(true);
+    try { onSave(await client.request<Session>('auth/device-preferences', { classId: deviceClassId }, { confirmed: true })); setNote('已保存本机教室班级。'); }
+    catch (e) { setErr(describe(e)); } finally { setBusy(false); }
   };
-  return <section className="panel"><h2>大屏与开课设置</h2><form className="stack" onSubmit={save}><label className="check"><input type="checkbox" checked={prefs.autoStart} onChange={e => set(p => ({...p,autoStart:e.target.checked}))}/>登录后自动开课，有进行中的课时恢复</label><label>默认班级与学科<select value={prefs.classId + ':' + prefs.subjectId} onChange={e => { const [classId,subjectId] = e.target.value.split(':').map(Number); set(p => ({...p,classId,subjectId})); }}><option value="0:0">请选择开课班级与学科</option>{options.map(o => <option key={o.classId + ':' + o.subjectId} value={o.classId + ':' + o.subjectId}>{o.className} · {o.subjectName}</option>)}</select></label><label>默认放映方式<select value={prefs.office} onChange={e => set(p => ({...p,office:e.target.value as DesktopPrefs['office']}))}><option value="system">跟随 Windows 系统默认</option><option value="powerpoint">Microsoft PowerPoint</option><option value="wps">WPS 演示</option><option value="internal">应用内放映</option></select></label><button className="primary" disabled={busy || (prefs.autoStart && (!prefs.classId || !prefs.subjectId))}>保存开课设置</button></form>{err && <p role="alert" className="message error">{err}</p>}<CertificateTrust /></section>;
+  const save = async (e: FormEvent) => {
+    e.preventDefault(); setErr(''); setNote(''); setBusy(true);
+    const classId = deviceClassId || prefs.classId;
+    if (prefs.autoStart && (!classId || !prefs.subjectId)) { setErr('开启自动开课前请选择班级和学科'); setBusy(false); return; }
+    try {
+      if (deviceClassId !== (device?.classId || 0)) await client.request<Session>('auth/device-preferences', { classId: deviceClassId }, { confirmed: true });
+      onSave(await client.request<Session>('auth/preferences', { ...prefs, classId }));
+      setNote(prefs.autoStart ? '已保存：下次登录会自动开课（优先恢复进行中的课堂）。' : '已保存开课设置。');
+    } catch (e) { setErr(describe(e)); } finally { setBusy(false); }
+  };
+  return <section className="panel"><h2>大屏与开课设置</h2>
+    <div className="subpanel"><h3>本机教室班级</h3><p className="muted">这台教室电脑所属的班级。保存在本机（DPAPI 加密），所有在本机登录的老师默认使用该班级；学科跟随老师账号。</p>
+      <div className="form-row"><label>本机班级<select value={deviceClassId} onChange={e => { const next = Number(e.target.value); setDeviceClassId(next); if (!next) return; set(p => ({ ...p, classId: next, subjectId: options.some(o => o.classId === next && o.subjectId === p.subjectId) ? p.subjectId : 0 })); }}><option value={0}>未设置（按账号选择）</option>{classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><button disabled={busy} onClick={() => void saveDevice()}>保存本机班级</button></div>
+    </div>
+    <form className="stack" onSubmit={save}><h3>本账号开课设置</h3>
+      {deviceClassId === 0 && <label>默认班级<select value={prefs.classId} onChange={e => { const classId = Number(e.target.value); set(p => ({ ...p, classId, subjectId: options.some(o => o.classId === classId && o.subjectId === p.subjectId) ? p.subjectId : 0 })); }}><option value={0}>请选择班级</option>{classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
+      <label>默认学科<select value={prefs.subjectId} onChange={e => set(p => ({ ...p, subjectId: Number(e.target.value) }))}><option value={0}>请选择学科</option>{subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>
+      <label className="check"><input type="checkbox" checked={prefs.autoStart} onChange={e => set(p => ({ ...p, autoStart: e.target.checked }))} />登录后自动开课：优先恢复进行中的课堂，否则按本机班级和默认学科开课</label>
+      <label>默认放映方式<select value={prefs.office} onChange={e => set(p => ({ ...p, office: e.target.value as DesktopPrefs['office'] }))}><option value="system">跟随 Windows 系统默认</option><option value="powerpoint">Microsoft PowerPoint</option><option value="wps">WPS 演示</option><option value="internal">应用内放映</option></select></label>
+      <button className="primary" disabled={busy}>保存开课设置</button></form>
+    {err && <p role="alert" className="message error">{err}</p>}{note && <p role="status" className="message">{note}</p>}<CertificateTrust /></section>;
 }
 
 export function useDesktopCourseware() {

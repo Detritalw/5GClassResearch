@@ -139,9 +139,15 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
     teachers.set(key, a); s.accounts.set(key, a); s.active = key; s.scan = null;
     if (desktop) {
       try { await desktop.accounts.remember(a); } catch { s.storageError = '此电脑的安全存储不可用，账号仅在本次使用中有效。'; }
-      s.desktop = { data: { saved: desktop.accounts.list(), prefs: desktop.accounts.get(a.key), storageError: s.storageError || '' } };
+      if (!s.desktop) s.desktop = { data: null };
+      refreshDesktop(s);
     }
   }
+  const devicePrefs = () => typeof desktop?.accounts.device === 'function' ? desktop.accounts.device() : { classId: 0 };
+  const refreshDesktop = s => {
+    if (!s.desktop) return;
+    s.desktop.data = { saved: desktop.accounts.list(), prefs: s.active ? desktop.accounts.get(s.active) : null, device: devicePrefs(), storageError: s.storageError || '' };
+  };
   const handler = async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -193,8 +199,16 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
             const a = s.accounts.get(s.active);
             if (!a || a.client.expired) throw fail(401, '请先登录');
             if (input.autoStart && !(await enqueue(a, () => classroom.subjects.run(a, { classId: input.classId }))).some(row => Number(row.id) === Number(input.subjectId))) throw fail(422, '请选择正确的默认学科');
-            const prefs = await desktop.accounts.set(a.key, input);
-            s.desktop.data = { saved: desktop.accounts.list(), prefs, storageError: s.storageError || '' };
+            await desktop.accounts.set(a.key, input);
+            refreshDesktop(s);
+          } else if (action === 'device-preferences' && desktop) {
+            const a = s.accounts.get(s.active);
+            if (!a || a.client.expired) throw fail(401, '请先登录');
+            confirm(req, input);
+            const classId = Number(input.classId) || 0;
+            if (classId && !(await enqueue(a, () => auth.classroomOptions(a))).some(row => Number(row.classId) === classId)) throw fail(422, '请选择当前账号可见的班级');
+            await desktop.accounts.setDevice({ classId });
+            refreshDesktop(s);
           } else if (action === 'classroom-options' && desktop) {
             const a = s.accounts.get(s.active);
             if (!a || a.client.expired) throw fail(401, '请先登录');
@@ -249,10 +263,10 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
             if (a) await ai.clear(a);
             if (a) push.clear(a.key);
             s.accounts.delete(s.active); s.active = null;
-            if (s.desktop) s.desktop.data = { saved: desktop.accounts.list(), prefs: null, storageError: s.storageError || '' };
+            refreshDesktop(s);
           } else throw fail(404, '操作不存在');
           if (s.desktop && s.active) {
-            s.desktop.data = { saved: desktop.accounts.list(), prefs: desktop.accounts.get(s.active), storageError: s.storageError || '' };
+            refreshDesktop(s);
           }
           return overview(s);
         });
