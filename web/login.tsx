@@ -96,20 +96,19 @@ export function Login({ client, onSession, onBack, desktop }: { client: Client; 
   const tabs = desktopClient ? [modes[1], modes[0], ...modes.slice(2)] : modes;
   return <main className={'login-screen' + (desktopClient ? ' desktop-login' : '')}>
     <div className="login-brand">
-      <div className="login-head"><div className="logo">5G</div><div><p className="eyebrow">{desktopClient ? 'TEACHER DESKTOP' : '教师工作台'}</p><h1>{desktopClient ? '高效课堂 · 大屏' : '高效课堂'}</h1></div></div>
+      <div className="login-head"><div className="logo">5G</div><div>{!desktopClient && <p className="eyebrow">教师工作台</p>}<h1>{desktopClient ? '高效课堂 · 大屏' : '高效课堂'}</h1></div></div>
       {desktopClient ? <section className="saved-accounts" aria-label="历史登录">
-        <div className="between"><h2>本机已保存账号</h2>{saved.length > 0 && <span className="muted small">点击直接登录</span>}</div>
+        <div className="between"><h2>本机已保存账号</h2></div>
         {!saved.length && <p className="empty">还没有保存的账号。扫码或登录后会保存在本机。</p>}
         <ul className="saved-list">{saved.map(a => <li key={a.id} className="saved-card">
           <button className="saved-enter" disabled={busy} title={'使用 ' + a.name + ' 登录'} onClick={() => void savedAction(a.id)}>
             <span className="avatar">{initials(a.name)}</span>
-            <span className="saved-name"><b>{a.name}</b><small>点击进入工作台</small></span>
+            <span className="saved-name"><b>{a.name}</b></span>
             <span className="saved-go">进入</span>
           </button>
           <button className="quiet saved-remove" disabled={busy} aria-label={'移除 ' + a.name} onClick={() => void savedAction(a.id, true)}>移除</button>
         </li>)}</ul>
-      </section> : <p className="muted">从备课、课中互动，到课后分析。</p>}
-      <AppearanceControls compact />
+      </section> : <><p className="muted">从备课、课中互动，到课后分析。</p><AppearanceControls compact /></>}
     </div>
     <section className="panel login-panel"><h2>{onBack ? '添加账号' : '登录教师账号'}</h2>
       <div className="tabs" aria-label="登录方式">{tabs.map(([key, label]) => <button type="button" key={key} disabled={busy} className={key === mode ? 'selected' : ''} onClick={() => void choose(key)}>{label}</button>)}</div>

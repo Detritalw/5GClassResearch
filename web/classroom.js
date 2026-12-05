@@ -43,7 +43,7 @@ function lessonState(account) {
   return {
     info: { id: Number(info.lesson_id), name: info.class_name, date: f.classroomDate, today: info.date },
     closed: f.classroomClosed,
-    writable: !f.classroomClosed && f.classroomDate === (info.date || day()),
+    writable: !f.classroomClosed,
     students: f.onlineStudents.map(s => ({ id: Number(s.stu_id ?? s.id), name: s.stu_name ?? s.name, online: Number(s.online_status) === 1 })),
     handouts: f.classroomHandouts.map(h => ({ id: Number(h.object_id), name: h.name, book: h.book_name, updated: h.update_time ?? null })),
     tasks: f.classroomTasks.map(h => ({ id: h.object_id, name: h.name, status: h.status })),
@@ -60,7 +60,7 @@ function lessonState(account) {
 function live(account, write = false) {
   const state = lessonState(account);
   if (!state) throw new ApiError('请先打开课堂');
-  if (write && !state.writable) throw new ApiError('当前课堂已结束或处于回看模式');
+  if (write && !state.writable) throw new ApiError('当前课堂已结束');
   return state.info.id;
 }
 
@@ -112,7 +112,7 @@ const classroom = {
   date: { async run(a, b) {
     live(a);
     if (typeof b.date !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(b.date) || new Date(b.date).toJSON()?.slice(0, 10) !== b.date) throw new ApiError('请输入有效日期');
-    if (a.features.classroomLive.active) throw new ApiError('请先结束当前互动再回看');
+    if (a.features.classroomLive.active) throw new ApiError('请先结束当前互动再切换日期');
     const closed = a.features.classroomClosed;
     await a.features.loadClassroomDate(b.date);
     if (closed) a.features.classroomClosed = true;

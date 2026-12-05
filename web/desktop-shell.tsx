@@ -55,7 +55,7 @@ export function DesktopShell({ session, page, onPage, onAdd, onAuth, children }:
   const managing = page === 'manage' || Boolean(section);
   const title = page === 'classroom' ? (live ? '上课工作台' : '开课区') : page === 'manage' ? '教学管理' : section?.name || '教学管理';
   const subtitle = page === 'classroom' && live && lesson
-    ? [lesson.info.name || '当前课堂', lesson.writable ? '课堂进行中' : '回看模式', lesson.students.filter(s => s.online).length + ' 人在线'].join(' · ')
+    ? [lesson.info.name || '当前课堂', lesson.students.filter(s => s.online).length + ' 人在线'].join(' · ')
     : [account.name + ' 老师', today()].join(' · ');
   useEffect(() => {
     if (!menu) return;
@@ -106,7 +106,6 @@ export function ManageLauncher({ onOpen }: { onOpen: (key: string) => void }) {
     {desktopSections.map(s => <button key={s.key} className="bs-launch" onClick={() => onOpen(s.key)}>
       <span className="bs-launch-icon"><Icon name={s.icon} size={24} /></span>
       <strong>{s.name}</strong>
-      <small>{s.desc}</small>
     </button>)}
   </section>;
 }

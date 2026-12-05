@@ -57,7 +57,7 @@ function Waiting({ children }: { children: React.ReactNode }) {
 
 function RollPanel({ active, busy, handlers }: { active: Tool | null; busy: boolean; handlers: BubbleHandlers }) {
   if (!active || active.kind !== 'roll') return <div className="bubble-body">
-    <Empty>从当前在线学生中随机选一名。</Empty>
+    <Empty>点击开始随机点名</Empty>
     <button className="bubble-primary" disabled={busy} onClick={() => handlers.start('roll')}><Icon name="roll" />开始点名</button>
   </div>;
   return <div className="bubble-body">
@@ -71,7 +71,7 @@ function RollPanel({ active, busy, handlers }: { active: Tool | null; busy: bool
 
 function RacePanel({ active, busy, handlers }: { active: Tool | null; busy: boolean; handlers: BubbleHandlers }) {
   if (!active || active.kind !== 'race') return <div className="bubble-body">
-    <Empty>学生按下抢答后，这里显示第一名。</Empty>
+    <Empty>点击发起学生抢答</Empty>
     <button className="bubble-primary" disabled={busy} onClick={() => handlers.start('race')}><Icon name="race" />发起抢答</button>
   </div>;
   const winner = active.studentName;
@@ -84,7 +84,7 @@ function RacePanel({ active, busy, handlers }: { active: Tool | null; busy: bool
 
 function QuickPanel({ active, busy, handlers }: { active: Tool | null; busy: boolean; handlers: BubbleHandlers }) {
   if (!active || active.kind !== 'quick') return <div className="bubble-body">
-    <Empty>发起后学生端会出现选项作答。</Empty>
+    <Empty>点击发起选项作答</Empty>
     <button className="bubble-primary" disabled={busy} onClick={() => handlers.start('quick')}><Icon name="quick" />发起快速作答</button>
   </div>;
   const summary = quickSummary(active.results);
@@ -255,7 +255,6 @@ function MorePanel({ lesson, busy, detail, handlers }: { lesson: Lesson | null; 
   return <div className="bubble-body">
     <div className="more-grid">{actions.filter(action => !action.hidden).map(action => <button key={action.key} className="more-action" disabled={busy} onClick={action.run}><Icon name={action.icon} size={24} /><span>{action.label}</span></button>)}</div>
     <button className={'bubble-end' + (confirmEnd ? ' on' : '')} onClick={() => { if (!confirmEnd) { setConfirmEnd(true); return; } setConfirmEnd(false); handlers.endLesson(); }}><Icon name="power" />{confirmEnd ? '再点一次确认下课' : '下课'}</button>
-    {Boolean(lesson?.active) && <p className="bubble-muted">下课会一并结束进行中的互动。</p>}
   </div>;
 }
 
@@ -295,7 +294,7 @@ export function ToolBubble({ panel, lesson, detail, busy, error, ink, handlers }
   return <section className="toolbar-bubble" role="dialog" aria-label={bubbleTitles[panel]}>
     <Head panel={panel} lesson={lesson} onClose={handlers.close} />
     {error && <p className="bubble-error" role="alert">{error}</p>}
-    {!lesson ? <Empty>课堂未开始。</Empty> : lesson.closed && panel !== 'ink' ? <Empty>课堂已结束。</Empty> : !lesson.writable && panel !== 'ink' ? <Empty>当前处于回看模式，仅可查看与批注。</Empty> : content}
+    {!lesson ? <Empty>课堂未开始。</Empty> : lesson.closed && panel !== 'ink' ? <Empty>课堂已结束。</Empty> : content}
   </section>;
 }
 

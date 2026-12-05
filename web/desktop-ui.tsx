@@ -74,15 +74,14 @@ export function CertificateTrust() {
       else { setNote(result.trusted ? '证书仍在受信任存储中，请刷新核对。' : '已移除本机信任。'); setInfo({ ...info, ...result }); }
     } catch (e) { setErr(describe(e)); } finally { setBusy(false); }
   };
+  if (!info || info.signed === false) return info ? <p className="muted small">当前应用未签名，仅使用签名安装包时可配置本机信任证书。</p> : null;
   return <div className="subpanel"><h3>本机信任证书</h3>
-    <details className="hint"><summary>为什么需要信任</summary><p>安装器与程序使用内部代码签名证书。把该证书加入本机受信任存储后，UAC 和安装器会显示发布者而不是“未知发布者”。此操作需要管理员权限，只信任当前应用自身的签名证书。</p></details>
+    <details className="hint"><summary>说明</summary><p>把内部代码签名证书加入本机受信任存储后，UAC 和安装器会显示发布者名称。</p></details>
     {err && <p role="alert" className="message error">{err}</p>}{note && <p role="status" className="message">{note}</p>}
-    {!info ? <p className="muted">{busy ? '正在读取证书状态…' : '无法读取证书状态。'}</p> : info.signed === false ? <p className="message">当前应用未签名，没有可信任的发布者证书。请使用签名后的安装包。</p> : <>
-      <p>证书：{info.subject || '--'}</p>
-      <p className="muted">指纹 {info.thumbprint || '--'} · 到期 {info.notAfter || '--'}</p>
-      <p>本机状态：<strong>{info.trusted ? '已信任' : '未信任'}</strong></p>
-      <div className="actions"><button disabled={busy || info.trusted} onClick={() => void refresh()}>刷新状态</button><button className="primary" disabled={busy || info.trusted} onClick={() => void install()}>一键信任此证书（管理员）</button><button className="danger" disabled={busy || !info.trusted} onClick={() => void uninstall()}>移除信任</button></div>
-    </>}
+    <p>证书：{info.subject || '--'}</p>
+    <p className="muted">指纹 {info.thumbprint || '--'} · 到期 {info.notAfter || '--'}</p>
+    <p>本机状态：<strong>{info.trusted ? '已信任' : '未信任'}</strong></p>
+    <div className="actions"><button disabled={busy || info.trusted} onClick={() => void refresh()}>刷新状态</button><button className="primary" disabled={busy || info.trusted} onClick={() => void install()}>一键信任此证书（管理员）</button><button className="danger" disabled={busy || !info.trusted} onClick={() => void uninstall()}>移除信任</button></div>
   </div>;
 }
 
