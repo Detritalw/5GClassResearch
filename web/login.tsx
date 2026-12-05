@@ -1,3 +1,4 @@
+import { confirmDialog } from './dialog';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Client, asRow, describe, list, str } from './client';
@@ -63,7 +64,7 @@ export function Login({ client, onSession, onBack, desktop }: { client: Client; 
       setScanGeneration(value => value + 1);
       return;
     }
-    if (['recovery', 'register'].includes(mode) && !confirm(input.action === 'code' ? '确认发送短信验证码？' : mode === 'register' ? '确认注册教师账号？' : '确认重置账号密码？')) return;
+    if (['recovery', 'register'].includes(mode) && !await confirmDialog(input.action === 'code' ? '确认发送短信验证码？' : mode === 'register' ? '确认注册教师账号？' : '确认重置账号密码？')) return;
     setBusy(true); setMessage('');
     try {
       if (mode === 'recovery' || mode === 'register') {
@@ -81,7 +82,7 @@ export function Login({ client, onSession, onBack, desktop }: { client: Client; 
   };
   const remaining = Math.max(0, Math.ceil((codeUntil - clock) / 1000));
   const savedAction = async (id: string, forget = false) => {
-    if (busy || forget && !confirm('从这台电脑移除账号？')) return;
+    if (busy || forget && !await confirmDialog('从这台电脑移除账号？')) return;
     setBusy(true); setMessage('');
     try {
       const result = await client.request<Session>(forget ? 'auth/forget-saved' : 'auth/saved', { id }, { confirmed: forget });

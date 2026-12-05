@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('fivegDesktop', {
   raiseToolbar: () => ipcRenderer.invoke('ink:raise'),
   choosePhoto: () => ipcRenderer.invoke('photo:choose'),
   capturePhoto: () => ipcRenderer.invoke('photo:capture'),
+  slideNav: direction => ipcRenderer.invoke('slide:nav', direction),
   inkCommand: command => ipcRenderer.invoke('ink:command', command || {}),
   onInkState: callback => { const listen = (_event, state) => callback(state); ipcRenderer.on('ink:state', listen); return () => ipcRenderer.removeListener('ink:state', listen); },
   onInkCommand: callback => { const listen = (_event, command) => callback(command); ipcRenderer.on('ink:command', listen); return () => ipcRenderer.removeListener('ink:command', listen); },

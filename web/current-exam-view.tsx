@@ -1,3 +1,4 @@
+import { confirmDialog } from './dialog';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { asRow, ClientError, describe, list, str } from './client';
@@ -68,7 +69,7 @@ function ExamOverview({ client, classes, onExpired }: { client: Client; classes:
     const grade = list(options.grades).find(row => Number(row.id) === body.gradeId);
     const type = list(options.types).find(row => row.id === body.type);
     const subjects = list(options.subjects).filter(row => body.subjectIds.includes(Number(row.id)));
-    if (!confirm(`创建考试“${body.name}”？\n年级：${str(grade?.name)}\n类型：${str(type?.name)}\n科目：${subjects.map(row => str(row.name)).join('、')}\n日期：${body.startDate} 至 ${body.endDate}`)) return;
+    if (!await confirmDialog(`创建考试“${body.name}”？\n年级：${str(grade?.name)}\n类型：${str(type?.name)}\n科目：${subjects.map(row => str(row.name)).join('、')}\n日期：${body.startDate} 至 ${body.endDate}`)) return;
     const result = await run(() => client.request('exam/current-exam-create', body, { confirmed: true }));
     if (result !== undefined) { setNotice('考试已创建，正在刷新列表。'); await loadList(1); }
   };
@@ -81,7 +82,7 @@ function ExamOverview({ client, classes, onExpired }: { client: Client; classes:
     });
     if (!rows.length) { setError('请至少完整填写一个科目的考试日期和起止时间'); return; }
     if (rows.some(row => !day(row.date) || !time(row.start) || !time(row.end))) { setError('已填写的科目必须同时包含日期、开始时间和结束时间'); return; }
-    if (!confirm(`保存“${str(selected.name)}”的考试排期？\n` + rows.map(row => `${str(subjects.find(subject => Number(subject.id) === row.subjectId)?.name)}：${row.date} ${row.start}-${row.end}`).join('\n'))) return;
+    if (!await confirmDialog(`保存“${str(selected.name)}”的考试排期？\n` + rows.map(row => `${str(subjects.find(subject => Number(subject.id) === row.subjectId)?.name)}：${row.date} ${row.start}-${row.end}`).join('\n'))) return;
     setBusy(true); setError(''); setNotice('');
     try {
       await client.request('exam/current-exam-schedule', { id: Number(selected.id), rows }, { confirmed: true });
@@ -201,7 +202,7 @@ function PaperTasks({ client, onExpired }: { client: Client; onExpired: () => vo
     if (!selected || !draft) return;
     const text = asRow(draft.text), groupRows = list(draft.groups);
     if (!str(text.title).trim()) { state.setError('请填写试卷标题'); return; }
-    if (!confirm(`保存试卷“${str(text.title)}”？\n将重读试卷版本，变化时不会写入。`)) return;
+    if (!await confirmDialog(`保存试卷“${str(text.title)}”？\n将重读试卷版本，变化时不会写入。`)) return;
     const result = await state.run(() => client.request<Row>('exam/current-exam-paper-editor-save', {
       token: str(selected.token), text,
       template: Array.isArray(draft.template) ? draft.template : [], sort: str(draft.sort),
@@ -214,14 +215,14 @@ function PaperTasks({ client, onExpired }: { client: Client; onExpired: () => vo
   };
   const saveSheet = async () => {
     if (!selected) return;
-    if (!confirm(`保存答题卡“${str(settings.title)}”？\n纸张：${str(settings.paper)} · ${str(settings.paper) === 'A3' ? str(settings.columns) + ' 栏' : '1 栏'}\n考号：${str(settings.identity)} · ${str(settings.digits)} 位\n系统将重新生成完整坐标并回读。`)) return;
+    if (!await confirmDialog(`保存答题卡“${str(settings.title)}”？\n纸张：${str(settings.paper)} · ${str(settings.paper) === 'A3' ? str(settings.columns) + ' 栏' : '1 栏'}\n考号：${str(settings.identity)} · ${str(settings.digits)} 位\n系统将重新生成完整坐标并回读。`)) return;
     const result = await state.run(() => client.request<Row>('exam/current-exam-paper-sheet-save', { token: str(selected.token), settings }, { confirmed: true }));
     if (result) { setSettings(asRow(result.settings)); setAreas(list(result.areas)); setPages(Number(result.pages) || 0); state.setNotice('答题卡已保存并回读。'); }
   };
   const finish = async () => {
     if (!selected || !bookId || !chapterIds.length) { state.setError('请选择教材和至少一个章节'); return; }
     const names = chapters.filter(row => chapterIds.includes(Number(row.id))).map(row => str(row.name)).join('、');
-    if (!confirm(`完成组卷“${str(selected.name)}”？\n教材：${str(books.find(book => Number(book.id) === bookId)?.name)}\n章节：${names}\n完成后将继续回读任务状态。`)) return;
+    if (!await confirmDialog(`完成组卷“${str(selected.name)}”？\n教材：${str(books.find(book => Number(book.id) === bookId)?.name)}\n章节：${names}\n完成后将继续回读任务状态。`)) return;
     const result = await state.run(() => client.request<Row>('exam/current-exam-paper-finish', { token: str(selected.token), bookId, chapterIds }, { confirmed: true }));
     if (result) { state.setNotice(str(result.message) || '已完成组卷并回读任务状态。'); await load(1); }
   };
@@ -276,7 +277,7 @@ function MarkingTasks({ client, onExpired }: { client: Client; onExpired: () => 
     const values = responses.flatMap(row => scores[str(row.token)] ? [{ responseToken: str(row.token), values: scores[str(row.token)] }] : []);
     if (!values.length) { state.setError('请至少填写一份评分'); return; }
     if (values.some(item => item.values.length !== Math.max(1, parts) || item.values.some(value => value === ''))) { state.setError(`每份须填写 ${Math.max(1, parts)} 个得分`); return; }
-    if (!confirm(`提交 ${values.length} 份人工评分？\n题目：第 ${str(question.no)} 题 ${str(question.type)}\n提交后不会自动重放未知结果。`)) return;
+    if (!await confirmDialog(`提交 ${values.length} 份人工评分？\n题目：第 ${str(question.no)} 题 ${str(question.type)}\n提交后不会自动重放未知结果。`)) return;
     const result = await state.run(() => client.request<Row>('exam/current-exam-marking-submit', { taskToken: str(task?.token), questionToken: str(question.token), scores: values }, { confirmed: true }));
     if (result) {
       const failures = list(result.failures);

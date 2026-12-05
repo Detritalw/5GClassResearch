@@ -1,3 +1,4 @@
+import { confirmDialog } from './dialog';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { asRow, ClientError, describe, list, str } from './client';
@@ -268,7 +269,7 @@ export function TaskEditor({ client, kind, row, onClose, onSaved, onExpired }: {
     if (kind === 'exam' && examGroups.some(group => group.question_list.some(question => question.ask_list.some(ask => !int(ask.score))))) return setError('请填写所有小问分值');
     if (scoreSet && kind === 'task' && resources.some(resource => resource.resource_type === 1 && resource.ask_list.some(ask => !int(ask.score)))) return setError('请填写所有小问分值');
     if (standardSet && (!Number(standardValue) || !Number(standardReward))) return setError('请填写有效的达标率和奖励分');
-    if (!confirm('确认' + (editing ? '保存' : '创建') + (kind === 'task' ? '作业' : '考试') + '“' + name.trim() + '”？\n接收班级 ' + classes.length + ' 个，内容 ' + itemCount + ' 项，总分 ' + total + ' 分。')) return;
+    if (!await confirmDialog('确认' + (editing ? '保存' : '创建') + (kind === 'task' ? '作业' : '考试') + '“' + name.trim() + '”？\n接收班级 ' + classes.length + ' 个，内容 ' + itemCount + ' 项，总分 ' + total + ' 分。')) return;
     setBusy(true); setError(''); setNotice('');
     const common = { name: name.trim(), shareType, answerOpenType, answerOpenTime: answerOpenType === 3 ? answerMinutes : 0,
       scoreShowType, standardSet: standardSet ? 1 : 0, standardValue, standardReward, correctType };

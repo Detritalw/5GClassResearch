@@ -1,3 +1,4 @@
+import { confirmDialog } from './dialog';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Client, describe } from './client';
@@ -30,6 +31,7 @@ export type DesktopBridge = {
   raiseToolbar: () => Promise<void>;
   choosePhoto: () => Promise<{ name: string; bytes: Uint8Array } | null>;
   capturePhoto: () => Promise<{ name: string; bytes: Uint8Array } | null>;
+  slideNav: (direction: 'prev' | 'next') => Promise<void>;
   inkCommand: (command: InkCommandMessage) => Promise<void>;
   onInkState: (cb: (state: InkStateMessage) => void) => () => void;
   onInkCommand: (cb: (command: InkCommandMessage) => void) => () => void;
@@ -48,7 +50,7 @@ export function CertificateTrust() {
   if (!bridge?.trustCertificate) return null;
   const install = async () => {
     if (!info?.signed) return;
-    if (!confirm(`将把本机应用的签名证书安装到 Windows 的“受信任的发布者”和“受信任的根证书颁发机构”，需要管理员权限（会弹出 UAC）。\n\n证书：${info.subject}\n指纹：${info.thumbprint}\n到期：${info.notAfter}\n\n只信任当前应用 exe 的签名证书。继续？`)) return;
+    if (!await confirmDialog(`将把本机应用的签名证书安装到 Windows 的“受信任的发布者”和“受信任的根证书颁发机构”，需要管理员权限（会弹出 UAC）。\n\n证书：${info.subject}\n指纹：${info.thumbprint}\n到期：${info.notAfter}\n\n只信任当前应用 exe 的签名证书。继续？`)) return;
     setBusy(true); setErr(''); setNote('');
     try {
       const result = await bridge.trustCertificate();
@@ -60,7 +62,7 @@ export function CertificateTrust() {
   };
   const uninstall = async () => {
     if (!info?.trusted) return;
-    if (!confirm('从本机移除对该签名证书的信任？已安装的应用不会被卸载，但再次运行安装器会恢复“未知发布者”提示。')) return;
+    if (!await confirmDialog('从本机移除对该签名证书的信任？已安装的应用不会被卸载，但再次运行安装器会恢复“未知发布者”提示。')) return;
     setBusy(true); setErr(''); setNote('');
     try {
       const result = await bridge.untrustCertificate();
@@ -216,6 +218,8 @@ export function LocalSlides({ deck, close, renderToolbar }: { deck: LocalDeck; c
       <canvas ref={canvas} aria-label={'第 '+page+' 页'} />
       <InkCanvas page={page} pages={inkPages} setPages={setInkPages} active={inkActive} color={inkColor} width={inkWidth} erasing={inkErasing} />
     </>}</div>
+    <button className="local-edge prev" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))} aria-label="上一页" title="上一页"><Icon name="up" /></button>
+    <button className="local-edge next" disabled={page >= total} onClick={() => setPage(p => Math.min(total || 1, p + 1))} aria-label="下一页" title="下一页"><Icon name="down" /></button>
     {renderToolbar(localInk)}
   </section>;
 }

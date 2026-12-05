@@ -1,3 +1,4 @@
+import { confirmDialog } from './dialog';
 import { useState } from 'react';
 import { asRow, Client, ClientError, describe, field, list, str } from './client';
 import type { Row } from './client';
@@ -101,7 +102,7 @@ export function MoralEvaluatePanel({ client, rows, onReload, onExpired }: { clie
       details.push({ cls_id: targetClasses[classIndex].id, target_id: targets[targetIndex].id, score: Number(cell.score) || 0, desc: cell.desc });
     }));
     if (!details.length) { setError('请填写至少一个班级的指标分数'); return; }
-    if (!confirm(`确认保存考评“${name}”？将提交 ${details.length} 个已填写或已修改单元格。`)) return;
+    if (!await confirmDialog(`确认保存考评“${name}”？将提交 ${details.length} 个已填写或已修改单元格。`)) return;
     await run(async () => {
       await client.request('workbench/moral-evaluate-save', { id: numeric(editing.eid), name, details }, { confirmed: true });
       setEditing(null); setCells([]);
@@ -165,7 +166,7 @@ export function MoralPraisePanel({ client, rows, onReload, onExpired }: { client
     };
     if (!entry.classId || !entry.targetId || !entry.date || !entry.desc) { setError('请选择班级、指标、日期并填写描述'); return; }
     const target = targets.find(row => row.id === entry.targetId), cls = classes.find(row => row.id === entry.classId);
-    if (!confirm(`确认保存${entry.pwType === 1 ? '表扬' : '警示'}？\n${cls?.name || entry.classId} · ${target?.name || entry.targetId} · ${entry.date}\n${entry.desc}`)) return;
+    if (!await confirmDialog(`确认保存${entry.pwType === 1 ? '表扬' : '警示'}？\n${cls?.name || entry.classId} · ${target?.name || entry.targetId} · ${entry.date}\n${entry.desc}`)) return;
     await run(async () => {
       await client.request('workbench/moral-praise-save', entry, { confirmed: true });
       setEditing(null);
@@ -174,7 +175,7 @@ export function MoralPraisePanel({ client, rows, onReload, onExpired }: { client
     });
   };
   const remove = async (row: Row) => {
-    if (!confirm(`确认删除“${field(row, 'desc') || nameOf(row)}”这条${numeric(row.pw_type) === 2 ? '警示' : '表扬'}记录？`)) return;
+    if (!await confirmDialog(`确认删除“${field(row, 'desc') || nameOf(row)}”这条${numeric(row.pw_type) === 2 ? '警示' : '表扬'}记录？`)) return;
     await run(async () => {
       await client.request('workbench/moral-praise-delete', { id: numeric(row.pw_id ?? row.id) }, { confirmed: true });
       const reloaded = await onReload();
@@ -202,7 +203,7 @@ export function MoralTemplatePanel({ client, rows, onReload, onExpired }: { clie
     const form = new FormData(event.currentTarget), name = str(form.get('name')).trim();
     if (!name) { setError('模板名称不能为空'); return; }
     const enabled = form.get('status') === 'on';
-    if (!confirm(`确认保存模板“${name}”${enabled ? '并设为启用模板' : ''}？`)) return;
+    if (!await confirmDialog(`确认保存模板“${name}”${enabled ? '并设为启用模板' : ''}？`)) return;
     await run(async () => {
       await client.request('workbench/moral-template-save', { id: numeric(detail.tmpId), currentId: numeric(detail.curTmpId), name, desc: str(form.get('desc')).trim(), status: enabled, statusSwitch: enabled !== (numeric(detail.status) === 1), isChange: removed.length ? 1 : 0, targets: tree, delTargets: removed }, { confirmed: true });
       setDetail(null);
@@ -210,8 +211,8 @@ export function MoralTemplatePanel({ client, rows, onReload, onExpired }: { clie
       setNotice(reloaded ? '德育模板已保存并重新查询。' : '模板已保存，但列表刷新失败，请手动核对。');
     });
   };
-  const removeTarget = (row: Row) => {
-    if (!confirm(`确认标记删除指标“${nameOf(row)}”及其全部子指标？保存模板后生效。`)) return;
+  const removeTarget = async (row: Row) => {
+    if (!await confirmDialog(`确认标记删除指标“${nameOf(row)}”及其全部子指标？保存模板后生效。`)) return;
     const ids: number[] = []; const collect = (node: Row) => { const id = targetId(node); if (id) ids.push(id); list(node.children).forEach(collect); }; collect(row);
     const prune = (nodes: Row[]): Row[] => nodes.filter(node => targetId(node) !== targetId(row)).map(node => ({ ...node, children: prune(list(node.children)) }));
     setTree(prune(tree)); setRemoved(current => [...new Set([...current, ...ids])]); setSelected(null); setNotice('指标已标记删除，保存模板后生效。');
@@ -220,7 +221,7 @@ export function MoralTemplatePanel({ client, rows, onReload, onExpired }: { clie
     event.preventDefault(); if (!detail || !adding) return;
     const form = new FormData(event.currentTarget), name = str(form.get('name')).trim(), score = Number(form.get('score')) || 0;
     if (!name) { setError('指标名称不能为空'); return; }
-    if (!confirm(`确认在“${adding.parentName}”下新增${adding.kind === 'group' ? '指标组' : '评分项'}“${name}”？`)) return;
+    if (!await confirmDialog(`确认在“${adding.parentName}”下新增${adding.kind === 'group' ? '指标组' : '评分项'}“${name}”？`)) return;
     await run(async () => {
       await client.request('workbench/moral-target-add', { id: numeric(detail.tmpId), name, desc: str(form.get('desc')).trim(), parentId: adding.parentId, score, kind: adding.kind }, { confirmed: true });
       const fresh = asRow(await client.request<Row>('workbench/moral-template-detail', { id: numeric(detail.tmpId) }));
@@ -229,7 +230,7 @@ export function MoralTemplatePanel({ client, rows, onReload, onExpired }: { clie
     });
   };
   const removeTemplate = async (row: Row) => {
-    if (!confirm(`确认删除模板“${nameOf(row)}”？正在使用的模板不应删除。`)) return;
+    if (!await confirmDialog(`确认删除模板“${nameOf(row)}”？正在使用的模板不应删除。`)) return;
     await run(async () => {
       await client.request('workbench/moral-template-delete', { id: numeric(row.tmp_id) }, { confirmed: true });
       const reloaded = await onReload(); setNotice(reloaded ? '模板已删除并重新查询。' : '删除已成功，但列表刷新失败，请手动核对。');
@@ -239,7 +240,7 @@ export function MoralTemplatePanel({ client, rows, onReload, onExpired }: { clie
   return <div className="moral-panel"><FormMessage error={error} notice={notice} /><div className="actions"><button className="primary" disabled={busy} onClick={() => void open()}>新建考评模板</button></div>
     <ul className="tile-list">{rows.map((row, index) => <li className="item" key={numeric(row.tmp_id) || index}><div><strong>{nameOf(row)}</strong><div className="muted">{numeric(row.status) === 1 ? '已启用' : numeric(row.is_use) === 1 ? '使用中' : '未启用'} · 模板 ID {numeric(row.tmp_id)}</div></div><div className="actions"><button disabled={busy} onClick={() => void open(row)}>编辑指标</button><button className="danger" disabled={busy || !numeric(row.tmp_id)} onClick={() => void removeTemplate(row)}>删除模板</button></div></li>)}</ul>{!rows.length && <p className="empty">暂无考评模板。</p>}
     {detail && <section className="subpanel"><div className="between"><h3>{numeric(detail.tmpId) ? '编辑德育模板' : '新建德育模板'}</h3><button onClick={() => setDetail(null)}>关闭</button></div><form className="stack" onSubmit={event => void save(event)}><div className="form-row"><label>模板名称<input name="name" defaultValue={str(detail.name)} maxLength={20} required /></label><label>说明<input name="desc" defaultValue={str(detail.desc)} maxLength={60} /></label><label className="check"><input name="status" type="checkbox" defaultChecked={numeric(detail.status) === 1} />启用模板</label></div>
-      <div className="scroll-table"><table><thead><tr><th>层级指标</th><th>类型</th><th>分值</th><th>操作</th></tr></thead><tbody>{rowsTree.map(({ node, depth }, index) => <tr key={targetId(node) || index}><td style={{ paddingLeft: (depth * 1.2 + .5) + 'rem' }}>{targetId(node) ? <button className={selected && targetId(selected) === targetId(node) ? 'selected' : ''} onClick={() => setSelected(node)}>{nameOf(node)}</button> : nameOf(node)}</td><td>{isLeaf(node) ? '评分项' : '指标组'}</td><td>{field(node, 'target_score') || '-'}</td><td><button className="danger" disabled={busy || !targetId(node)} onClick={() => removeTarget(node)}>标记删除</button></td></tr>)}</tbody></table></div>
+      <div className="scroll-table"><table><thead><tr><th>层级指标</th><th>类型</th><th>分值</th><th>操作</th></tr></thead><tbody>{rowsTree.map(({ node, depth }, index) => <tr key={targetId(node) || index}><td style={{ paddingLeft: (depth * 1.2 + .5) + 'rem' }}>{targetId(node) ? <button className={selected && targetId(selected) === targetId(node) ? 'selected' : ''} onClick={() => setSelected(node)}>{nameOf(node)}</button> : nameOf(node)}</td><td>{isLeaf(node) ? '评分项' : '指标组'}</td><td>{field(node, 'target_score') || '-'}</td><td><button className="danger" disabled={busy || !targetId(node)} onClick={() => void removeTarget(node)}>标记删除</button></td></tr>)}</tbody></table></div>
       {numeric(detail.tmpId) > 0 && <div className="actions"><button type="button" disabled={busy || !selected || !targetId(selected)} onClick={() => setAdding({ parentId: targetId(selected || {}), parentName: nameOf(selected || {}), kind: 'leaf' })}>新增评分项</button><button type="button" disabled={busy || !selected || !targetId(selected)} onClick={() => setAdding({ parentId: targetId(selected || {}), parentName: nameOf(selected || {}), kind: 'group' })}>新增指标组</button></div>}
       {removed.length > 0 && <p className="message">已标记删除 {removed.length} 个指标，保存模板后生效。</p>}<button className="primary" disabled={busy}>确认并保存模板</button></form>
       {adding && <form className="form-row" onSubmit={event => void addTarget(event)}><span className="pill">在 {adding.parentName} 下新增</span><label>指标名称<input name="name" maxLength={40} required /></label><label>说明<input name="desc" maxLength={100} /></label>{adding.kind === 'leaf' && <label>分值<input name="score" type="number" defaultValue="0" /></label>}<button className="primary" disabled={busy}>确认新增</button><button type="button" onClick={() => setAdding(null)}>取消</button></form>}
@@ -264,7 +265,7 @@ export function MoralSettingsPanel({ client, onExpired }: { client: Client; onEx
   const save = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    if (!confirm(`确认保存全校德育设置？将授权 ${selected.length} 名教师，可能改变其他人的设置权限。`)) return;
+    if (!await confirmDialog(`确认保存全校德育设置？将授权 ${selected.length} 名教师，可能改变其他人的设置权限。`)) return;
     await run(async () => {
       await client.request('workbench/moral-settings-save', { daySet: str(form.get('daySet')), weekSet: str(form.get('weekSet')), moonSet: str(form.get('moonSet')), teaIds: selected }, { confirmed: true });
       const fresh = asRow(await client.request<Row>('workbench/moral-settings', {}));

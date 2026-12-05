@@ -1,3 +1,4 @@
+import { confirmDialog } from './dialog';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { asRow, Client, ClientError, describe, list, str } from './client';
 import type { Row } from './client';
@@ -21,7 +22,7 @@ export async function sendFile(client: Client, path: (offset: number) => string,
 function useRequest(client: Client, onExpired: () => void) {
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const request = useCallback(async <T,>(endpoint: string, input: Row = {}, confirmText = ''): Promise<T | undefined> => {
-    if (confirmText && !confirm(confirmText)) return;
+    if (confirmText && !await confirmDialog(confirmText)) return;
     setBusy(true); setError(''); setNotice('');
     try { return await client.request<T>('workbench/' + endpoint, input, { confirmed: Boolean(confirmText) }); }
     catch (requestError) { setError(describe(requestError)); if (requestError instanceof ClientError && requestError.status === 401) onExpired(); }

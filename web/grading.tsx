@@ -1,3 +1,4 @@
+import { confirmDialog } from './dialog';
 import { useState } from 'react';
 import { asRow, Client, describe, field, list, str } from './client';
 import type { Row } from './client';
@@ -84,7 +85,7 @@ export function GradingPanel({ client, kind, row, onExpired }: { client: Client;
     if (!detailId) { setError('该学生作答缺少批改记录 ID，请重新读取'); return; }
     const form = new FormData(event.currentTarget);
     const verdict = Number(form.get('verdict')), score = Number(form.get('score')), remark = str(form.get('remark')).trim();
-    if (!confirm(`确认将${field(target, 'stu_name', 'name') || '该学生'}第 ${field(question.question, 'q_no') || ''} 题评为${resultName(verdict)}？\n得分 ${score}，评语：${remark || '无'}`)) return;
+    if (!await confirmDialog(`确认将${field(target, 'stu_name', 'name') || '该学生'}第 ${field(question.question, 'q_no') || ''} 题评为${resultName(verdict)}？\n得分 ${score}，评语：${remark || '无'}`)) return;
     await run(async () => {
       await client.request<unknown>('workbench/correction-submit', {
         kind, id: objectId, classId, question: question.question, ask, student: target, result: verdict, score, remark,

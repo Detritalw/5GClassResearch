@@ -1,3 +1,4 @@
+import { confirmDialog } from './dialog';
 import { useCallback, useEffect, useState } from 'react';
 import { asRow, Client, ClientError, describe, list, str } from './client';
 import type { Row } from './client';
@@ -40,7 +41,7 @@ export function PushPanel({ client, initialTab, onExpired }: { client: Client; i
   const [tab, setTab] = useState<Tab>(initialTab === 'push-create' ? 'create' : 'records');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const request = useCallback(async <T,>(endpoint: string, input: Row = {}, write = ''): Promise<T | undefined> => {
-    if (write && !confirm(write)) return;
+    if (write && !await confirmDialog(write)) return;
     setBusy(true); setError(''); setNotice('');
     try { const result = await client.request<T>('workbench/' + endpoint, input, { confirmed: Boolean(write) }); if (write) setNotice('操作已提交。'); return result; }
     catch (requestError) { setError(describe(requestError)); if (requestError instanceof ClientError && requestError.status === 401) onExpired(); }

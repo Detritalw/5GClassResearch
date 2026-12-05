@@ -233,8 +233,17 @@ a { color: var(--accent-ink); }
 .ink-stage .ink-canvas.drawing { pointer-events: auto; }
 
 /* 透明覆盖窗：只让圆角 dock 和气泡可见 */
-body.toolbar-window, body.ink-window { background: transparent; overflow: hidden; }
-body.toolbar-window #app, body.ink-window #app { background: transparent; height: 100vh; }
+body.toolbar-window, body.ink-window, body.nav-window { background: transparent; overflow: hidden; }
+body.toolbar-window #app, body.ink-window #app, body.nav-window #app { background: transparent; height: 100vh; }
+.slide-nav-stage { position: fixed; inset: 0; display: grid; place-items: center; background: transparent; }
+.slide-nav-btn { width: 64px; height: 64px; min-height: 0; padding: 0; display: grid; place-items: center; border-radius: 50%; background: var(--sheet); color: var(--text); opacity: .74; box-shadow: 0 10px 30px -10px oklch(0 0 0 / .5), 0 0 0 .5px var(--line-strong); transition: opacity .15s, scale .3s var(--spring); }
+.slide-nav-btn:hover { opacity: 1; scale: 1.04; }
+.slide-nav-btn .ic { width: 30px; height: 30px; }
+.local-edge { position: absolute; top: 50%; z-index: 6; width: 54px; height: 74px; min-height: 0; padding: 0; transform: translateY(-50%); display: grid; place-items: center; border-radius: 18px; background: var(--g-tint-bar); color: var(--text); opacity: .78; box-shadow: var(--g-depth), var(--shadow-float); -webkit-backdrop-filter: var(--lens, var(--g-fallback)); backdrop-filter: var(--lens, var(--g-fallback)); }
+.local-edge:hover { opacity: 1; }
+.local-edge.prev { left: 16px; }
+.local-edge.next { right: 16px; }
+.local-edge .ic { width: 28px; height: 28px; }
 .ic { width: 1.15em; height: 1.15em; display: inline-block; vertical-align: -.16em; }
 .crash-panel { position: fixed; inset: 0; z-index: 90; display: grid; place-content: center; gap: .7rem; padding: 2rem; text-align: center; background: var(--sheet); color: var(--text); }
 .crash-panel strong { font-family: var(--font-display); font-size: 1.35rem; }
@@ -397,6 +406,18 @@ body.toolbar-window .crash-panel button { min-height: 40px; padding: .3rem .55re
 .ink-page small { margin-left: auto; color: var(--text-3); }
 .ink-page-btn { width: 38px; height: 34px; min-height: 0; padding: 0; display: grid; place-items: center; border-radius: 9px; background: var(--field); box-shadow: inset 0 0 0 .5px var(--line-strong); }
 .ink-page-btn .ic { width: 17px; height: 17px; }
+
+/* 应用内对话框：软件里用模态框，放映浮条里用气泡 */
+.dialog-layer { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 1.2rem; background: oklch(0 0 0 / .34); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+.dialog-card { width: min(32rem, 100%); max-height: min(80vh, 40rem); overflow: auto; display: grid; gap: .85rem; padding: 1.2rem 1.3rem; border-radius: 22px; background: var(--sheet); color: var(--text); box-shadow: 0 1px 0 oklch(1 0 0 / .5) inset, 0 24px 70px -18px oklch(.2 .03 var(--hue) / .5), 0 0 0 .5px var(--line-strong); }
+:root[data-theme="dark"] .dialog-card { box-shadow: 0 1px 0 oklch(1 0 0 / .08) inset, 0 24px 70px -16px oklch(0 0 0 / .7), 0 0 0 .5px var(--line-strong); }
+.dialog-card h2 { font-family: var(--font-display); font-size: 1.2rem; letter-spacing: -.02em; }
+.dialog-message { color: var(--text); line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dialog-input { width: 100%; min-height: 44px; border: 0; border-radius: 12px; background: var(--field); color: var(--text); padding: .5rem .7rem; box-shadow: inset 0 0 0 .5px var(--line-strong); }
+.dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; }
+.dialog-actions button { min-width: 5.5rem; }
+.dialog-layer.bubble { align-items: end; justify-items: center; padding-bottom: 88px; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; pointer-events: none; }
+.dialog-layer.bubble .dialog-card { pointer-events: auto; width: min(680px, 100%); }
 
 /* 说明与状态：默认收起，避免大屏分心 */
 .hint { display: inline-block; }

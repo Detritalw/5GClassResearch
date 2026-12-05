@@ -1,3 +1,4 @@
+import { confirmDialog } from './dialog';
 import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { asRow, Client, ClientError, describe, field, list, rowId, str } from './client';
@@ -110,7 +111,7 @@ export function Workbench({ page, initialTab, client, classes, onExpired, onRefr
     page: pageNo,
   };
   const request = async <T,>(endpoint: string, input: Row | Blob = {}, write = ''): Promise<T | undefined> => {
-    if (write && !confirm(write)) return;
+    if (write && !await confirmDialog(write)) return;
     setBusy(true); setErr(''); setNotice('');
     try { const result = await client.request<T>('workbench/' + endpoint, input, { confirmed: Boolean(write) }); if (write) setNotice('操作已提交。'); return result; }
     catch (e) { setErr(describe(e)); if (e instanceof ClientError && e.status === 401) onExpired(); }

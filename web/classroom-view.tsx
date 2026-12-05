@@ -1,3 +1,4 @@
+import { confirmDialog } from './dialog';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { asRow, Client, ClientError, describe, field, list, str } from './client';
@@ -53,7 +54,7 @@ export function ClassroomView({ client, initial, defaults, classes, onRefresh, o
   const lessonId = lesson?.info.id;
   const writable = lesson?.writable;
   const call = async <T,>(action: string, b: Row | Blob = {}, label = '', done = ''): Promise<T | undefined> => {
-    if (busy || (label && !confirm(label))) return;
+    if (busy || (label && !await confirmDialog(label))) return;
     setBusy(true); setError(''); setNotice('');
     try {
       const result = await client.request<T>('classroom/' + action, b, { confirmed: Boolean(label) });
@@ -118,7 +119,7 @@ export function ClassroomView({ client, initial, defaults, classes, onRefresh, o
   };
   const endLesson = async () => {
     if (!lesson || lesson.closed || ending) return;
-    if (!window.confirm('确认结束当前课堂？进行中的互动会一并结束。')) return;
+    if (!(await confirmDialog('确认结束当前课堂？进行中的互动会一并结束。'))) return;
     setEnding(true); setError(''); setNotice('');
     try {
       const next = await client.request<Lesson>('classroom/end', { force: true }, { confirmed: true, signal: AbortSignal.timeout(15000) });

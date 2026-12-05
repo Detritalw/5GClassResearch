@@ -1,3 +1,4 @@
+import { confirmDialog } from './dialog';
 import { useState } from 'react';
 import { asRow, Client, ClientError, describe, field, list, str } from './client';
 import type { Row } from './client';
@@ -89,7 +90,7 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
       }, { confirmed: true }));
       if (Number(result.status) === 2) {
         const target = field(result, 'cls_name', 'class_name') || '其他班级';
-        if (!confirm(`该学生已在${target}。确认强制转入当前班级？`)) return;
+        if (!await confirmDialog(`该学生已在${target}。确认强制转入当前班级？`)) return;
         await client.request('workbench/roster-add', {
           classId, name: str(form.get('name')).trim(), username: str(form.get('username')).trim(), force: true,
         }, { confirmed: true });
@@ -134,7 +135,7 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
   const importStudents = async () => {
     if (!importIds.length) { setError('请选择要加入的学生'); return; }
     const names = sourceStudents.filter(row => importIds.includes(studentId(row))).map(studentName).join('、');
-    if (!confirm(`确认将以下学生加入当前班级？\n${names}`)) return;
+    if (!await confirmDialog(`确认将以下学生加入当前班级？\n${names}`)) return;
     await run(async () => {
       await client.request('workbench/roster-import', { classId, studentIds: importIds }, { confirmed: true });
       await refresh('所选学生已加入当前班级。');
@@ -144,7 +145,7 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
   const removeSelected = async () => {
     if (!classId || !selected.length) return;
     const names = rows.filter(row => selected.includes(studentId(row))).map(studentName).join('、');
-    if (!confirm(`确认从当前班级移出以下学生？\n${names}`)) return;
+    if (!await confirmDialog(`确认从当前班级移出以下学生？\n${names}`)) return;
     await run(async () => {
       await client.request('workbench/roster-remove', { classId, studentIds: selected }, { confirmed: true });
       await refresh('所选学生已从班级移出。');
@@ -154,7 +155,7 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
   const resetPassword = async (row: Row) => {
     const username = studentUsername(row);
     if (!username) { setError('该学生缺少登录账号，不能重置密码'); return; }
-    if (!confirm(`确认将 ${studentName(row)} 的密码重置为初始密码？`)) return;
+    if (!await confirmDialog(`确认将 ${studentName(row)} 的密码重置为初始密码？`)) return;
     await run(async () => {
       await client.request('workbench/roster-reset-password', { username }, { confirmed: true });
       setNotice(`${studentName(row)} 的初始密码已重置。`);
@@ -178,7 +179,7 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
     const gradeId = Number(form.get('gradeId')), name = str(form.get('name')).trim();
     if (!gradeId || !name || !virtualSubjectIds.length) { setError('请填写班级名称并选择年级和至少一个学科'); return; }
     const grade = grades.find(row => gradeIdOf(row) === gradeId);
-    if (!confirm(`确认创建虚拟班级“${name}”，所属${grade ? gradeNameOf(grade) : '所选年级'}？`)) return;
+    if (!await confirmDialog(`确认创建虚拟班级“${name}”，所属${grade ? gradeNameOf(grade) : '所选年级'}？`)) return;
     await run(async () => {
       const created = asRow(await client.request<Row>('workbench/virtual-class-create', { gradeId, name, subjectIds: virtualSubjectIds }, { confirmed: true }));
       const createdId = classIdOf(created);
@@ -198,7 +199,7 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
       const virtualClasses = list(await client.request<Row[]>('workbench/school-roster', { gradeId: 0, classType: 2 }));
       const current = virtualClasses.find(row => classIdOf(row) === classId);
       if (!current || Number(current.class_type) !== 2) throw new Error('当前班级不是服务器确认的虚拟班级，不能删除');
-      if (!confirm(`确认删除虚拟班级“${classNameOf(current)}”？已有学生和教学数据不会被静默迁移。`)) return;
+      if (!await confirmDialog(`确认删除虚拟班级“${classNameOf(current)}”？已有学生和教学数据不会被静默迁移。`)) return;
       await client.request('workbench/virtual-class-delete', { classId, classType: 2 }, { confirmed: true });
       setNotice('虚拟班级已删除，请刷新账号班级列表。');
     });
@@ -228,7 +229,7 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
       setError('小组需要名称、组长和至少一名组员'); return;
     }
     const leader = rows.find(student => studentId(student) === students.find(member => member.role === 2)?.id);
-    if (!confirm('确认保存小组“' + groupName.trim() + '”？成员 ' + students.length + ' 人，组长 ' + (leader ? studentName(leader) : '已选学生'))) return;
+    if (!await confirmDialog('确认保存小组“' + groupName.trim() + '”？成员 ' + students.length + ' 人，组长 ' + (leader ? studentName(leader) : '已选学生'))) return;
     await run(async () => {
       await client.request('workbench/roster-group-save', { classId, groupId: Number(group?.id) || 0, name: groupName.trim(), students }, { confirmed: true });
       let saved: Row[];
@@ -250,7 +251,7 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
   const deleteGroup = async () => {
     const groupId = Number(group?.id);
     if (!groupId) return;
-    if (!confirm('确认删除小组“' + str(group?.name) + '”？')) return;
+    if (!await confirmDialog('确认删除小组“' + str(group?.name) + '”？')) return;
     await run(async () => {
       await client.request('workbench/roster-group-delete', { groupId }, { confirmed: true });
       let saved: Row[];
@@ -294,7 +295,7 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
   const saveLabel = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!labelName.trim() || !labelSubjectId) { setError('请填写标签名称并选择学科'); return; }
-    if (!confirm('确认保存标签“' + labelName.trim() + '”，关联 ' + labelStudents.length + ' 名学生？')) return;
+    if (!await confirmDialog('确认保存标签“' + labelName.trim() + '”，关联 ' + labelStudents.length + ' 名学生？')) return;
     await run(async () => {
       await client.request('workbench/roster-label-save', { labelId: Number(label?.id) || 0, name: labelName.trim(), classId, subjectId: labelSubjectId, studentIds: labelStudents }, { confirmed: true });
       let saved: Row[];
@@ -316,7 +317,7 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
   const deleteLabel = async () => {
     const labelId = Number(label?.id);
     if (!labelId) return;
-    if (!confirm('确认删除标签“' + str(label?.name) + '”？')) return;
+    if (!await confirmDialog('确认删除标签“' + str(label?.name) + '”？')) return;
     await run(async () => {
       await client.request('workbench/roster-label-delete', { labelId, classId, subjectId: labelSubjectId }, { confirmed: true });
       let saved: Row[];
@@ -349,7 +350,7 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
     if (!studentLabel) return;
     const added = personalIds.filter(labelId => !originalPersonalIds.includes(labelId)).length;
     const removed = originalPersonalIds.filter(labelId => !personalIds.includes(labelId)).length;
-    if (!confirm('确认更新 ' + studentName(studentLabel) + ' 的个人标签？新增 ' + added + '、移除 ' + removed + '。')) return;
+    if (!await confirmDialog('确认更新 ' + studentName(studentLabel) + ' 的个人标签？新增 ' + added + '、移除 ' + removed + '。')) return;
     await run(async () => {
       const submitted = [...personalIds];
       await client.request('workbench/roster-student-label-save', { classId, studentId: studentId(studentLabel), labelIds: submitted }, { confirmed: true });

@@ -17,6 +17,7 @@ const dir = __dirname;
 const token = randomUUID();
 let server, origin, root, overlay, activeJob, latest, monitorStop, collapsed = false, detailsOpen = false, slide = null, cache, profile;
 let ink = null, inkOn = false, inkPage = 0, inkSettings = { color: '#e23b3b', width: 5, erasing: false };
+let navLeft = null, navRight = null;
 const webPrefs = partition => ({ partition, preload: join(dir,'preload.js'), nodeIntegration: false, contextIsolation: true, sandbox: true });
 const emit = state => { if (root && !root.isDestroyed()) root.webContents.send('courseware:progress', state); };
 const trusted = event => [root?.webContents,overlay?.webContents].includes(event.sender) && new URL(event.senderFrame.url).origin === origin;
@@ -24,6 +25,7 @@ const requireTrusted = event => { if (!trusted(event)) throw new Error('当前�
 const execFileAsync = promisify(execFile);
 const trustScript = () => join(dir, 'trust-cert.ps1').replace('app.asar', 'app.asar.unpacked');
 const captureScript = () => join(dir, 'capture-screen.ps1').replace('app.asar', 'app.asar.unpacked');
+const navScript = () => join(dir, 'slide-nav.ps1').replace('app.asar', 'app.asar.unpacked');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function captureSlide() {
   if (!slide?.active) throw new Error('请先开始放映');
@@ -116,12 +118,61 @@ function resetInk() {
   if (ink && !ink.isDestroyed()) ink.destroy();
   ink = null;
 }
+function navBounds(windowInfo) {
+  const bounds = inkBounds(windowInfo, screen);
+  if (!bounds) return null;
+  const width = 86, height = 116;
+  const y = Math.max(bounds.y + 8, Math.min(bounds.y + bounds.height - height - 8, bounds.y + Math.floor((bounds.height - height) / 2)));
+  return {
+    left: { x: bounds.x + 12, y, width, height },
+    right: { x: bounds.x + bounds.width - width - 12, y, width, height },
+  };
+}
+function ensureNav(side) {
+  let win = side === 'left' ? navLeft : navRight;
+  if (win && !win.isDestroyed()) return win;
+  win = new BrowserWindow({
+    width: 86, height: 116, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
+    alwaysOnTop: true, skipTaskbar: true, hasShadow: false, resizable: false, movable: false, fullscreenable: false, focusable: false,
+    webPreferences: webPrefs(profile),
+  });
+  restrict(win);
+  win.setMenu(null);
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.webContents.on('before-input-event', (e, input) => { if (input.key === 'Escape') e.preventDefault(); });
+  win.on('closed', () => { if (side === 'left') navLeft = null; else navRight = null; });
+  void win.loadURL(origin + '/?desktop=nav&side=' + side).catch(() => {});
+  if (side === 'left') navLeft = win; else navRight = win;
+  return win;
+}
+function hideNav() {
+  for (const win of [navLeft, navRight]) if (win && !win.isDestroyed()) win.hide();
+}
+function showNav(windowInfo) {
+  if (!windowInfo?.active) { hideNav(); return; }
+  const bounds = navBounds(windowInfo);
+  if (!bounds) return;
+  const left = ensureNav('left'), right = ensureNav('right');
+  left.setBounds(bounds.left);
+  right.setBounds(bounds.right);
+  for (const win of [left, right]) {
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.showInactive();
+    win.moveTop();
+  }
+}
+function resetNav() {
+  for (const win of [navLeft, navRight]) if (win && !win.isDestroyed()) win.destroy();
+  navLeft = null;
+  navRight = null;
+}
 function toolbar(windowInfo) {
   slide = windowInfo.active ? windowInfo : null;
   if (!slide) {
     if (overlay && !overlay.isDestroyed()) overlay.hide();
     inkOn = false;
     if (ink && !ink.isDestroyed()) ink.hide();
+    hideNav();
     return;
   }
   if (!overlay || overlay.isDestroyed()) {
@@ -136,6 +187,7 @@ function toolbar(windowInfo) {
   if (collapsed) inkOn = false;
   overlay.setAlwaysOnTop(true,'screen-saver'); overlay.showInactive();
   showInk(slide);
+  showNav(slide);
   overlay.moveTop();
   if (collapsed) overlay.blur();
 }
@@ -144,6 +196,7 @@ async function resetClassroom() {
   activeJob?.abort();
   clearMonitor();
   resetInk();
+  resetNav();
   latest = null; slide = null; collapsed = false; detailsOpen = false;
   if (cache) {
     await rm(cache, { recursive:true, force:true }).catch(() => {});
@@ -153,6 +206,7 @@ async function resetClassroom() {
 async function openAsset(asset, pref) {
   clearMonitor();
   resetInk();
+  resetNav();
   collapsed = false; detailsOpen = false;
   if (await openNative(shell, asset, pref)) {
     if (process.platform === 'win32') {
@@ -186,7 +240,7 @@ async function requestSession() {
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance',() => { if (root?.isMinimized()) root.restore(); root?.focus(); });
 app.on('window-all-closed',() => app.quit());
-app.on('before-quit',() => { activeJob?.abort(); clearMonitor(); ink?.destroy(); ink = null; server?.close(); });
+app.on('before-quit',() => { activeJob?.abort(); clearMonitor(); ink?.destroy(); ink = null; resetNav(); server?.close(); });
 app.whenReady().then(async () => {
   await mkdir(app.getPath('userData'),{recursive:true});
   cache = join(app.getPath('userData'),'courseware');
@@ -205,7 +259,7 @@ app.whenReady().then(async () => {
   const d = screen.getPrimaryDisplay().workArea;
   root = new BrowserWindow({ width:Math.min(1500,d.width), height:Math.min(980,d.height), minWidth:640,minHeight:520,show:false, webPreferences:webPrefs(profile) });
   restrict(root); root.setMenu(null); root.maximize(); root.once('ready-to-show',() => root.show());
-  root.on('closed',() => { overlay?.destroy(); overlay = null; ink?.destroy(); ink = null; app.quit(); });
+  root.on('closed',() => { overlay?.destroy(); overlay = null; ink?.destroy(); ink = null; resetNav(); app.quit(); });
   ipcMain.handle('trust:status', async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('请在设置页查看证书状态'); return certificateStatus(); });
   ipcMain.handle('trust:install', async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('请在设置页配置证书信任'); return certificateAction('install'); });
   ipcMain.handle('trust:uninstall', async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('请在设置页移除证书信任'); return certificateAction('uninstall'); });
@@ -271,15 +325,24 @@ app.whenReady().then(async () => {
     if (!slide?.active) throw new Error('请先开始放映');
     const hadOverlay = Boolean(overlay?.isVisible());
     const hadInk = Boolean(ink && !ink.isDestroyed() && ink.isVisible());
+    const hadNav = Boolean((navLeft && !navLeft.isDestroyed() && navLeft.isVisible()) || (navRight && !navRight.isDestroyed() && navRight.isVisible()));
     if (hadOverlay) overlay.hide();
     if (hadInk) ink.hide();
+    if (hadNav) hideNav();
     await sleep(150);
     try {
       return { name: '课堂截屏.png', bytes: await captureSlide() };
     } finally {
-      if (hadOverlay) { overlay.showInactive(); overlay.moveTop(); }
       if (hadInk) showInk(slide);
+      if (hadNav) showNav(slide);
+      if (hadOverlay) { overlay.showInactive(); overlay.moveTop(); }
     }
+  });
+  ipcMain.handle('slide:nav', async (event, direction) => {
+    if (![navLeft?.webContents, navRight?.webContents].includes(event.sender)) throw new Error('当前窗口不能翻页');
+    if (!slide?.active) throw new Error('请先开始放映');
+    if (!['prev', 'next'].includes(direction)) throw new Error('未知翻页方向');
+    await execFileAsync('powershell.exe', ['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File', navScript(), '-Direction', direction, '-App', String(slide.app || '')], { windowsHide: true, timeout: 15000 });
   });
   ipcMain.handle('classroom:reset',async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('不能从此窗口重置课堂'); await resetClassroom(); });
   ipcMain.handle('courseware:cancel',event => { requireTrusted(event); if (event.sender === root.webContents) activeJob?.abort(); });
