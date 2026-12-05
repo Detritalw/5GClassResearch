@@ -236,6 +236,12 @@ a { color: var(--accent-ink); }
 body.toolbar-window, body.ink-window { background: transparent; overflow: hidden; }
 body.toolbar-window #app, body.ink-window #app { background: transparent; height: 100vh; }
 .ic { width: 1.15em; height: 1.15em; display: inline-block; vertical-align: -.16em; }
+.crash-panel { position: fixed; inset: 0; z-index: 90; display: grid; place-content: center; gap: .7rem; padding: 2rem; text-align: center; background: var(--sheet); color: var(--text); }
+.crash-panel strong { font-family: var(--font-display); font-size: 1.35rem; }
+.crash-panel p { color: var(--text-2); }
+.crash-panel button { justify-self: center; }
+.presentation-tools, .toolbar-bubble { -webkit-user-select: none; user-select: none; }
+.toolbar-icon, .toolbar-collapse, .bubble-primary, .bubble-action, .bubble-quiet, .bubble-end, .more-action, .ink-mode, .ink-color, .ink-width, .quick-score { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 
 /* 放映浮条：图标 dock + 教师气泡 */
 .presentation-tools {
