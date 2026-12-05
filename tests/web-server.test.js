@@ -456,6 +456,26 @@ test('photo tool start accepts the raw PNG body and reaches the photo answer tas
   assert.equal(data.active.objectId, 7176114);
 });
 
+test('forced lesson end bypasses the stale revision guard', async t => {
+  const f = upstream();
+  const fetchImpl = async (url, options) => {
+    if (url.pathname === '/tea/test/inlesson/down/') return { ok: true, json: async () => ({ response: 'ok', data: '' }) };
+    return f.fetchImpl(url, options);
+  };
+  const base = await listen(t, { fetchImpl });
+  const { cookie, session } = await login(base);
+  const headers = { 'X-Classroom-Account': session.account.id, 'X-Classroom-Confirm': 'yes', 'X-Classroom-Revision': String(session.revision) };
+  const started = await request(base, '/api/classroom/start', { method: 'POST', cookie, headers, body: { classId: 20, subjectId: 3 } });
+  assert.equal(started.response.status, 200, JSON.stringify(started.data));
+  const stale = { ...headers, 'X-Classroom-Revision': '999' };
+  const blocked = await request(base, '/api/classroom/end', { method: 'POST', cookie, headers: stale, body: {} });
+  assert.equal(blocked.response.status, 409);
+  const forced = await request(base, '/api/classroom/end', { method: 'POST', cookie, headers: stale, body: { force: true } });
+  assert.equal(forced.response.status, 200, JSON.stringify(forced.data));
+  assert.equal(forced.data.closed, true);
+  assert.equal(forced.data.active, null);
+});
+
 test('courseware proxy requires the current handout material and returns no-store attachment headers', async t => {
   const f = upstream();
   f.fetchImpl = (original => async (url, options) => {

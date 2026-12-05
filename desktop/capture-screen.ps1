@@ -26,7 +26,8 @@ try {
 try {
   $maxWidth = 2560
   if ($bitmap.Width -gt $maxWidth) {
-    $scaled = New-Object System.Drawing.Bitmap $maxWidth, ([int]($bitmap.Height * $maxWidth / $bitmap.Width))
+    $scaledHeight = [int]($bitmap.Height * $maxWidth / $bitmap.Width)
+    $scaled = New-Object System.Drawing.Bitmap $maxWidth, $scaledHeight
     $scaler = [System.Drawing.Graphics]::FromImage($scaled)
     try {
       $scaler.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
