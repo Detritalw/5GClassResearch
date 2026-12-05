@@ -85,6 +85,7 @@ function showInk(windowInfo) {
     if (ink && !ink.isDestroyed()) ink.hide();
     return;
   }
+  if (!inkOn && !ink) return;
   const target = ensureInk();
   if (Number(windowInfo.page) > 0) inkPage = Number(windowInfo.page);
   target.setBounds(inkBounds(windowInfo, screen));
@@ -116,6 +117,7 @@ function toolbar(windowInfo) {
     overlay.webContents.once('did-finish-load', () => emit({ stage:'toolbar-ready' }));
   }
   overlay.setBounds(toolbarBounds(slide, screen, { collapsed, detailsOpen }));
+  if (collapsed) inkOn = false;
   overlay.setAlwaysOnTop(true,'screen-saver'); overlay.showInactive();
   showInk(slide);
   overlay.moveTop();
@@ -202,7 +204,7 @@ app.whenReady().then(async () => {
     requireTrusted(_event);
     if (_event.sender !== overlay?.webContents || !slide) throw new Error('请在放映浮条中切换批注');
     inkOn = active === true;
-    if (inkOn) ensureInk();
+    if (inkOn) { showInk(slide); overlay?.moveTop(); }
     sendInkState();
   });
   ipcMain.handle('ink:config',(_event,config) => {
