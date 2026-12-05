@@ -23,7 +23,7 @@ export type BubbleHandlers = {
   start: (kind: ToolStartKind, file?: File | null) => void;
   choosePhoto?: () => Promise<File | null>;
   end: () => void;
-  score: (students: number[], score: number, objectId?: number) => void;
+  score: (students: number[], score: number, objectId?: number) => Promise<unknown>;
   correction: (active: boolean, type: number) => void;
   correctionStatus: () => void;
   rank: () => void;
@@ -169,7 +169,7 @@ function ScorePanel({ lesson, busy, handlers }: { lesson: Lesson | null; busy: b
       <button className="bubble-round" disabled={busy || points >= 999} onClick={() => setPoints(value => value + 1)} aria-label="增加分值">＋</button>
       <button className="bubble-action" disabled={busy} onClick={() => setPoints(1)}>1 分</button>
       <button className="bubble-action" disabled={busy} onClick={() => setPoints(2)}>2 分</button>
-      <button className="bubble-primary" disabled={busy || !checked.length} onClick={() => { handlers.score(checked, points); setChecked([]); }}>提交</button>
+      <button className="bubble-primary" disabled={busy || !checked.length} onClick={async () => { if (await handlers.score(checked, points) !== undefined) setChecked([]); }}>提交</button>
     </div>
     <div className="bubble-row">
       <button className="bubble-quiet" onClick={() => setChecked(students.map(student => student.id))}>全选</button>
@@ -242,7 +242,7 @@ function InkPanel({ ink }: { ink: InkControls }) {
   return <div className="bubble-body">
     <div className="ink-modes">
       <button className={'ink-mode' + (ink.active && !ink.erasing ? ' on' : '')} onClick={() => { if (ink.active && !ink.erasing) { ink.setActive(false); return; } ink.setErasing(false); ink.setActive(true); }}><Icon name="ink" /><span>画笔</span></button>
-      <button className={'ink-mode' + (ink.erasing ? ' on' : '')} onClick={() => { ink.setErasing(true); ink.setActive(true); }}><Icon name="eraser" /><span>橡皮</span></button>
+      <button className={'ink-mode' + (ink.erasing ? ' on' : '')} onClick={() => { if (ink.erasing) { ink.setActive(false); return; } ink.setErasing(true); ink.setActive(true); }}><Icon name="eraser" /><span>橡皮</span></button>
       <button className="ink-mode" onClick={ink.undo}><Icon name="undo" /><span>撤销</span></button>
       <button className="ink-mode" onClick={ink.clear}><Icon name="clear" /><span>清页</span></button>
     </div>

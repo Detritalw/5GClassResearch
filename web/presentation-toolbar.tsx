@@ -183,7 +183,7 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
     score: (students, points, objectId) => {
       const body: Row = { students, score: points };
       if (objectId) body.objectId = objectId;
-      void run('score', body);
+      return run('score', body);
     },
     correction: (active, type) => { if (lesson?.active) void state('correction', { active, objectId: lesson.active.objectId, correctType: type }); },
     correctionStatus: () => {
