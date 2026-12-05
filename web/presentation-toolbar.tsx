@@ -239,7 +239,7 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
       <div className="toolbar-actions" aria-label="放映课堂工具">
         {!collapsed && buttons.map(key => <ToolIconButton key={key} panel={key} selected={panel === key} live={lesson?.active?.kind === key} onClick={() => choose(key)} />)}
         <button className="toolbar-collapse" onClick={collapse} aria-label={collapsed ? '展开课堂工具' : '收起课堂工具'} title={collapsed ? '展开课堂工具' : '收起课堂工具'}>
-          <Icon name={collapsed ? 'up' : 'down'} />
+          <Icon name={collapsed ? 'up' : 'down'} size={16} />
         </button>
       </div>
     </div>

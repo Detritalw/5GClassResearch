@@ -210,19 +210,19 @@ export function LocalSlides({ deck, close, client, materialKey, writable = false
     <div className="local-head">
       <strong>{deck.name}</strong>
       <div className="local-controls">
-        <button className="local-btn" disabled={page<=1} onClick={() => setPage(p=>p-1)} aria-label="上一页"><Icon name="left" /></button>
+        <button className="local-btn" disabled={page<=1} onClick={() => setPage(p=>p-1)} aria-label="上一页"><Icon name="left" size={20} /></button>
         <span className="local-page">{page} / {total || '…'}</span>
-        <button className="local-btn" disabled={page>=total} onClick={() => setPage(p=>p+1)} aria-label="下一页"><Icon name="right" /></button>
-        <button className="local-btn" onClick={() => void window.fivegDesktop?.toggleFullscreen()} aria-label="切换全屏"><Icon name="fullscreen" /></button>
-        <button className="local-btn" onClick={close} aria-label="退出放映"><Icon name="close" /></button>
+        <button className="local-btn" disabled={page>=total} onClick={() => setPage(p=>p+1)} aria-label="下一页"><Icon name="right" size={20} /></button>
+        <button className="local-btn" onClick={() => void window.fivegDesktop?.toggleFullscreen()} aria-label="切换全屏"><Icon name="fullscreen" size={20} /></button>
+        <button className="local-btn" onClick={close} aria-label="退出放映"><Icon name="close" size={20} /></button>
       </div>
     </div>
     <div ref={frame} className="slide-canvas">{err ? <p role="alert">{err}</p> : <>
       <canvas ref={canvas} aria-label={'第 '+page+' 页'} />
       <InkCanvas page={page} pages={inkPages} setPages={sync.update} active={inkActive} color={inkColor} width={inkWidth} erasing={inkErasing} />
     </>}</div>
-    <button className="local-edge prev" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))} aria-label="上一页" title="上一页"><Icon name="up" /></button>
-    <button className="local-edge next" disabled={page >= total} onClick={() => setPage(p => Math.min(total || 1, p + 1))} aria-label="下一页" title="下一页"><Icon name="down" /></button>
+    <button className="local-edge prev" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))} aria-label="上一页" title="上一页"><Icon name="up" size={24} /></button>
+    <button className="local-edge next" disabled={page >= total} onClick={() => setPage(p => Math.min(total || 1, p + 1))} aria-label="下一页" title="下一页"><Icon name="down" size={24} /></button>
     {renderToolbar(localInk)}
   </section>;
 }
