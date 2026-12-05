@@ -2058,18 +2058,18 @@ test('exam publish picker blocks ended exams and maps timed/instant send types',
 
   // 进行中考试：使用网页发布信息详情中的时间，立即发布 send_type 2
   app.features.loadServerTime = async () => Date.now();
-  const activeDate = shiftDate(0);
+  const activeBegin = `${shiftDate(-1)} 00:00`, activeEnd = `${shiftDate(1)} 23:59`;
   const loadExamPublishInfo = app.features.loadExamPublishInfo.bind(app.features);
   app.features.loadExamPublishInfo = async id => {
     const info = await loadExamPublishInfo(id);
-    return { ...info, begin_date: activeDate, begin_time: '00:01', end_date: activeDate, end_time: '23:59' };
+    return { ...info, begin_date: shiftDate(-1), begin_time: '00:00', end_date: shiftDate(1), end_time: '23:59' };
   };
   await app.handle('p');
   assert.ok(app.publishPicker);
   const infoRequest = f.requests.find(r => r.url.pathname === '/tea/test/v2/exam/info/');
   assert.equal(infoRequest.url.searchParams.get('tea_exam_id'), '7001');
   assert.equal(app.publishPicker.publishInfo.q_num, 12);
-  assert.equal(app.publishPicker.begin, `${activeDate} 00:01`, 'publish status follows the dedicated web info, not stale list fields');
+  assert.equal(app.publishPicker.begin, activeBegin, 'publish status follows the dedicated web info, not stale list fields');
   assert.match(app.message, /12 题 · 100 分 · 60/);
   assert.deepEqual(app.publishPicker.options.map(o => o.sendType), [2]);
   app.handlePublishPicker('', { name: 'escape' });
