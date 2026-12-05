@@ -29,6 +29,7 @@ export type DesktopBridge = {
   requestInkState: () => Promise<InkStateMessage>;
   raiseToolbar: () => Promise<void>;
   choosePhoto: () => Promise<{ name: string; bytes: Uint8Array } | null>;
+  capturePhoto: () => Promise<{ name: string; bytes: Uint8Array } | null>;
   inkCommand: (command: InkCommandMessage) => Promise<void>;
   onInkState: (cb: (state: InkStateMessage) => void) => () => void;
   onInkCommand: (cb: (command: InkCommandMessage) => void) => () => void;

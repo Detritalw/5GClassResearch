@@ -1298,16 +1298,17 @@ class FeatureStore {
   }
 
   // HAR 证据：/inlesson/down/?lesson_id=...&user_id=0，客户端传 0 而非教师 ID。
-  async endClassroom(lessonId, userId = 0) {
+  async endClassroom(lessonId, userId = 0, { force = false } = {}) {
     if (!lessonId) throw new ApiError('结束课堂缺少课堂 ID');
     const id = Number(lessonId);
-    if (this.classroomEndUncertain) throw new ApiError('上次结束课堂结果未知，请到网页核对后再继续');
-    if (this.classroomEndPending) throw new ApiError('结束课堂请求正在处理，请勿重复提交');
-    if (this.classroomEndRequested.has(id)) throw new ApiError('该课堂已请求结束，请勿重复提交');
+    if (!force && this.classroomEndUncertain) throw new ApiError('上次结束课堂结果未知，请到网页核对后再继续');
+    if (!force && this.classroomEndPending) throw new ApiError('结束课堂请求正在处理，请勿重复提交');
+    if (!force && this.classroomEndRequested.has(id)) throw new ApiError('该课堂已请求结束，请勿重复提交');
     this.classroomEndPending = true;
     try {
       const result = await this.client.request('/tea/test/inlesson/down/', { params: { lesson_id: id, user_id: userId ?? 0 }, writeIntent: true });
       this.classroomEndRequested.add(id);
+      this.classroomEndUncertain = false;
       return result;
     } catch (error) {
       if (error?.uncertain) this.classroomEndUncertain = true;

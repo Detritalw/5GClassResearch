@@ -425,6 +425,37 @@ test('leaving a browser account removes its lesson and rejects its old account h
   assert.equal(oldAccount.response.status, 401);
 });
 
+test('photo tool start accepts the raw PNG body and reaches the photo answer task', async t => {
+  const f = upstream();
+  const fetchImpl = async (url, options) => {
+    if (url.pathname === '/public/get_oss_token/') return { ok: true, json: async () => ({ response: 'ok', data: { accesskeyid: 'AK', accesskeysecret: 'SK', securitytoken: 'TOKEN', endpoint: 'oss-cn-beijing.aliyuncs.com', bucket: 'gxketang', oss_cdn: 'https://file.5gzhike.com/' } }) };
+    if (url.pathname === '/tea/test/inlesson/screenshot/create/') return { ok: true, json: async () => ({ response: 'ok', data: { object_id: 7176114, status: 0 } }) };
+    return f.fetchImpl(url, options);
+  };
+  const base = await listen(t, { fetchImpl });
+  const { cookie, session } = await login(base);
+  const headers = { 'X-Classroom-Account': session.account.id, 'X-Classroom-Confirm': 'yes', 'X-Classroom-Revision': String(session.revision) };
+  const started = await request(base, '/api/classroom/start', { method: 'POST', cookie, headers, body: { classId: 20, subjectId: 3 } });
+  assert.equal(started.response.status, 200, JSON.stringify(started.data));
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from([0, 0, 0, 0])]);
+  const response = await fetch(base + '/api/classroom/tool-start', {
+    method: 'POST',
+    headers: {
+      Origin: base,
+      Cookie: cookie,
+      'Content-Type': 'image/png',
+      'X-Classroom-Account': session.account.id,
+      'X-Classroom-Confirm': 'yes',
+      'X-Classroom-Revision': started.response.headers.get('x-classroom-revision'),
+    },
+    body: png,
+  });
+  const data = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(data));
+  assert.equal(data.active.kind, 'photo');
+  assert.equal(data.active.objectId, 7176114);
+});
+
 test('courseware proxy requires the current handout material and returns no-store attachment headers', async t => {
   const f = upstream();
   f.fetchImpl = (original => async (url, options) => {
@@ -829,4 +860,30 @@ test('desktop device class is stored per machine and prefills accounts', async t
   assert.equal(invalid.response.status, 422);
   const overviewAgain = await request(base, '/api/session', { cookie, headers: desktopHeaders });
   assert.equal(overviewAgain.data.desktop.device.classId, 20);
+});
+
+test('a fresh desktop session exposes saved accounts and auto-scan data', async t => {
+  const f = upstream(), desktop = memoryDesktop();
+  const base = await listen(t, { desktop, fetchImpl: f.fetchImpl });
+  const desktopHeaders = { 'X-Fiveg-Desktop': 'desktop-test-token' };
+  const first = await login(base, desktopHeaders);
+  assert.equal(first.session.desktop.saved.length, 1);
+  const id = first.session.desktop.saved[0].id;
+
+  // Simulate a client restart: no browser cookie, but the same DPAPI account vault.
+  const fresh = await request(base, '/api/session', { headers: desktopHeaders });
+  assert.equal(fresh.response.status, 200);
+  assert.ok(fresh.data.desktop, 'fresh desktop session must expose desktop data');
+  assert.deepEqual(fresh.data.desktop.saved.map(a => a.id), [id]);
+  const freshCookie = cookieFrom(fresh.response);
+
+  const scan = await request(base, '/api/auth/scan', { method: 'POST', headers: { ...desktopHeaders, 'X-Classroom-Confirm': 'yes' }, body: {} });
+  assert.equal(scan.response.status, 200, JSON.stringify(scan.data));
+  assert.match(scan.data.image, /^data:image\/png;base64,/);
+  assert.ok(scan.data.generation);
+
+  const saved = await request(base, '/api/auth/saved', { method: 'POST', cookie: freshCookie, headers: { ...desktopHeaders, 'X-Classroom-Confirm': 'yes' }, body: { id } });
+  assert.equal(saved.response.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.account.id, id);
+  assert.equal(saved.data.desktop.saved.length, 1);
 });

@@ -14,6 +14,7 @@ const writes = new Set(['tool-start', 'tool-end', 'score', 'correction', 'assist
 const bridge = () => window.fivegDesktop;
 const quiet = (promise: Promise<unknown> | undefined) => { void promise?.catch(() => undefined); };
 const hasPhotoBridge = () => typeof window !== 'undefined' && Boolean(window.fivegDesktop?.choosePhoto);
+const hasCaptureBridge = () => typeof window !== 'undefined' && Boolean(window.fivegDesktop?.capturePhoto);
 
 export function PresentationToolbar({ client, separate = false, localInk }: { client: Client; separate?: boolean; localInk?: LocalInkState }) {
   const [panel, setPanel] = useState<ToolKey | null>(null);
@@ -181,6 +182,13 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
       bytes.set(picked.bytes);
       return new File([bytes], picked.name, { type: 'image/png' });
     } : undefined,
+    capturePhoto: separate && hasCaptureBridge() ? async () => {
+      const shot = await bridge()?.capturePhoto?.();
+      if (!shot) return null;
+      const bytes = new Uint8Array(shot.bytes.byteLength);
+      bytes.set(shot.bytes);
+      return new File([bytes], shot.name, { type: 'image/png' });
+    } : undefined,
     end: () => { if (lesson?.active) void state('tool-end', { objectId: lesson.active.objectId }); },
     score: (students, points, objectId) => {
       const body: Row = { students, score: points };
@@ -201,7 +209,22 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
       set(value.lesson);
       setDetail({ kind: 'analysis', value: value.analysis });
     }),
-    endLesson: () => void run<Lesson>('end', {}).then(value => { if (value) set(value); }),
+    endLesson: () => {
+      setDetail(null);
+      setBusy(true);
+      setErr('');
+      return client.request<Lesson>('classroom/end', { force: true }, { confirmed: true, signal: AbortSignal.timeout(15000) })
+        .then(next => {
+          if (next) set(next);
+          setPanel(null);
+          if (separate) quiet(bridge()?.openToolbarDetails(false));
+        })
+        .catch(async error => {
+          setErr(describe(error));
+          await refresh().catch(() => undefined);
+        })
+        .finally(() => setBusy(false));
+    },
   };
 
   return <div className={'presentation-tools' + (separate ? ' external-tools' : '') + (collapsed ? ' collapsed' : '')}>

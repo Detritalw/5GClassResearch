@@ -23,6 +23,21 @@ const trusted = event => [root?.webContents,overlay?.webContents].includes(event
 const requireTrusted = event => { if (!trusted(event)) throw new Error('当前窗口不能执行本机操作'); };
 const execFileAsync = promisify(execFile);
 const trustScript = () => join(dir, 'trust-cert.ps1').replace('app.asar', 'app.asar.unpacked');
+const captureScript = () => join(dir, 'capture-screen.ps1').replace('app.asar', 'app.asar.unpacked');
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function captureSlide() {
+  if (!slide?.active) throw new Error('请先开始放映');
+  const x = Math.round(Number(slide.x)), y = Math.round(Number(slide.y));
+  const width = Math.round(Number(slide.width)), height = Math.round(Number(slide.height));
+  if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) throw new Error('无法确定放映区域');
+  const output = join(app.getPath('temp'), `fiveg-shot-${randomUUID()}.png`);
+  try {
+    await execFileAsync('powershell.exe', ['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File', captureScript(), '-X', String(x), '-Y', String(y), '-Width', String(width), '-Height', String(height), '-Output', output], { windowsHide: true, timeout: 20000 });
+    return validatePhoto(await readFile(output));
+  } finally {
+    await rm(output, { force: true }).catch(() => {});
+  }
+}
 const trustTemp = () => join(app.getPath('temp'), `fiveg-trust-${randomUUID()}.json`);
 async function readTrustResult(path) {
   try { return trust.parseResult(await readFile(path, 'utf8')); } catch { return null; }
@@ -249,6 +264,22 @@ app.whenReady().then(async () => {
     if (result.canceled || !result.filePaths[0]) return null;
     const bytes = validatePhoto(await readFile(result.filePaths[0]));
     return { name: basename(result.filePaths[0]), bytes };
+  });
+  ipcMain.handle('photo:capture', async event => {
+    requireTrusted(event);
+    if (![root?.webContents, overlay?.webContents].includes(event.sender)) throw new Error('当前窗口不能截取题目');
+    if (!slide?.active) throw new Error('请先开始放映');
+    const hadOverlay = Boolean(overlay?.isVisible());
+    const hadInk = Boolean(ink && !ink.isDestroyed() && ink.isVisible());
+    if (hadOverlay) overlay.hide();
+    if (hadInk) ink.hide();
+    await sleep(150);
+    try {
+      return { name: '课堂截屏.png', bytes: await captureSlide() };
+    } finally {
+      if (hadOverlay) { overlay.showInactive(); overlay.moveTop(); }
+      if (hadInk) showInk(slide);
+    }
   });
   ipcMain.handle('classroom:reset',async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('不能从此窗口重置课堂'); await resetClassroom(); });
   ipcMain.handle('courseware:cancel',event => { requireTrusted(event); if (event.sender === root.webContents) activeJob?.abort(); });

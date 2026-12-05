@@ -120,7 +120,8 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
   }, 60000);
   sweep.unref();
   function newBrowser(res) {
-    const value = { accounts: new Map(), active: null, scan: null, expires: Date.now() + ttl, queue: Promise.resolve() };
+    const value = { accounts: new Map(), active: null, scan: null, expires: Date.now() + ttl, queue: Promise.resolve(), desktop: desktop ? { data: null, accounts: desktop.accounts } : null };
+    if (desktop) refreshDesktop(value);
     const key = randomUUID();
     browsers.set(key, value);
     res.setHeader('Set-Cookie', 'fiveg_web=' + key + '; Path=/; HttpOnly; SameSite=Strict' + (secure ? '; Secure' : ''));
@@ -323,9 +324,10 @@ function createWebServer({ origin = 'http://127.0.0.1:4173', tls, fetchImpl = fe
         if (s.accounts.get(s.active) !== a || a.client.expired) throw fail(401, '登录已变化，请刷新');
         if (action.write && req.method === 'POST') {
           confirm(req, input);
-          if (Number(req.headers['x-classroom-revision']) !== a.revision) throw fail(409, '页面状态已变化，请核对后重新操作');
+          const staleAllowed = action.allowStale && input?.force === true;
+          if (!staleAllowed && Number(req.headers['x-classroom-revision']) !== a.revision) throw fail(409, '页面状态已变化，请核对后重新操作');
           const key = action.lock || (area === 'classroom' ? 'classroom' : name);
-          if (a.uncertain.has(key)) throw fail(409, '上次写入结果未知，请先核对实际状态');
+          if (!staleAllowed && a.uncertain.has(key)) throw fail(409, '上次写入结果未知，请先核对实际状态');
           a.revision++;
           try { return await action.run(a, input); }
           catch (error) { if (error.uncertain) a.uncertain.add(key); throw error; }

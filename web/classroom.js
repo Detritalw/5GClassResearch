@@ -159,11 +159,23 @@ const classroom = {
   } },
   messages: { async run(a, b) { live(a); return a.features.loadClassroomStudentMessages(id(b.studentId)); } },
   analysis: { write: true, async run(a) { const result = await a.features.makeClassroomAnalysis(live(a, true)); return { lesson: lessonState(a), analysis: result }; } },
-  end: { write: true, async run(a) {
-    const lessonId = live(a, true);
-    if (a.features.classroomLive.active) throw new ApiError('请先结束当前互动');
-    await a.features.endClassroom(lessonId);
-    a.features.classroomClosed = true;
+  end: { write: true, allowStale: true, async run(a, b) {
+    const f = a.features;
+    if (!f.classroomWorkspace || !f.classroomInfo?.lesson_id) throw new ApiError('请先打开课堂');
+    if (f.classroomClosed) return lessonState(a);
+    const lessonId = Number(f.classroomInfo.lesson_id);
+    const active = f.classroomLive.active;
+    if (active) {
+      try {
+        if (active.kind === 'photo' && active.correcting) await f.setClassroomCorrection({ active: false, objectType: 3, objectId: active.objectId, correctType: 2 });
+      } catch {}
+      try { await f.endClassroomTool(active.objectId, active.endType); } catch {}
+      f.classroomLive.active = null;
+    }
+    await f.endClassroom(lessonId, 0, { force: b?.force === true });
+    f.classroomClosed = true;
+    f.classroomLive.active = null;
+    f.classroomLive.aiActive = false;
     return lessonState(a);
   } },
   'tool-start': { write: true, async run(a, b) {

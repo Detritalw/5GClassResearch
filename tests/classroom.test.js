@@ -194,6 +194,23 @@ test('refresh in workspace reloads the online list and reports counts', async ()
   assert.match(app.message, /共 1 人，在线 1 人/);
 });
 
+test('forced classroom end bypasses previous uncertain and requested locks', async () => {
+  const { app, requests } = await started();
+  const client = app.features.client;
+  const originalRequest = client.request.bind(client);
+  let failEnd = true;
+  client.request = async (path, options) => {
+    if (path === '/tea/test/inlesson/down/' && failEnd) { const error = new Error('timeout'); error.uncertain = true; throw error; }
+    return originalRequest(path, options);
+  };
+  await assert.rejects(app.features.endClassroom(1024701, 0), /timeout/);
+  await assert.rejects(app.features.endClassroom(1024701, 0), /结果未知/);
+  failEnd = false;
+  await app.features.endClassroom(1024701, 0, { force: true });
+  await app.features.endClassroom(1024701, 0, { force: true });
+  assert.equal(requests.filter(call => call.url.pathname.endsWith('/inlesson/down/')).length, 2);
+});
+
 test('opening a classroom handout loads detail and draw snapshot before current material registration', async () => {
   const { app, requests } = await started();
   app.handle('c');

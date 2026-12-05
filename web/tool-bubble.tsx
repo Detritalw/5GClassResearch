@@ -22,6 +22,7 @@ export type BubbleHandlers = {
   back: () => void;
   start: (kind: ToolStartKind, file?: File | null) => void;
   choosePhoto?: () => Promise<File | null>;
+  capturePhoto?: () => Promise<File | null>;
   end: () => void;
   score: (students: number[], score: number, objectId?: number) => Promise<unknown>;
   correction: (active: boolean, type: number) => void;
@@ -121,6 +122,7 @@ const ipcMessage = (error: unknown) => error instanceof Error
 function PhotoPanel({ active, busy, detail, handlers }: { active: Tool | null; busy: boolean; detail: BubbleDetail; handlers: BubbleHandlers }) {
   const [file, setFile] = useState<File | null>(null);
   const [pickErr, setPickErr] = useState('');
+  const [capturing, setCapturing] = useState(false);
   const [mode, setMode] = useState(1);
   const input = useRef<HTMLInputElement>(null);
   const choose = async () => {
@@ -136,8 +138,22 @@ function PhotoPanel({ active, busy, detail, handlers }: { active: Tool | null; b
     }
     input.current?.click();
   };
+  const capture = async () => {
+    if (!handlers.capturePhoto) return;
+    setPickErr('');
+    setCapturing(true);
+    try {
+      const shot = await handlers.capturePhoto();
+      if (shot) setFile(shot);
+    } catch (error) {
+      setPickErr(ipcMessage(error));
+    } finally {
+      setCapturing(false);
+    }
+  };
   if (!active || active.kind !== 'photo') return <div className="bubble-body">
-    <button className="bubble-file" type="button" onClick={() => void choose()}><Icon name="camera" /><span>{file ? file.name : '选择题目截图（PNG）'}</span></button>
+    {handlers.capturePhoto && <button className="bubble-primary" type="button" disabled={busy || capturing} onClick={() => void capture()}><Icon name="camera" />{capturing ? '正在截屏…' : '截取当前幻灯片'}</button>}
+    <button className="bubble-file" type="button" onClick={() => void choose()}><Icon name="camera" /><span>{file ? file.name : '选择图片文件（PNG）'}</span></button>
     <input ref={input} hidden type="file" accept="image/png,.png" onChange={event => setFile(event.target.files?.[0] || null)} />
     {pickErr && <p className="bubble-error" role="alert">{pickErr}</p>}
     <button className="bubble-primary" disabled={busy || !file} onClick={() => handlers.start('photo', file)}><Icon name="camera" />发起拍照作答</button>
@@ -237,8 +253,8 @@ function MorePanel({ lesson, busy, detail, handlers }: { lesson: Lesson | null; 
   ];
   return <div className="bubble-body">
     <div className="more-grid">{actions.filter(action => !action.hidden).map(action => <button key={action.key} className="more-action" disabled={busy} onClick={action.run}><Icon name={action.icon} /><span>{action.label}</span></button>)}</div>
-    <button className={'bubble-end' + (confirmEnd ? ' on' : '')} disabled={busy || Boolean(lesson?.active)} onClick={() => { if (!confirmEnd) { setConfirmEnd(true); return; } setConfirmEnd(false); handlers.endLesson(); }}><Icon name="power" />{confirmEnd ? '再点一次确认下课' : '下课'}</button>
-    {Boolean(lesson?.active) && <p className="bubble-muted">请先结束当前互动。</p>}
+    <button className={'bubble-end' + (confirmEnd ? ' on' : '')} onClick={() => { if (!confirmEnd) { setConfirmEnd(true); return; } setConfirmEnd(false); handlers.endLesson(); }}><Icon name="power" />{confirmEnd ? '再点一次确认下课' : '下课'}</button>
+    {Boolean(lesson?.active) && <p className="bubble-muted">下课会一并结束进行中的互动。</p>}
   </div>;
 }
 
