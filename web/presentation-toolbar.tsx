@@ -95,8 +95,13 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
   const choose = (next: ToolKey) => {
     const opening = panel !== next;
     if (panel === 'ink' && next !== 'ink') {
+      setInkOn(false);
       if (separate) quiet(bridge()?.setInkMode(false));
       else localInk?.setActive(false);
+    } else if (opening && next === 'ink') {
+      setInkOn(true);
+      if (separate) quiet(bridge()?.setInkMode(true));
+      else localInk?.setActive(true);
     }
     setDetail(null);
     setErr('');

@@ -10,3 +10,4 @@ desktop/installer/
 desktop/signing/
 *.pfx
 *.cer
+temp/

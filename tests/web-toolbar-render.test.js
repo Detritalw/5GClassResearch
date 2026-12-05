@@ -105,6 +105,8 @@ test('toolbar and teacher bubbles render without raw JSON', () => {
     assert.match(markup.inkOverlay, /ink-stage/);
     assert.match(markup.inkOverlay, /ink-canvas/);
     assert.match(markup.navPrev, /上一页/);
+    assert.match(markup.navPrev, /下一页/);
+    assert.match(markup.navNext, /上一页/);
     assert.match(markup.navNext, /下一页/);
     for (const value of Object.values(markup)) assert.doesNotMatch(value, /<pre>/);
   } finally {

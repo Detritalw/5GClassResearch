@@ -160,35 +160,33 @@ export function ClassroomView({ client, initial, defaults, classes, onRefresh, o
   return <div className={'classroom' + (bigScreen ? ' big' : '')}>
     {!bigScreen && <div className="page-heading"><div><h1>上课工作台</h1><p>查看课堂内容、发起互动，结束后生成课堂分析。</p></div>{lesson && <span className={'pill ' + (lesson.closed ? '' : 'live')}>{lesson.closed ? '已下课' : lesson.writable ? '课堂进行中' : '回看模式'}</span>}</div>}
     {messagesBar}
-    {!open && <div className="start-wrap">
+    {!open && <div className={'start-wrap' + (bigScreen && !lesson ? ' single' : '')}>
       <section className="panel hero">
-        <span className="hero-mark"><Icon name="presenter" size={24} /></span>
-        <h2>开始一堂课</h2>
-        <p className="muted">选择班级与学科后开课。只列出与你有课务关系的班级；已有进行中的课堂会优先恢复，不会重复创建。</p>
+        <h2><span className="hero-mark"><Icon name="presenter" size={24} /></span>开始一堂课</h2>
+        {!bigScreen && <p className="muted">选择班级与学科后开课。只列出与你有课务关系的班级；已有进行中的课堂会优先恢复，不会重复创建。</p>}
         <ClassSubject client={client} classes={classes} classId={classId} subjectId={subjectId} onClass={setClassId} onSubject={setSubjectId} />
-        {onSavePrefs && <label className="toggle-line"><input type="checkbox" role="switch" checked={Boolean(defaults?.autoStart)} onChange={e => void saveAuto(e.target.checked)} /><span>登录后自动开课（有进行中的课则优先恢复）</span></label>}
+        {onSavePrefs && <label className="toggle-line"><input type="checkbox" role="switch" checked={Boolean(defaults?.autoStart)} onChange={e => void saveAuto(e.target.checked)} /><span>登录后自动开课</span></label>}
         <div className="hero-actions">
           <button className="primary big" disabled={busy || !subjectId} onClick={startLesson}><Icon name="play" />{busy ? '正在开课…' : '开始上课'}</button>
-          {onSettings && <button className="big" onClick={onSettings}><Icon name="settings" />默认班级与学科</button>}
+          {!bigScreen && onSettings && <button className="big" onClick={onSettings}><Icon name="settings" />默认班级与学科</button>}
         </div>
       </section>
-      <div className="start-side">
+      {(lesson || !bigScreen) && <div className="start-side">
         <section className="panel">
           <h2><Icon name="clock" />最近课堂</h2>
           {lesson ? <div className="lesson-card">
             <span className="chip">{lesson.closed ? '已结束' : '回看'}</span>
             <div><b>{lesson.info.name || '课堂'}</b><small>{lesson.info.date || ''}</small></div>
-          </div> : <p className="empty">暂无课堂记录。开课后会出现在这里；重新登录会优先恢复进行中的课堂。</p>}
+          </div> : <p className="empty">暂无课堂记录</p>}
         </section>
-        <section className="panel">
+        {!bigScreen && <section className="panel">
           <h2><Icon name="shield" />开课前提示</h2>
           <ul className="tips">
             <li>开课后可在「讲义」里下载课件并直接放映，放映时屏幕底部会出现课堂工具条。</li>
             <li>工具条与本窗口实时同步：在任意一处下课、发起互动，另一处都会立即更新。</li>
-            {bigScreen && <li>按 Esc 可收起放映工具条，点「大屏设置」可修改默认放映方式。</li>}
           </ul>
-        </section>
-      </div>
+        </section>}
+      </div>}
     </div>}
     {lesson && open && <>
       <div className="lesson-strip">
@@ -211,7 +209,7 @@ export function ClassroomView({ client, initial, defaults, classes, onRefresh, o
           {!lesson.handouts.length && <p className="empty">当前课堂没有讲义。</p>}
         </section>
         <section className="panel detail">
-          {!handout ? <div className="placeholder"><Icon name="doc" size={24} /><p>从左侧选择一份讲义，查看课件与题目{bigScreen ? '；点击后会自动下载并打开第一个课件' : ''}。</p></div> : <>
+          {!handout ? <div className="placeholder"><Icon name="doc" size={24} /><p>选择左侧讲义</p></div> : <>
             <h2><Icon name="doc" />{handout.name}</h2>
             <div className="actions">
               <button className="primary" disabled={busy || !writable || handout.id === lesson.sentHandout} onClick={() => void state('send', { objectId: handout.id }, '确认把「' + handout.name + '」下发到学生端？')}><Icon name="send" />{handout.id === lesson.sentHandout ? '已下发' : '下发讲义'}</button>
@@ -266,7 +264,7 @@ export function ClassroomView({ client, initial, defaults, classes, onRefresh, o
           </div>
           {active && <div className="subpanel active-tool"><div className="between"><h3><Icon name={toolInfo[active.kind].icon} />{toolNames[active.kind]}</h3><button disabled={busy || !writable} onClick={() => void state('tool-end', { objectId: active.objectId }, '结束当前互动？')}>结束互动</button></div>{active.timedOut ? <p>已达到时限，请结束互动。</p> : !active.stopped && <p className="waiting"><span className="pulse" />正在等待学生参与…</p>}{active.studentId && <div className="winner"><strong>{active.studentName}</strong>{[1,2].map(n => <button key={n} disabled={busy || !writable} onClick={() => void score([active.studentId!], n, active.objectId)}>+{n} 分</button>)}</div>}
             {active.kind === 'quick' && list(active.results?.stu_list ?? active.results?.answer_stu_list ?? active.results?.student_list).map((s,i) => <div className="item" key={field(s, 'stu_id', 'id') || i}>{field(s, 'stu_name', 'name')}<div className="actions">{[1,2].map(n => <button key={n} disabled={busy || !writable} onClick={() => void score([Number(s.stu_id ?? s.id)], n, active.objectId)}>+{n} 分</button>)}</div></div>)}{active.results && (active.kind === 'quick' ? <QuickCounts value={active.results} /> : active.kind === 'photo' ? <PhotoCounts value={active.results} /> : null)}{active.kind === 'photo' && <><div className="actions"><div className="seg" role="group" aria-label="批改方式">{[1, 2].map(n => <button key={n} className={correctType === n ? 'on' : ''} onClick={() => setCorrectType(n)}>方式 {n}</button>)}</div><button disabled={busy || !writable} onClick={() => void state('correction', { active: !active.correcting, objectId: active.objectId, correctType }, '确认切换拍照批改状态？')}>{active.correcting ? '结束批改' : '开始批改'}</button><button disabled={busy || !writable} onClick={() => void call('correction-status', { objectId: active.objectId }).then(setStatus)}>批改进度</button></div>{status != null && <CorrectionCounts value={status} />}</>}</div>}
-          {!active && <p className="muted small">同一时刻只能进行一个互动；放映时也可以在屏幕底部工具条里发起。</p>}
+          {!active && !bigScreen && <p className="muted small">同一时刻只能进行一个互动；放映时也可以在屏幕底部工具条里发起。</p>}
         </section>
         <section className="panel">
           <h2><Icon name="trophy" />课堂辅助</h2>
@@ -277,7 +275,7 @@ export function ClassroomView({ client, initial, defaults, classes, onRefresh, o
         </section>
       </div>}
       {tab === 'tasks' && <div className="handout-grid even">{(['tasks', 'exams'] as const).map(key => <section className="panel" key={key}><h2><Icon name={key === 'tasks' ? 'task' : 'doc'} />{key === 'tasks' ? '本课作业' : '本课考试'}</h2><ul className="tile-list">{lesson[key].map((r,i) => <li className="item" key={i}><span>{field(r,'name','title') || (key === 'tasks' ? '作业' : '考试')}</span>{statusText(r.status) && <span className="chip">{statusText(r.status)}</span>}</li>)}</ul>{!lesson[key].length && <p className="empty">暂无{key === 'tasks' ? '作业' : '考试'}</p>}</section>)}</div>}
-      {tab === 'permissions' && <section className="panel"><h2><Icon name="shield" />课堂权限</h2><div className="perm-list">{lesson.permissions.map((r,i) => { const on = Number(r.status) === 1; return <div className="lesson-card" key={i}><b>{field(r,'name','title') || permissionNames[Number(r.id)] || '课堂权限'}</b><span className={'chip ' + (on ? 'ok' : 'bad')}>{on ? '已授权' : '未授权'}</span></div>; })}</div>{!lesson.permissions.length && <p className="empty">暂无权限信息</p>}<p className="muted small">未授权的功能在本窗口和放映工具条里都会隐藏。</p></section>}
+      {tab === 'permissions' && <section className="panel"><h2><Icon name="shield" />课堂权限</h2><div className="perm-list">{lesson.permissions.map((r,i) => { const on = Number(r.status) === 1; return <div className="lesson-card" key={i}><b>{field(r,'name','title') || permissionNames[Number(r.id)] || '课堂权限'}</b><span className={'chip ' + (on ? 'ok' : 'bad')}>{on ? '已授权' : '未授权'}</span></div>; })}</div>{!lesson.permissions.length && <p className="empty">暂无权限信息</p>}</section>}
       {tab === 'analysis' && <section className="panel"><div className="between"><h2><Icon name="chart" />课堂分析</h2><button className="primary" disabled={busy || !writable} onClick={() => void call<{ lesson: Lesson; analysis: unknown }>('analysis', {}, '确认生成课堂分析？', '课堂分析已生成。').then(r => { if (r) setLesson(r.lesson); })}>生成分析</button></div>{lesson.analysis ? <AnalysisMini value={lesson.analysis} /> : <p className="empty">还没有课堂分析。下课前点击「生成分析」，汇总本节课的参与和答题情况。</p>}</section>}
     </>}
     {desktop.deck && <LocalSlides deck={desktop.deck} close={desktop.close} client={client} materialKey={desktop.deck.key} writable={Boolean(writable)} renderToolbar={ink => <PresentationToolbar client={client} localInk={ink}/>}/>}

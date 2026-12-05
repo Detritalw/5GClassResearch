@@ -116,16 +116,18 @@ export function DesktopSettings({ client, initial, device, onSave }: { client: C
       setNote(prefs.autoStart ? '已保存：下次登录会自动开课（优先恢复进行中的课堂）。' : '已保存开课设置。');
     } catch (e) { setErr(describe(e)); } finally { setBusy(false); }
   };
-  return <section className="panel"><h2>大屏与开课设置</h2>
-    <div className="subpanel"><h3>本机教室班级</h3><details className="hint"><summary>说明</summary><p>这台教室电脑所属的班级。保存在本机（DPAPI 加密），所有在本机登录的老师默认使用该班级；学科跟随老师账号。</p></details>
-      <div className="form-row"><label>本机班级<select value={deviceClassId} onChange={e => { const next = Number(e.target.value); setDeviceClassId(next); if (!next) return; set(p => ({ ...p, classId: next, subjectId: options.some(o => o.classId === next && o.subjectId === p.subjectId) ? p.subjectId : 0 })); }}><option value={0}>未设置（按账号选择）</option>{classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><button disabled={busy} onClick={() => void saveDevice()}>保存本机班级</button></div>
+  return <section className="panel settings-panel"><h2>大屏与开课设置</h2>
+    <div className="settings-grid">
+      <div className="subpanel"><h3>本机教室班级</h3><details className="hint"><summary>说明</summary><p>这台教室电脑所属的班级。保存在本机（DPAPI 加密），所有在本机登录的老师默认使用该班级；学科跟随老师账号。</p></details>
+        <div className="form-row"><label>本机班级<select value={deviceClassId} onChange={e => { const next = Number(e.target.value); setDeviceClassId(next); if (!next) return; set(p => ({ ...p, classId: next, subjectId: options.some(o => o.classId === next && o.subjectId === p.subjectId) ? p.subjectId : 0 })); }}><option value={0}>未设置（按账号选择）</option>{classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><button disabled={busy} onClick={() => void saveDevice()}>保存本机班级</button></div>
+      </div>
+      <form className="subpanel stack" onSubmit={save}><h3>本账号开课设置</h3>
+        {deviceClassId === 0 && <label>默认班级<select value={prefs.classId} onChange={e => { const classId = Number(e.target.value); set(p => ({ ...p, classId, subjectId: options.some(o => o.classId === classId && o.subjectId === p.subjectId) ? p.subjectId : 0 })); }}><option value={0}>请选择班级</option>{classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
+        <label>默认学科<select value={prefs.subjectId} onChange={e => set(p => ({ ...p, subjectId: Number(e.target.value) }))}><option value={0}>请选择学科</option>{subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>
+        <label className="check"><input type="checkbox" checked={prefs.autoStart} onChange={e => set(p => ({ ...p, autoStart: e.target.checked }))} />登录后自动开课</label>
+        <label>默认放映方式<select value={prefs.office} onChange={e => set(p => ({ ...p, office: e.target.value as DesktopPrefs['office'] }))}><option value="system">跟随 Windows 系统默认</option><option value="powerpoint">Microsoft PowerPoint</option><option value="wps">WPS 演示</option><option value="internal">应用内放映</option></select></label>
+        <div className="actions"><button className="primary" disabled={busy}>保存开课设置</button></div></form>
     </div>
-    <form className="stack" onSubmit={save}><h3>本账号开课设置</h3>
-      {deviceClassId === 0 && <label>默认班级<select value={prefs.classId} onChange={e => { const classId = Number(e.target.value); set(p => ({ ...p, classId, subjectId: options.some(o => o.classId === classId && o.subjectId === p.subjectId) ? p.subjectId : 0 })); }}><option value={0}>请选择班级</option>{classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
-      <label>默认学科<select value={prefs.subjectId} onChange={e => set(p => ({ ...p, subjectId: Number(e.target.value) }))}><option value={0}>请选择学科</option>{subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>
-      <label className="check"><input type="checkbox" checked={prefs.autoStart} onChange={e => set(p => ({ ...p, autoStart: e.target.checked }))} />登录后自动开课：优先恢复进行中的课堂，否则按本机班级和默认学科开课</label>
-      <label>默认放映方式<select value={prefs.office} onChange={e => set(p => ({ ...p, office: e.target.value as DesktopPrefs['office'] }))}><option value="system">跟随 Windows 系统默认</option><option value="powerpoint">Microsoft PowerPoint</option><option value="wps">WPS 演示</option><option value="internal">应用内放映</option></select></label>
-      <button className="primary" disabled={busy}>保存开课设置</button></form>
     {err && <p role="alert" className="message error">{err}</p>}{note && <p role="status" className="message">{note}</p>}<CertificateTrust /></section>;
 }
 
@@ -223,8 +225,14 @@ export function LocalSlides({ deck, close, client, materialKey, writable = false
       <canvas ref={canvas} aria-label={'第 '+page+' 页'} />
       <InkCanvas page={page} pages={inkPages} setPages={sync.update} active={inkActive} color={inkColor} width={inkWidth} erasing={inkErasing} />
     </>}</div>
-    <button className="local-edge prev" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))} aria-label="上一页" title="上一页"><Icon name="up" size={24} /></button>
-    <button className="local-edge next" disabled={page >= total} onClick={() => setPage(p => Math.min(total || 1, p + 1))} aria-label="下一页" title="下一页"><Icon name="down" size={24} /></button>
+    <div className="local-edge-group left">
+      <button className="local-edge" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))} aria-label="上一页" title="上一页"><Icon name="up" size={24} /></button>
+      <button className="local-edge" disabled={page >= total} onClick={() => setPage(p => Math.min(total || 1, p + 1))} aria-label="下一页" title="下一页"><Icon name="down" size={24} /></button>
+    </div>
+    <div className="local-edge-group right">
+      <button className="local-edge" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))} aria-label="上一页" title="上一页"><Icon name="up" size={24} /></button>
+      <button className="local-edge" disabled={page >= total} onClick={() => setPage(p => Math.min(total || 1, p + 1))} aria-label="下一页" title="下一页"><Icon name="down" size={24} /></button>
+    </div>
     {renderToolbar(localInk)}
   </section>;
 }

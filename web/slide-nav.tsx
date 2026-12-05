@@ -1,11 +1,17 @@
 import { Icon } from './icons';
 
-export function SlideNav({ side }: { side: 'left' | 'right' }) {
-  const direction = side === 'left' ? 'prev' : 'next';
-  const label = direction === 'prev' ? '上一页' : '下一页';
+function nav(direction: 'prev' | 'next') {
+  const bridge = window.fivegDesktop;
+  if (bridge) void bridge.slideNav?.(direction)?.catch(() => undefined);
+}
+
+export function SlideNav({ side: _side }: { side: 'left' | 'right' }) {
   return <div className="slide-nav-stage">
-    <button className="slide-nav-btn" type="button" aria-label={label} title={label} onClick={() => { const bridge = window.fivegDesktop; if (bridge) void bridge.slideNav?.(direction)?.catch(() => undefined); }}>
-      <Icon name={direction === 'prev' ? 'up' : 'down'} size={32} />
+    <button className="slide-nav-btn" type="button" aria-label="上一页" title="上一页" onClick={() => nav('prev')}>
+      <Icon name="up" size={32} />
+    </button>
+    <button className="slide-nav-btn" type="button" aria-label="下一页" title="下一页" onClick={() => nav('next')}>
+      <Icon name="down" size={32} />
     </button>
   </div>;
 }

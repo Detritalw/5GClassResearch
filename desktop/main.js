@@ -79,7 +79,8 @@ const inkState = () => ({ page: inkPage, active: inkOn, key: Number(latest?.key)
 function sendInkState() {
   if (!ink || ink.isDestroyed()) return;
   ink.webContents.send('ink:state', inkState());
-  ink.setIgnoreMouseEvents(!inkOn, { forward: true });
+  if (inkOn) ink.setIgnoreMouseEvents(false);
+  else ink.setIgnoreMouseEvents(true, { forward: true });
 }
 function ensureInk() {
   if (ink && !ink.isDestroyed()) return ink;
@@ -99,6 +100,7 @@ function ensureInk() {
       if (bounds) ink.setBounds(bounds);
       ink.setAlwaysOnTop(true, 'screen-saver');
       ink.showInactive();
+      ink.setIgnoreMouseEvents(false);
       overlay?.moveTop();
     }
   });
@@ -129,7 +131,8 @@ function showInk(windowInfo) {
   target.setBackgroundColor('#00000000');
   target.setAlwaysOnTop(true, 'screen-saver');
   if (!target.webContents.isLoading()) target.showInactive();
-  target.setIgnoreMouseEvents(!inkOn, { forward: true });
+  if (inkOn) target.setIgnoreMouseEvents(false);
+  else target.setIgnoreMouseEvents(true, { forward: true });
   sendInkState();
 }
 function resetInk() {
@@ -141,8 +144,8 @@ function resetInk() {
 function navBounds(windowInfo) {
   const bounds = inkBounds(windowInfo, screen);
   if (!bounds) return null;
-  const width = 86, height = 116;
-  const y = Math.max(bounds.y + 8, Math.min(bounds.y + bounds.height - height - 8, bounds.y + Math.floor((bounds.height - height) / 2)));
+  const width = 86, height = 168;
+  const y = Math.max(bounds.y + 8, Math.min(bounds.y + bounds.height - height - 8, bounds.y + Math.floor((bounds.height - height) * 0.68)));
   return {
     left: { x: bounds.x + 12, y, width, height },
     right: { x: bounds.x + bounds.width - width - 12, y, width, height },
@@ -152,7 +155,7 @@ function ensureNav(side) {
   let win = side === 'left' ? navLeft : navRight;
   if (win && !win.isDestroyed()) return win;
   win = new BrowserWindow({
-    width: 86, height: 116, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
+    width: 86, height: 168, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
     alwaysOnTop: true, skipTaskbar: true, hasShadow: false, resizable: false, movable: false, fullscreenable: false, focusable: false,
     webPreferences: webPrefs(profile),
   });
