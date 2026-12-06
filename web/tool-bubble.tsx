@@ -10,6 +10,9 @@ export type BubbleDetail = { kind: 'rank' | 'roster' | 'tools' | 'analysis' | 'c
 export type InkControls = {
   active: boolean; color: string; width: number; erasing: boolean; page: number;
   autoSave?: boolean;
+  syncStatus?: import('./ink-sync-controller').InkSyncStatus;
+  hasDraft?: boolean;
+  pageSource?: 'unknown' | 'auto' | 'manual';
   setActive: (value: boolean) => void;
   setColor: (value: string) => void;
   setWidth: (value: number) => void;
@@ -326,7 +329,9 @@ function InkPanel({ ink }: { ink: InkControls }) {
     <div className="ink-colors" aria-label="画笔颜色">{annotationColors.map(color => <button key={color} className={'ink-color' + (ink.color === color ? ' on' : '')} style={{ background: color }} aria-label={'颜色 ' + color} onClick={() => { ink.setColor(color); ink.setErasing(false); ink.setActive(true); }} />)}</div>
     <div className="ink-widths" aria-label="画笔粗细">{annotationWidths.map(width => <button key={width} className={'ink-width' + (ink.width === width ? ' on' : '')} onClick={() => { ink.setWidth(width); if (!ink.active) ink.setActive(true); }}><i style={{ width: width * 2, height: width }} /></button>)}</div>
     {ink.setPage && <div className="ink-page"><button className="ink-page-btn" onClick={() => ink.setPage?.(Math.max(1, ink.page - 1))} aria-label="上一页批注"><Icon name="left" size={16} /></button><span>第 {ink.page || 1} 页</span><button className="ink-page-btn" onClick={() => ink.setPage?.((ink.page || 1) + 1)} aria-label="下一页批注"><Icon name="right" size={16} /></button></div>}
-    <p className="bubble-muted">{ink.autoSave ? (ink.setPage ? '批注自动保存' : '第 ' + (ink.page || 1) + ' 页 · 批注自动保存') : (ink.setPage ? '板书只保存在本机' : '第 ' + (ink.page || 1) + ' 页 · 板书只保存在本机')}</p>
+    {ink.hasDraft && ink.syncStatus === 'error' && <p className="bubble-muted" role="status">本机保留了未同步草稿</p>}
+    {ink.setPage && ink.pageSource !== 'auto' && <p className="bubble-muted" role="status">{ink.pageSource === 'manual' ? '手动批注页码，请与放映页保持一致' : '无法读取放映页码，请手动选择批注页'}</p>}
+    <p className="bubble-muted" role="status">{ink.setPage ? '' : '第 ' + (ink.page || 1) + ' 页 · '}{({ loading: '正在读取批注', pending: '批注待保存', synced: ink.autoSave ? '批注已同步' : '批注已读取 · 仅本机草稿', error: '批注读取或保存失败，已暂停同步，请重新打开课件', uncertain: '保存结果未知，自动同步已暂停，本机保留草稿', draft: '批注已保留为本机草稿', off: '板书只保存在本机当前会话' } as const)[ink.syncStatus || 'off']}</p>
   </div>;
 }
 

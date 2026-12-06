@@ -30,7 +30,11 @@ export function PresentationToolbar({ client, separate = false, localInk, onExit
   const [inkWidth, setInkWidth] = useState<number>(annotationWidths[1]);
   const [inkErasing, setInkErasing] = useState(false);
   const [inkPage, setInkPage] = useState(1);
-  const [inkKey, setInkKey] = useState(0);
+  const [inkPageSource, setInkPageSource] = useState<'unknown' | 'auto' | 'manual'>('unknown');
+  const [inkKey, setInkKey] = useState<number | null>(null);
+  const [inkScope, setInkScope] = useState('');
+  const [inkStatus, setInkStatus] = useState<import('./ink-sync-controller').InkSyncStatus>('off');
+  const [inkHasDraft, setInkHasDraft] = useState(false);
   const current = useRef<Lesson | null>(null);
   const busyRef = useRef(false);
   busyRef.current = busy;
@@ -62,9 +66,11 @@ export function PresentationToolbar({ client, separate = false, localInk, onExit
 
   useEffect(() => {
     if (!separate) return;
-    const apply = (state: { page?: number; active?: boolean; color?: string; width?: number; erasing?: boolean; key?: number }) => {
+    const apply = (state: import('./desktop-ui').InkStateMessage) => {
       if (state.page && state.page > 0) setInkPage(state.page);
-      if (state.key && state.key > 0) setInkKey(state.key);
+      if (state.pageSource) setInkPageSource(state.pageSource);
+      setInkKey(state.key ?? null);
+      setInkScope(client.account && state.lessonId && state.handout && state.materialId ? [client.account, state.lessonId, state.handout, state.materialId].join('/') : '');
       if (typeof state.active === 'boolean') setInkOn(state.active);
       if (state.color) setInkColor(state.color);
       if (state.width) setInkWidth(state.width);
@@ -73,7 +79,15 @@ export function PresentationToolbar({ client, separate = false, localInk, onExit
     const off = bridge()?.onInkState(apply);
     void bridge()?.requestInkState().then(apply).catch(() => undefined);
     return off;
-  }, [separate]);
+  }, [separate, client.account]);
+
+  useEffect(() => {
+    if (!separate || typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('fiveg-ink-status');
+    channel.onmessage = event => { if (event.data?.scope === inkScope) { setInkStatus(event.data.status); setInkHasDraft(Boolean(event.data.hasDraft)); } };
+    channel.postMessage({ request: true });
+    return () => channel.close();
+  }, [separate, inkScope]);
 
   useEffect(() => {
     if (!separate) return;
@@ -189,6 +203,8 @@ export function PresentationToolbar({ client, separate = false, localInk, onExit
     width: localInk.width,
     erasing: localInk.erasing,
     autoSave: Boolean(localInk.autoSave),
+    syncStatus: localInk.syncStatus,
+    hasDraft: localInk.hasDraft,
     setActive: localInk.setActive,
     setColor: localInk.setColor,
     setWidth: localInk.setWidth,
@@ -197,11 +213,14 @@ export function PresentationToolbar({ client, separate = false, localInk, onExit
     clear: () => localInk.setPages(clearPage(localInk.pages, localInk.page)),
   } : {
     page: inkPage,
+    pageSource: inkPageSource,
     active: inkOn,
     color: inkColor,
     width: inkWidth,
     erasing: inkErasing,
-    autoSave: inkKey > 0 && Boolean(lesson?.writable),
+    autoSave: inkKey != null && Boolean(lesson?.writable),
+    syncStatus: inkStatus,
+    hasDraft: inkHasDraft,
     setActive: value => { setInkOn(value); quiet(bridge()?.setInkMode(value)); },
     setColor: value => {
       setInkColor(value);

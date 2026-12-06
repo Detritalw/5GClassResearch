@@ -14,10 +14,11 @@ const id = value => {
 const items = value => Array.isArray(value) ? value : [];
 const safeLink = value => parseSafeExternalUrl(value)?.toString() || '';
 
-function drawContext(a, key) {
+function drawContext(a, key, objectId, materialId, lessonId) {
   const material = a.materials?.find(item => Number(item.key) === Number(key));
   if (!material?.id) throw new ApiError('课件缺少批注标识');
   if (!a.handoutPublic?.id) throw new ApiError('请先打开课堂讲义');
+  if (objectId != null && (Number(objectId) !== a.handoutPublic.id || Number(materialId) !== material.id || Number(lessonId) !== Number(a.features.classroomInfo?.lesson_id))) throw new ApiError('课件或课堂已改变，批注保存在本机');
   const classId = Number(a.features.classroomContext?.classId);
   if (!Number.isSafeInteger(classId) || classId <= 0) throw new ApiError('课堂班级信息不可用');
   return { classId, objectId: a.handoutPublic.id, materialId: material.id, key: material.key };
@@ -135,13 +136,13 @@ const classroom = {
   } },
   'draw-state': { async run(a, b) {
     live(a);
-    const context = drawContext(a, b.key);
+    const context = drawContext(a, b.key, b.objectId, b.materialId, b.lessonId);
     const draw = await a.features.readClassroomDraw(context);
     return { key: context.key, draw_data: draw?.draw_data && typeof draw.draw_data === 'object' ? draw.draw_data : {} };
   } },
   'draw-save': { write: true, lock: 'draw', allowStaleRevision: true, async run(a, b) {
     live(a, true);
-    const context = drawContext(a, b.key);
+    const context = drawContext(a, b.key, b.objectId, b.materialId, b.lessonId);
     if (!b.base || typeof b.base !== 'object' || Array.isArray(b.base) || !b.draw_data || typeof b.draw_data !== 'object' || Array.isArray(b.draw_data)) throw new ApiError('批注保存数据不完整');
     const current = await a.features.readClassroomDraw(context);
     const currentData = current?.draw_data && typeof current.draw_data === 'object' ? current.draw_data : {};

@@ -37,6 +37,20 @@ test('eraser removes only strokes near the pointer', () => {
   assert.deepEqual(ink.eraseStrokes(strokes, { x: 0.5, y: 0.5 }).map(item => item.id), [1, 2]);
 });
 
+test('shortcut handling leaves editing targets and composition alone', () => {
+  const input = { closest: selector => selector.includes('input') ? {} : null };
+  const slide = { closest: () => null };
+  assert.equal(ink.isEditingTarget(input, false), true);
+  assert.equal(ink.isEditingTarget(slide, true), true);
+  assert.equal(ink.isEditingTarget(slide, false), false);
+});
+
+test('eraser hits the midpoint of long segments in canvas pixel coordinates', () => {
+  const strokes = [stroke(1, [{ x: 0.1, y: 0.5 }, { x: 0.9, y: 0.5 }]), stroke(2, [{ x: 0.2, y: 0.9 }])];
+  assert.deepEqual(ink.eraseStrokes(strokes, { x: 0.5, y: 0.51 }, 12, { width: 1600, height: 900 }).map(item => item.id), [2]);
+  assert.deepEqual(ink.eraseStrokes(strokes, { x: 0.5, y: 0.54 }, 12, { width: 1600, height: 900 }).map(item => item.id), [1, 2]);
+});
+
 test('undo and clear stay per page', () => {
   const pages = { 1: [stroke(1, [{ x: 0.1, y: 0.1 }]), stroke(2, [{ x: 0.2, y: 0.2 }])], 2: [stroke(3, [{ x: 0.3, y: 0.3 }])] };
   const undone = ink.setPageStrokes(pages, 1, ink.undoLast(ink.pageStrokes(pages, 1)));

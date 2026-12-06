@@ -52,6 +52,14 @@ test('draw-save merges local and remote strokes before the single school save', 
   assert.deepEqual(a.features.classroomLive.draw.draw_data, saved.drawData);
 });
 
+test('draw requests reject a stale lesson or material before any upstream operation', async () => {
+  const { a, calls } = fake({});
+  await assert.rejects(classroom['draw-state'].run(a, { key: 0, objectId: 501, materialId: 900, lessonId: 100 }), /已改变/);
+  await assert.rejects(classroom['draw-save'].run(a, { key: 0, objectId: 500, materialId: 901, lessonId: 100, base: {}, draw_data: {} }), /已改变/);
+  await assert.rejects(classroom['draw-save'].run(a, { key: 0, objectId: 500, materialId: 900, lessonId: 101, base: {}, draw_data: {} }), /已改变/);
+  assert.deepEqual(calls, []);
+});
+
 test('draw-save rejects incomplete snapshots before reading or writing', async () => {
   const { a, calls } = fake({ page_1: [] });
   await assert.rejects(classroom['draw-save'].run(a, { key: 0, base: {}, draw_data: null }), /批注保存数据不完整/);

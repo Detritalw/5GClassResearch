@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import { eraseStrokes, normalizePoint, pageStrokes, setPageStrokes, shouldAppend } from './ink-model';
 import type { InkPoint, InkPages, InkStroke } from './ink-model';
 
@@ -12,12 +12,15 @@ export type InkCanvasProps = {
   width: number;
   erasing: boolean;
   className?: string;
+  style?: CSSProperties;
   onStrokeStart?: () => void;
 };
 
-export function InkCanvas({ page, pages, setPages, active, color, width, erasing, className = '', onStrokeStart }: InkCanvasProps) {
+export function InkCanvas({ page, pages, setPages, active, color, width, erasing, className = '', style, onStrokeStart }: InkCanvasProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef<number | null>(null);
+  const pointer = useRef<number | null>(null);
+  const drawingPage = useRef<number | null>(null);
   const latest = useRef({ pages, page, color, width, erasing });
   latest.current = { pages, page, color, width, erasing };
   const working = useRef<InkPages | null>(null);
@@ -118,18 +121,47 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
 
   const erase = (point: InkPoint) => {
     const state = latest.current;
-    const strokes = pageStrokes(state.pages, state.page);
-    const next = eraseStrokes(strokes, point);
+    const rect = canvas.current?.getBoundingClientRect();
+    if (!rect || !rect.width || !rect.height) return;
+    const pages = working.current || state.pages;
+    const strokes = pageStrokes(pages, state.page);
+    const next = eraseStrokes(strokes, point, Math.max(12, state.width * 2), { width: rect.width, height: rect.height });
     if (next.length !== strokes.length) {
-      working.current = null;
-      setPages(setPageStrokes(state.pages, state.page, next));
+      working.current = setPageStrokes(pages, state.page, next);
+      setPages(working.current);
     }
   };
 
+  const finish = () => {
+    const previousPage = drawingPage.current;
+    const state = latest.current;
+    const stroke = working.current && previousPage != null ? pageStrokes(working.current, previousPage).find(item => item.id === drawing.current) : undefined;
+    const current = previousPage == null ? [] : pageStrokes(state.pages, previousPage);
+    const next = stroke && previousPage != null ? setPageStrokes(state.pages, previousPage, [...current.filter(item => item.id !== stroke.id), stroke]) : null;
+    const captured = pointer.current;
+    pointer.current = null;
+    if (captured != null && canvas.current?.hasPointerCapture(captured)) {
+      try { canvas.current.releasePointerCapture(captured); } catch {}
+    }
+    drawing.current = null;
+    drawingPage.current = null;
+    pointer.current = null;
+    lastPoint.current = null;
+    surface.current = null;
+    working.current = null;
+    if (next) setPages(next);
+  };
+  const finishRef = useRef(finish);
+  finishRef.current = finish;
+  useEffect(() => { finishRef.current(); }, [page, active, erasing]);
+  useEffect(() => () => { finishRef.current(); }, []);
+
   const down = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (!active) return;
+    if (!active || pointer.current != null || (event.pointerType === 'mouse' && event.button !== 0)) return;
     event.preventDefault();
     onStrokeStart?.();
+    pointer.current = event.pointerId;
+    drawingPage.current = page;
     event.currentTarget.setPointerCapture(event.pointerId);
     surface.current = beginSurface();
     const point = pointFrom(event);
@@ -148,10 +180,10 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
   };
 
   const move = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (!active) return;
+    if (!active || pointer.current !== event.pointerId || drawingPage.current !== page) return;
     const point = pointFrom(event);
     const state = latest.current;
-    if (state.erasing) { if (event.buttons) erase(point); return; }
+    if (state.erasing) { erase(point); return; }
     if (drawing.current == null || !working.current) return;
     const strokes = pageStrokes(working.current, state.page);
     const stroke = strokes.find(item => item.id === drawing.current);
@@ -164,19 +196,15 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
   };
 
   const up = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (drawing.current == null) return;
-    drawing.current = null;
-    lastPoint.current = null;
-    surface.current = null;
-    const next = working.current;
-    working.current = null;
-    if (next) setPages(next);
+    if (pointer.current !== event.pointerId) return;
+    finish();
     try { event.currentTarget.releasePointerCapture(event.pointerId); } catch {}
   };
 
   return <canvas
     ref={canvas}
-    className={'ink-canvas' + (active ? ' drawing' : '') + (className ? ' ' + className : '')}
+    style={style}
+    className={'ink-canvas' + (active ? ' drawing' : '') + (active && erasing ? ' erasing' : '') + (className ? ' ' + className : '')}
     aria-label="幻灯片批注画布"
     onPointerDown={down}
     onPointerMove={move}

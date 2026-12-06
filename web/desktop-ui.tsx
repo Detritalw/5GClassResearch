@@ -5,13 +5,14 @@ import { Client, describe } from './client';
 import type { ClassroomOption, DesktopPrefs, Session } from './client';
 import { InkCanvas } from './annotation';
 import type { InkPages, LocalInkState } from './ink-model';
+import { isEditingTarget, pageStrokes, setPageStrokes, undoLast } from './ink-model';
 import { annotationColors, annotationWidths } from './toolbar-model';
 import { useInkSync } from './use-ink-sync';
 import { Icon } from './icons';
-export type LocalDeck = { name: string; bytes: number[] | Uint8Array | ArrayBuffer; key?: number };
+export type LocalDeck = { name: string; bytes: number[] | Uint8Array | ArrayBuffer; key?: number; handout?: number; materialId?: number; lessonId?: number };
 export type Download = { stage: string; name?: string; message?: string; received?: number; total?: number; open?: boolean };
 export type TrustInfo = { status: string; signed?: boolean; trusted?: boolean; subject?: string; thumbprint?: string; notAfter?: string; message?: string; installed?: boolean; removed?: boolean };
-export type InkStateMessage = { page?: number; active?: boolean; color?: string; width?: number; erasing?: boolean; key?: number };
+export type InkStateMessage = { page?: number; pageSource?: 'unknown' | 'auto' | 'manual'; active?: boolean; color?: string; width?: number; erasing?: boolean; key?: number | null; handout?: number | null; materialId?: number | null; lessonId?: number | null };
 export type InkCommandMessage = { type: 'clear' | 'undo'; page?: number };
 export type DesktopBridge = {
   saveCourseware: (data: { handout: number; key: number }) => Promise<Partial<LocalDeck>>;
@@ -138,7 +139,7 @@ export function useDesktopCourseware() {
   useEffect(() => bridge?.onProgress(setProgress), [bridge]);
   const open = async (handout: number, key: number) => {
     if (!bridge) return;
-    try { const r = await bridge.saveCourseware({ handout, key }); if (r.bytes && r.name) setDeck({bytes:r.bytes,name:r.name,key:r.key}); }
+    try { const r = await bridge.saveCourseware({ handout, key }); if (r.bytes && r.name) setDeck({bytes:r.bytes,name:r.name,key:r.key,handout:r.handout,materialId:r.materialId,lessonId:r.lessonId}); }
     catch (e) { setProgress({ stage:'error',message:describe(e) }); }
   };
   const internal = async () => {
@@ -162,12 +163,15 @@ export function LocalSlides({ deck, close, client, materialKey, writable = false
   const [inkPages, setInkPages] = useState<InkPages>({});
   const canvas = useRef<HTMLCanvasElement>(null), frame = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({w:1,h:1});
+  const [slideRect, setSlideRect] = useState({ left: 0, top: 0, width: 0, height: 0 });
   const [doc, setDoc] = useState<import('pdfjs-dist').PDFDocumentProxy | null>(null);
   const key = deck.key ?? materialKey;
-  const sync = useInkSync({ client: client || null, materialKey: key, page, pages: inkPages, setPages: setInkPages });
+  const scope = client?.account && deck.lessonId && deck.handout && deck.materialId ? [client.account, deck.lessonId, deck.handout, deck.materialId].join('/') : '';
+  const sync = useInkSync({ client: client || null, materialKey: key, scope, objectId: deck.handout || 0, materialId: deck.materialId || 0, lessonId: deck.lessonId || 0, page, pages: inkPages, setPages: setInkPages, writable });
+  const inkAction = (next: InkPages) => { if (sync.canEdit) sync.update(next); };
   const localInk: LocalInkState = {
-    page, active: inkActive, color: inkColor, width: inkWidth, erasing: inkErasing, autoSave: Boolean(client && key && writable), pages: inkPages,
-    setActive: setInkActive, setColor: setInkColor, setWidth: setInkWidth, setErasing: setInkErasing, setPages: sync.update,
+    page, active: inkActive, color: inkColor, width: inkWidth, erasing: inkErasing, autoSave: Boolean(client && key != null && writable && scope), syncStatus: sync.status, hasDraft: sync.hasDraft, pages: inkPages,
+    setActive: setInkActive, setColor: setInkColor, setWidth: setInkWidth, setErasing: setInkErasing, setPages: inkAction,
   };
   useEffect(() => {
     setPage(1); setErr(''); setInkActive(false); setInkErasing(false); setInkPages({});
@@ -189,6 +193,17 @@ export function LocalSlides({ deck, close, client, materialKey, writable = false
     resize.observe(frame.current); return () => resize.disconnect();
   }, []);
   useEffect(() => {
+    const el = canvas.current, container = frame.current;
+    if (!el || !container) return;
+    const measure = () => {
+      const outer = container.getBoundingClientRect(), inner = el.getBoundingClientRect();
+      setSlideRect({ left: inner.left - outer.left, top: inner.top - outer.top, width: inner.width, height: inner.height });
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(el); observer.observe(container); measure();
+    return () => observer.disconnect();
+  }, [doc, page, size, err]);
+  useEffect(() => {
     if (!doc) return;
     let stopped = false, render: { cancel: () => void } | undefined;
     const show = async () => {
@@ -208,12 +223,18 @@ export function LocalSlides({ deck, close, client, materialKey, writable = false
         if (document.querySelector('.dialog-layer')) return;
         close();
       }
+      if (isEditingTarget(e.target, e.isComposing)) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && inkActive) {
+        e.preventDefault();
+        inkAction(setPageStrokes(inkPages, page, undoLast(pageStrokes(inkPages, page))));
+        return;
+      }
       if ((e.target as HTMLElement)?.closest('input,select,textarea,button')) return;
       if (['ArrowRight','PageDown',' '].includes(e.key)) { e.preventDefault(); setPage(p => Math.min(total || 1,p+1)); }
       if (['ArrowLeft','PageUp'].includes(e.key)) { e.preventDefault(); setPage(p => Math.max(1,p-1)); }
     };
     window.addEventListener('keydown',key); return () => window.removeEventListener('keydown',key);
-  }, [total,close]);
+  }, [total, close, inkActive, inkPages, page, sync.canEdit]);
   const captureSlide = () => new Promise<File | null>((resolve, reject) => {
     const el = canvas.current;
     if (!el || el.width <= 0 || el.height <= 0) { resolve(null); return; }
@@ -235,7 +256,7 @@ export function LocalSlides({ deck, close, client, materialKey, writable = false
     </div>
     <div ref={frame} className="slide-canvas">{err ? <p role="alert">{err}</p> : <>
       <canvas ref={canvas} aria-label={'第 '+page+' 页'} />
-      <InkCanvas page={page} pages={inkPages} setPages={sync.update} active={inkActive} color={inkColor} width={inkWidth} erasing={inkErasing} />
+      <InkCanvas page={page} pages={inkPages} setPages={sync.update} active={inkActive && sync.canEdit} color={inkColor} width={inkWidth} erasing={inkErasing} style={{ left: slideRect.left, top: slideRect.top, width: slideRect.width, height: slideRect.height }} />
     </>}</div>
     <div className="local-edge-group left">
       <button className="local-edge" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))} aria-label="上一页" title="上一页"><Icon name="up" size={24} /></button>

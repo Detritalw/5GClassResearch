@@ -50,7 +50,7 @@ export function deserializeDraw(value: unknown): InkPages {
       const color = typeof first.c === 'string' && /^#[0-9a-f]{6}$/i.test(first.c) ? first.c : DEFAULT_INK_COLOR;
       result.push({ id: --serial, color, width: DEFAULT_INK_WIDTH, points, raw: rawStroke });
     }
-    if (result.length) pages[page] = result;
+    pages[page] = result;
   }
   return pages;
 }

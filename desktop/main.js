@@ -11,12 +11,14 @@ const { preferences } = require('./preferences');
 const { saveCourseware, verifyCoursewareOwner } = require('./courseware');
 const { openNative, monitorOffice, internalPdf } = require('./office');
 const { toolbarBounds, inkBounds } = require('./toolbar-layout');
+const { createInkPageTracker } = require('./ink-page');
 const { validatePhoto } = require('./photo');
 const trust = require('./trust');
 const dir = __dirname;
 const token = randomUUID();
 let server, origin, root, overlay, activeJob, latest, monitorStop, collapsed = false, detailsOpen = false, slide = null, cache, profile;
-let ink = null, inkOn = false, inkPage = 0, inkSettings = { color: '#e23b3b', width: 5, erasing: false };
+let ink = null, inkOn = false, inkSettings = { color: '#e23b3b', width: 5, erasing: false };
+const inkPage = createInkPageTracker();
 let navLeft = null, navRight = null;
 const webPrefs = partition => ({ partition, preload: join(dir,'preload.js'), nodeIntegration: false, contextIsolation: true, sandbox: true });
 const emit = state => { if (root && !root.isDestroyed()) root.webContents.send('courseware:progress', state); };
@@ -75,8 +77,9 @@ function restrict(win) {
 function external(raw) {
   try { const url = new URL(raw); if (['https:','http:'].includes(url.protocol) && url.origin !== origin && !url.username && !url.password) void shell.openExternal(url.href).catch(() => {}); } catch {}
 }
-const inkState = () => ({ page: inkPage, active: inkOn, key: Number(latest?.key) || 0, ...inkSettings });
+const inkState = () => ({ ...inkPage.state(), active: inkOn, key: latest?.key ?? null, handout: latest?.handout ?? null, materialId: latest?.materialId ?? null, lessonId: latest?.lessonId ?? null, ...inkSettings });
 function sendInkState() {
+  if (overlay && !overlay.isDestroyed()) overlay.webContents.send('ink:state', inkState());
   if (!ink || ink.isDestroyed()) return;
   ink.webContents.send('ink:state', inkState());
   if (inkOn) ink.setIgnoreMouseEvents(false);
@@ -122,11 +125,14 @@ function showInk(windowInfo) {
     sendInkState();
     return;
   }
-  if (!inkOn && !ink) return;
+  inkPage.observe(windowInfo.page);
+  if (!inkOn && !ink) {
+    sendInkState();
+    return;
+  }
   const bounds = inkWindowBounds(windowInfo);
   if (!bounds) return;
   const target = ensureInk();
-  if (Number(windowInfo.page) > 0) inkPage = Number(windowInfo.page);
   target.setBounds(bounds);
   target.setBackgroundColor('#00000000');
   target.setAlwaysOnTop(true, 'screen-saver');
@@ -137,7 +143,7 @@ function showInk(windowInfo) {
 }
 function resetInk() {
   inkOn = false;
-  inkPage = 0;
+  inkPage.reset();
   if (ink && !ink.isDestroyed()) ink.destroy();
   ink = null;
 }
@@ -195,6 +201,7 @@ function toolbar(windowInfo) {
     if (overlay && !overlay.isDestroyed()) overlay.hide();
     inkOn = false;
     if (ink && !ink.isDestroyed()) ink.hide();
+    sendInkState();
     hideNav();
     return;
   }
@@ -251,7 +258,7 @@ async function openInternal() {
   clearMonitor();
   const bytes = await internalPdf(latest);
   emit({stage:'internal',name:latest.name,message:'可在应用内全屏放映。',open:true});
-  return { name:latest.name, bytes, key:latest.key };
+  return { name:latest.name, bytes, key:latest.key, handout:latest.handout, materialId:latest.materialId, lessonId:latest.lessonId };
 }
 async function requestSession() {
   const response = await root.webContents.session.fetch(origin + '/api/session', { credentials:'include', headers:{ 'X-Fiveg-Desktop': token } });
@@ -321,7 +328,7 @@ app.whenReady().then(async () => {
     if (_event.sender !== overlay?.webContents) throw new Error('请在放映浮条中切换批注页码');
     const next = Number(page);
     if (!Number.isSafeInteger(next) || next < 1) throw new Error('批注页码无效');
-    inkPage = next;
+    inkPage.manual(next);
     sendInkState();
   });
   ipcMain.handle('ink:raise',event => {
@@ -332,7 +339,7 @@ app.whenReady().then(async () => {
     requireTrusted(_event);
     if (_event.sender !== overlay?.webContents) throw new Error('请在放映浮条中操作批注');
     if (!['clear', 'undo'].includes(command?.type)) throw new Error('未知批注操作');
-    const page = Number(command?.page) > 0 ? Number(command.page) : inkPage;
+    const page = Number(command?.page) > 0 ? Number(command.page) : inkPage.state().page;
     if (ink && !ink.isDestroyed()) ink.webContents.send('ink:command', { type: command.type, page });
   });
   ipcMain.handle('photo:choose', async event => {
@@ -373,7 +380,12 @@ app.whenReady().then(async () => {
     if (![navLeft?.webContents, navRight?.webContents].includes(event.sender)) throw new Error('当前窗口不能翻页');
     if (!slide?.active) throw new Error('请先开始放映');
     if (!['prev', 'next'].includes(direction)) throw new Error('未知翻页方向');
-    await execFileAsync('powershell.exe', ['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File', navScript(), '-Direction', direction, '-App', String(slide.app || '')], { windowsHide: true, timeout: 15000 });
+    const { stdout } = await execFileAsync('powershell.exe', ['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File', navScript(), '-Direction', direction, '-App', String(slide.app || '')], { windowsHide: true, timeout: 15000 });
+    const nextPage = Number(String(stdout || '').trim());
+    if (Number.isSafeInteger(nextPage) && nextPage > 0) {
+      inkPage.observe(nextPage);
+      sendInkState();
+    }
   });
   ipcMain.handle('slideshow:exit', async event => {
     requireTrusted(event);
@@ -398,9 +410,10 @@ app.whenReady().then(async () => {
     const abort = activeJob = new AbortController();
     try {
       const state = await requestSession();
-      if (state.lesson.handout?.id !== object || !state.lesson.handout.materials.some(m => m.key === key && m.downloadable)) throw new Error('课件已改变，请重新选择');
+      const material = state.lesson.handout?.materials.find(m => m.key === key && m.downloadable);
+      if (state.lesson.handout?.id !== object || !material) throw new Error('课件已改变，请重新选择');
       const response = await local.fetch(origin + '/api/courseware/' + object + '/' + key, { signal:abort.signal, credentials:'include', headers:{'X-Fiveg-Desktop':token} });
-      latest = { ...await saveCourseware({ response, directory:cache, signal:abort.signal, progress:emit, owner:state.account.id }), key, account:state.account.id };
+      latest = { ...await saveCourseware({ response, directory:cache, signal:abort.signal, progress:emit, owner:state.account.id }), key, account:state.account.id, handout:object, materialId:material.id, lessonId:state.lesson.info.id };
       if ((await requestSession()).account.id !== latest.account) throw new Error('课堂账号已变化');
       await verifyCoursewareOwner(latest, state.account.id);
       try { return { ...await openAsset(latest, state.desktop.prefs?.office), key }; }

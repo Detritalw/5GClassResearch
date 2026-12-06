@@ -8,6 +8,8 @@ export type LocalInkState = {
   width: number;
   erasing: boolean;
   autoSave?: boolean;
+  syncStatus?: import('./ink-sync-controller').InkSyncStatus;
+  hasDraft?: boolean;
   pages: InkPages;
   setActive: (value: boolean) => void;
   setColor: (value: string) => void;
@@ -15,6 +17,10 @@ export type LocalInkState = {
   setErasing: (value: boolean) => void;
   setPages: (next: InkPages) => void;
 };
+
+export function isEditingTarget(target: EventTarget | null, composing: boolean) {
+  return composing || Boolean((target as Element | null)?.closest?.('input,select,textarea,button,[contenteditable]:not([contenteditable="false"])'));
+}
 
 export const normalizePoint = (clientX: number, clientY: number, rect: { left: number; top: number; width: number; height: number }): InkPoint => ({
   x: rect.width > 0 ? Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) : 0,
@@ -34,12 +40,21 @@ export function appendPoint(strokes: InkStroke[], id: number, point: InkPoint): 
   });
 }
 
-export function hitStroke(stroke: InkStroke, point: InkPoint, radius: number) {
-  return stroke.points.some(item => pointDistance(item, point) <= radius);
+export function hitStroke(stroke: InkStroke, point: InkPoint, radius: number, size = { width: 1, height: 1 }) {
+  const scale = (p: InkPoint) => ({ x: p.x * size.width, y: p.y * size.height });
+  const p = scale(point);
+  const points = stroke.points.map(scale);
+  return points.some((a, index) => {
+    const b = points[Math.min(index + 1, points.length - 1)];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const length = dx * dx + dy * dy;
+    const t = length ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length)) : 0;
+    return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= radius;
+  });
 }
 
-export function eraseStrokes(strokes: InkStroke[], point: InkPoint, radius = 0.022): InkStroke[] {
-  return strokes.filter(stroke => !hitStroke(stroke, point, radius));
+export function eraseStrokes(strokes: InkStroke[], point: InkPoint, radius = 0.022, size = { width: 1, height: 1 }): InkStroke[] {
+  return strokes.filter(stroke => !hitStroke(stroke, point, radius, size));
 }
 
 export function undoLast(strokes: InkStroke[]): InkStroke[] {
