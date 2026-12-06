@@ -26,6 +26,8 @@ export type DesktopBridge = {
   certificateTrustStatus: () => Promise<TrustInfo>;
   trustCertificate: () => Promise<TrustInfo>;
   untrustCertificate: () => Promise<TrustInfo>;
+  onInkPrepare?: (callback: (id: string) => void) => () => void;
+  inkPrepared?: (id: string, ok: boolean) => void;
   getInkDraft?: (key: string) => string | null;
   setInkDraft?: (key: string, value: string) => void;
   removeInkDraft?: (key: string) => void;

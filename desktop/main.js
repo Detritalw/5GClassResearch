@@ -13,6 +13,7 @@ const { openNative, monitorOffice, internalPdf } = require('./office');
 const { toolbarBounds, inkBounds } = require('./toolbar-layout');
 const { createInkPageTracker } = require('./ink-page');
 const { inkDraftStorage, registerInkDraftIPC } = require('./ink-draft-storage');
+const { switchInkAsset } = require('./ink-transition');
 const { validatePhoto } = require('./photo');
 const trust = require('./trust');
 const dir = __dirname;
@@ -416,11 +417,12 @@ app.whenReady().then(async () => {
       const material = state.lesson.handout?.materials.find(m => m.key === key && m.downloadable);
       if (state.lesson.handout?.id !== object || !material) throw new Error('课件已改变，请重新选择');
       const response = await local.fetch(origin + '/api/courseware/' + object + '/' + key, { signal:abort.signal, credentials:'include', headers:{'X-Fiveg-Desktop':token} });
-      latest = { ...await saveCourseware({ response, directory:cache, signal:abort.signal, progress:emit, owner:state.account.id }), key, account:state.account.id, handout:object, materialId:material.id, lessonId:state.lesson.info.id };
-      if ((await requestSession()).account.id !== latest.account) throw new Error('课堂账号已变化');
-      await verifyCoursewareOwner(latest, state.account.id);
-      try { return { ...await openAsset(latest, state.desktop.prefs?.office), key }; }
-      catch (error) { emit({stage:'ready',name:latest.name,message:error.message}); return { name:latest.name, key }; }
+      const candidate = { ...await saveCourseware({ response, directory:cache, signal:abort.signal, progress:emit, owner:state.account.id }), key, account:state.account.id, handout:object, materialId:material.id, lessonId:state.lesson.info.id };
+      if ((await requestSession()).account.id !== candidate.account) throw new Error('课堂账号已变化');
+      await verifyCoursewareOwner(candidate, state.account.id);
+      await switchInkAsset({ candidate, currentWindow: ink, ipcMain, active: inkOn, clearMonitor, resetInk, activate: next => { latest = next; } });
+      try { return { ...await openAsset(candidate, state.desktop.prefs?.office), key }; }
+      catch (error) { emit({stage:'ready',name:candidate.name,message:error.message}); return { name:candidate.name, key }; }
     } catch (error) { emit({stage:abort.signal.aborted ? 'cancelled' : 'error', message:abort.signal.aborted ? '下载已取消' : error.message}); return {error:true}; }
     finally { if (activeJob === abort) activeJob = null; }
   });

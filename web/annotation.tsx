@@ -154,6 +154,11 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
   const finishRef = useRef(finish);
   finishRef.current = finish;
   useEffect(() => { finishRef.current(); }, [page, active, erasing]);
+  useEffect(() => {
+    const flush = () => finishRef.current();
+    window.addEventListener('fiveg:flush-ink', flush);
+    return () => window.removeEventListener('fiveg:flush-ink', flush);
+  }, []);
   useEffect(() => () => { finishRef.current(); }, []);
 
   const down = (event: ReactPointerEvent<HTMLCanvasElement>) => {

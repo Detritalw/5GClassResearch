@@ -49,6 +49,11 @@ export function InkOverlay() {
     previousContext.current = context;
   }, [context]);
   const sync = useInkSync({ client, materialKey: state.key, scope, objectId: state.handout || 0, materialId: state.materialId || 0, lessonId: state.lessonId || 0, page, pages, setPages, writable });
+  const flushRef = useRef(sync.flush); flushRef.current = sync.flush;
+  useEffect(() => window.fivegDesktop?.onInkPrepare?.(id => {
+    window.dispatchEvent(new Event('fiveg:flush-ink'));
+    window.fivegDesktop?.inkPrepared?.(id, flushRef.current());
+  }), []);
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
     const channel = new BroadcastChannel('fiveg-ink-status');

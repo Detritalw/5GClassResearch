@@ -83,7 +83,7 @@ export class InkSyncController {
       this.blocked = draft.uncertain === true || uncertainMarker;
       this.setPages(deserializeDraw(draft.data));
     } else { this.blocked = uncertainMarker; this.setPages({}); }
-    if (!this.options.request) { this.editingAvailable = true; this.setStatus(this.dirty ? 'draft' : 'off'); return; }
+    if (!this.options.request) { this.editingAvailable = true; this.setStatus(this.dirty ? 'draft' : this.blocked ? 'uncertain' : 'off'); return; }
     this.editingAvailable = false;
     this.setStatus('loading');
     try {
@@ -152,6 +152,7 @@ export class InkSyncController {
       this.saving = false;
     }
   }
+  flushDraft() { return !this.dirty || this.persist(this.blocked || this.saving); }
   close() {
     if (this.timer) clearTimeout(this.timer);
     if (this.dirty) this.persist(this.blocked || this.saving);

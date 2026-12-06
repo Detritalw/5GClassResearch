@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('fivegDesktop', {
   certificateTrustStatus: () => ipcRenderer.invoke('trust:status'),
   trustCertificate: () => ipcRenderer.invoke('trust:install'),
   untrustCertificate: () => ipcRenderer.invoke('trust:uninstall'),
+  onInkPrepare: callback => { const listen = (_event, id) => callback(id); ipcRenderer.on('ink:prepare', listen); return () => ipcRenderer.removeListener('ink:prepare', listen); },
+  inkPrepared: (id, ok) => ipcRenderer.send('ink:prepared', id, ok === true),
   getInkDraft: key => draft('get', key),
   setInkDraft: (key, value) => draft('set', key, value),
   removeInkDraft: key => draft('remove', key),
