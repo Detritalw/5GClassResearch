@@ -12,11 +12,12 @@ const { saveCourseware, verifyCoursewareOwner } = require('./courseware');
 const { openNative, monitorOffice, internalPdf } = require('./office');
 const { toolbarBounds, inkBounds } = require('./toolbar-layout');
 const { createInkPageTracker } = require('./ink-page');
+const { inkDraftStorage, registerInkDraftIPC } = require('./ink-draft-storage');
 const { validatePhoto } = require('./photo');
 const trust = require('./trust');
 const dir = __dirname;
 const token = randomUUID();
-let server, origin, root, overlay, activeJob, latest, monitorStop, collapsed = false, detailsOpen = false, slide = null, cache, profile;
+let server, origin, root, overlay, activeJob, latest, monitorStop, collapsed = false, detailsOpen = false, slide = null, cache, profile, draftStorage;
 let ink = null, inkOn = false, inkSettings = { color: '#e23b3b', width: 5, erasing: false };
 const inkPage = createInkPageTracker();
 let navLeft = null, navRight = null;
@@ -277,6 +278,7 @@ app.whenReady().then(async () => {
   await rm(cache, { recursive:true, force:true }).catch(() => {});
   await mkdir(cache, { recursive:true });
   const accounts = preferences({ file:join(app.getPath('userData'),'teacher-vault.bin'), encryption:safeStorage });
+  draftStorage = inkDraftStorage({ directory:join(app.getPath('userData'),'ink-drafts'), encryption:safeStorage });
   try { await accounts.load(); } catch { dialog.showErrorBox('无法读取已保存账号','可通过扫码登录恢复账号列表。'); }
   if (!safeStorage.isEncryptionAvailable()) dialog.showErrorBox('安全存储不可用','此系统无法安全保存账号。请在当前会话中登录并检查 Windows DPAPI。');
   server = createWebServer({ origin:null, desktop:{ token, accounts } });
@@ -304,6 +306,7 @@ app.whenReady().then(async () => {
       if (win && !win.isDestroyed() && win.webContents !== event.sender) win.webContents.send('classroom:changed', text);
     }
   });
+  registerInkDraftIPC(ipcMain, { getWindows: () => [root?.webContents, ink?.webContents].filter(Boolean), getOrigin: () => origin, getAsset: () => latest, getStorage: () => draftStorage });
   ipcMain.handle('ink:sync',event => {
     if (![overlay?.webContents, ink?.webContents].includes(event.sender)) throw new Error('当前窗口不能读取批注状态');
     return inkState();

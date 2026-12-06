@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
+const draft = (operation, key, value) => {
+  const result = ipcRenderer.sendSync('ink:draft', operation, key, value);
+  if (!result || result.error) throw new Error(result?.error || '批注草稿存储失败');
+  return result.value;
+};
 contextBridge.exposeInMainWorld('fivegDesktop', {
   saveCourseware: data => ipcRenderer.invoke('courseware:download', data),
   cancelCourseware: () => ipcRenderer.invoke('courseware:cancel'),
@@ -13,6 +18,9 @@ contextBridge.exposeInMainWorld('fivegDesktop', {
   certificateTrustStatus: () => ipcRenderer.invoke('trust:status'),
   trustCertificate: () => ipcRenderer.invoke('trust:install'),
   untrustCertificate: () => ipcRenderer.invoke('trust:uninstall'),
+  getInkDraft: key => draft('get', key),
+  setInkDraft: (key, value) => draft('set', key, value),
+  removeInkDraft: key => draft('remove', key),
   setInkMode: active => ipcRenderer.invoke('ink:mode', active === true),
   setInkConfig: config => ipcRenderer.invoke('ink:config', config || {}),
   setInkPage: page => ipcRenderer.invoke('ink:page', page),

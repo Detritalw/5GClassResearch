@@ -18,8 +18,17 @@ export function useInkSync({ client, materialKey, scope, objectId, materialId, l
   useEffect(() => {
     if (!validMaterialKey(materialKey) || !scope) { setStatus('off'); setCanEdit(true); setHasDraft(false); return; }
     setCanEdit(false);
-    let storage: Storage | null = null;
-    try { storage = window.localStorage; } catch { /* storage can be disabled */ }
+    let storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null = null;
+    const bridge = window.fivegDesktop;
+    if (bridge) {
+      if (bridge.getInkDraft && bridge.setInkDraft && bridge.removeInkDraft) storage = {
+        getItem: key => bridge.getInkDraft!(key),
+        setItem: (key, value) => bridge.setInkDraft!(key, value),
+        removeItem: key => bridge.removeInkDraft!(key),
+      };
+    } else {
+      try { storage = window.localStorage; } catch { /* storage can be disabled */ }
+    }
     const instance = new InkSyncController({
       key: materialKey, scope, objectId, materialId, lessonId, writable, storage,
       request: client ? (path, input, options) => client.request(path, input, options) : null,
