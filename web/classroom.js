@@ -89,6 +89,11 @@ function storeHandout(a, result) {
   return a.handoutPublic;
 }
 
+const CLASSROOM_LOCKS = ['classroom', 'classroom-start', 'tool', 'handout-send', 'assistant', 'analysis', 'score', 'draw'];
+function clearClassroomLocks(account) {
+  for (const key of CLASSROOM_LOCKS) account?.uncertain?.delete(key);
+}
+
 const classroom = {
   subjects: { async run(a, b) {
     const name = [...a.store.metadata].find(([, cls]) => Number(cls.id) === id(b.classId))?.[0];
@@ -96,7 +101,7 @@ const classroom = {
     await a.store.loadSubjects(name);
     return a.store.metadata.get(name).subjects;
   } },
-  start: { write: true, async run(a, b) {
+  start: { write: true, lock: 'classroom-start', async run(a, b) {
     const classId = id(b.classId), subjectId = id(b.subjectId);
     if (!((await classroom.subjects.run(a, { classId })).some(s => Number(s.id) === subjectId))) throw new ApiError('请选择该班级的学科');
     const f = a.features;
@@ -107,6 +112,7 @@ const classroom = {
     if (!Number(f.classroomInfo?.lesson_id)) throw new ApiError('课堂初始化缺少真实课堂 ID，结果未知', undefined, true);
     f.classroomLive.active = null; f.classroomLive.called = new Set(); f.classroomLive.analysis = null;
     a.materials = []; a.handoutPublic = null; a.sentHandout = null; a.finishedHandouts.clear();
+    clearClassroomLocks(a);
     return lessonState(a);
   } },
   date: { async run(a, b) {
@@ -144,7 +150,7 @@ const classroom = {
     a.features.classroomLive.draw = { ...(current && typeof current === 'object' ? current : {}), draw_data: merged };
     return { draw_data: merged };
   } },
-  send: { write: true, async run(a, b) {
+  send: { write: true, lock: 'handout-send', async run(a, b) {
     const lessonId = live(a, true), next = id(b.objectId);
     if (a.sentHandout === next) return lessonState(a);
     if (a.finishedHandouts.has(next)) throw new ApiError('该讲义已结束下发，请先核对课堂状态');
@@ -164,7 +170,7 @@ const classroom = {
     storeHandout(a, result);
     return lessonState(a);
   } },
-  'send-end': { write: true, async run(a, b) {
+  'send-end': { write: true, lock: 'handout-send', async run(a, b) {
     const lessonId = live(a, true), objectId = Number(handoutRow(a.features, b.objectId).object_id);
     if (a.finishedHandouts.has(objectId)) throw new ApiError('该讲义已结束下发');
     await a.features.finishClassroomMaterial({ lessonId, objectId });
@@ -178,15 +184,15 @@ const classroom = {
     if (!s?.permissions.some(p => Number(p.id) === 10 && Number(p.status) === 1)) throw new ApiError('当前课堂未授权教学工具');
     return (await a.features.loadClassroomTools()).map(t => ({ name: t.name || t.subject_name, url: safeLink(t.file_url) })).filter(t => t.url);
   } },
-  assistant: { write: true, async run(a, b) {
+  assistant: { write: true, lock: 'assistant', async run(a, b) {
     const lessonId = live(a, true);
     if (!lessonState(a).permissions.some(p => Number(p.id) === 11 && Number(p.status) === 1)) throw new ApiError('当前课堂未授权吉仔助手');
     if (a.features.classroomLive.aiActive !== Boolean(b.active)) await a.features.setClassroomAssistant(lessonId, Boolean(b.active));
     return lessonState(a);
   } },
   messages: { async run(a, b) { live(a); return a.features.loadClassroomStudentMessages(id(b.studentId)); } },
-  analysis: { write: true, async run(a) { const result = await a.features.makeClassroomAnalysis(live(a, true)); return { lesson: lessonState(a), analysis: result }; } },
-  end: { write: true, allowStale: true, async run(a, b) {
+  analysis: { write: true, lock: 'analysis', async run(a) { const result = await a.features.makeClassroomAnalysis(live(a, true)); return { lesson: lessonState(a), analysis: result }; } },
+  end: { write: true, allowStale: true, lock: 'classroom-end', async run(a, b) {
     const f = a.features;
     if (!f.classroomWorkspace || !f.classroomInfo?.lesson_id) throw new ApiError('请先打开课堂');
     if (f.classroomClosed) return lessonState(a);
@@ -203,9 +209,10 @@ const classroom = {
     f.classroomClosed = true;
     f.classroomLive.active = null;
     f.classroomLive.aiActive = false;
+    clearClassroomLocks(a);
     return lessonState(a);
   } },
-  'tool-start': { write: true, async run(a, b) {
+  'tool-start': { write: true, lock: 'tool', async run(a, b) {
     const f = a.features, lessonId = live(a, true);
     if (f.classroomLive.active) throw new ApiError('请先结束当前互动');
     let created, student, endType;
@@ -224,7 +231,7 @@ const classroom = {
       const credentials = await f.getOssToken();
       let url;
       try { url = await uploadPhotoPng(credentials, image, a.client.fetch); }
-      catch { throw new ApiError('图片上传未确认，请先核对后重试', undefined, true); }
+      catch { throw new ApiError('图片上传失败，请重试'); }
       created = await f.createPhotoAnswer(lessonId, url, 6); endType = 5;
     } else throw new ApiError('未知课堂互动');
     if (!Number(created?.object_id)) throw new ApiError('互动已提交但缺少任务 ID，请先核对课堂', undefined, true);
@@ -249,7 +256,7 @@ const classroom = {
     }
     return lessonState(a);
   } },
-  'tool-end': { write: true, async run(a, b) {
+  'tool-end': { write: true, lock: 'tool', async run(a, b) {
     live(a, true);
     const tool = a.features.classroomLive.active;
     if (!tool || tool.objectId !== id(b.objectId)) throw new ApiError('互动已变化，请刷新');
@@ -257,13 +264,13 @@ const classroom = {
     a.features.classroomLive.active = null;
     return lessonState(a);
   } },
-  correction: { write: true, async run(a, b) {
+  correction: { write: true, lock: 'tool', async run(a, b) {
     live(a, true);
     await a.features.setClassroomCorrection({ active: Boolean(b.active), objectType: 3, objectId: id(b.objectId), correctType: Number(b.correctType) });
     return lessonState(a);
   } },
   'correction-status': { async run(a, b) { live(a, true); return a.features.loadClassroomCorrectionStatus(3, id(b.objectId)); } },
-  score: { write: true, async run(a, b) {
+  score: { write: true, lock: 'score', async run(a, b) {
     const lessonId = live(a, true), f = a.features;
     const score = Number(b.score), studentIds = [...new Set(items(b.students).map(id))];
     if (!Number.isInteger(score) || !score || Math.abs(score) > 999) throw new ApiError('请输入 -999 至 999 的非零整数');

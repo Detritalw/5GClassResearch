@@ -202,7 +202,7 @@ function toolbar(windowInfo) {
     overlay = new BrowserWindow({ width:900, height:150, show:false, frame:false, transparent:true, backgroundColor:'#00000000', alwaysOnTop:true, skipTaskbar:true, hasShadow:false, resizable:false, movable:false, fullscreenable:false, focusable:false, webPreferences:webPrefs(profile) });
     restrict(overlay);
     overlay.setMenu(null);
-    overlay.webContents.on('before-input-event',(e,input) => { if (input.key === 'Escape') { e.preventDefault(); collapsed = true; toolbar(slide || {active:false}); } });
+    overlay.webContents.on('before-input-event',(e,input) => { if (input.key === 'Escape') { e.preventDefault(); collapsed = true; detailsOpen = false; toolbar(slide || {active:false}); overlay?.webContents.send('toolbar:collapsed', true); } });
     void overlay.loadURL(origin + '/?desktop=toolbar').catch(() => {});
     overlay.webContents.once('did-finish-load', () => emit({ stage:'toolbar-ready' }));
   }
@@ -374,6 +374,18 @@ app.whenReady().then(async () => {
     if (!slide?.active) throw new Error('请先开始放映');
     if (!['prev', 'next'].includes(direction)) throw new Error('未知翻页方向');
     await execFileAsync('powershell.exe', ['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File', navScript(), '-Direction', direction, '-App', String(slide.app || '')], { windowsHide: true, timeout: 15000 });
+  });
+  ipcMain.handle('slideshow:exit', async event => {
+    requireTrusted(event);
+    if (!slide?.active) { collapsed = false; detailsOpen = false; toolbar({ active: false }); return; }
+    try {
+      await execFileAsync('powershell.exe', ['-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File', navScript(), '-Direction', 'exit', '-App', String(slide.app || '')], { windowsHide: true, timeout: 15000 });
+    } catch {
+      // 目标放映窗口可能已提前关闭，仍继续收起桌面浮条与批注层。
+    }
+    collapsed = false;
+    detailsOpen = false;
+    toolbar({ active: false });
   });
   ipcMain.handle('classroom:reset',async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('不能从此窗口重置课堂'); await resetClassroom(); });
   ipcMain.handle('courseware:cancel',event => { requireTrusted(event); if (event.sender === root.webContents) activeJob?.abort(); });

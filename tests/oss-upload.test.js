@@ -129,6 +129,7 @@ test('uploadPhotoPng performs HTTPS signed init, one-part PUT, and completion', 
   const headers = calls[2].options.headers;
   assert.equal(headers['Content-MD5'], createHash('md5').update(calls[2].options.body).digest('base64'));
   for (const { url: requestUrl, options } of calls) {
+    assert.match(options.headers['x-oss-date'], /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/);
     const parsedUrl = new URL(requestUrl);
     const pathname = parsedUrl.pathname;
     const rawQuery = requestUrl.slice(requestUrl.indexOf('?', requestUrl.indexOf('://')));

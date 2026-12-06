@@ -57,17 +57,25 @@ export function DialogHost({ variant = 'modal' }: { variant?: 'modal' | 'bubble'
     return () => { if (wake === pump) wake = null; };
   }, []);
 
-  useEffect(() => { setInput(current?.defaultValue || ''); }, [current]);
+  const inputRefValue = useRef('');
+  useEffect(() => {
+    const initial = current?.defaultValue || '';
+    inputRefValue.current = initial;
+    setInput(initial);
+    if (!current) return;
+    (current.prompt ? inputRef.current : confirmRef.current)?.focus();
+  }, [current]);
 
   const settle = (value: boolean) => {
     const request = queue.shift();
-    request?.resolve(request.prompt ? (value ? input : null) : value);
+    request?.resolve(request.prompt ? (value ? inputRefValue.current : null) : value);
     setCurrent(queue[0] || null);
   };
 
   useEffect(() => {
     if (!current) return;
     const key = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         settle(current.alert === true);
@@ -75,14 +83,14 @@ export function DialogHost({ variant = 'modal' }: { variant?: 'modal' | 'bubble'
         event.preventDefault();
         settle(true);
       } else if (event.key === 'Enter' && !current.prompt) {
+        if ((document.activeElement as HTMLElement | null)?.tagName === 'BUTTON') return;
         event.preventDefault();
         settle(true);
       }
     };
     window.addEventListener('keydown', key);
-    (current.prompt ? inputRef.current : confirmRef.current)?.focus();
     return () => window.removeEventListener('keydown', key);
-  }, [current, input]);
+  }, [current]);
 
   if (!current) return null;
   const alert = current.alert === true;
@@ -90,7 +98,7 @@ export function DialogHost({ variant = 'modal' }: { variant?: 'modal' | 'bubble'
     <section className="dialog-card" role="dialog" aria-modal="true" aria-label={current.title || (alert ? '提示' : '确认')}>
       {current.title && <h2>{current.title}</h2>}
       <div className="dialog-message">{current.message}</div>
-      {current.prompt && <input ref={inputRef} className="dialog-input" value={input} placeholder={current.placeholder} onChange={event => setInput(event.target.value)} />}
+      {current.prompt && <input ref={inputRef} className="dialog-input" value={input} placeholder={current.placeholder} onChange={event => { inputRefValue.current = event.target.value; setInput(event.target.value); }} />}
       <div className="dialog-actions">
         {!alert && <button type="button" onClick={() => settle(false)}>{current.cancelText || '取消'}</button>}
         <button ref={confirmRef} type="button" className={current.danger ? 'danger' : 'primary'} onClick={() => settle(true)}>{current.confirmText || (alert ? '知道了' : '确认')}</button>

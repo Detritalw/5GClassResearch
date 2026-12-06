@@ -10,19 +10,20 @@ import { ToolBubble, ToolIconButton } from './tool-bubble';
 import type { BubbleDetail, BubbleHandlers, InkControls, ToolStartKind } from './tool-bubble';
 import { onLessonChange } from './lesson-bus';
 
-const buttons: ToolKey[] = ['roll', 'race', 'quick', 'photo', 'score', 'ink', 'more'];
+const buttons: ToolKey[] = ['mouse', 'ink', 'eraser', 'roll', 'race', 'quick', 'photo', 'score', 'more', 'end'];
 const writes = new Set(['tool-start', 'tool-end', 'score', 'correction', 'assistant', 'analysis', 'end']);
 const bridge = () => window.fivegDesktop;
 const quiet = (promise: Promise<unknown> | undefined) => { void promise?.catch(() => undefined); };
 const hasPhotoBridge = () => typeof window !== 'undefined' && Boolean(window.fivegDesktop?.choosePhoto);
 const hasCaptureBridge = () => typeof window !== 'undefined' && Boolean(window.fivegDesktop?.capturePhoto);
 
-export function PresentationToolbar({ client, separate = false, localInk }: { client: Client; separate?: boolean; localInk?: LocalInkState }) {
+export function PresentationToolbar({ client, separate = false, localInk, onExitShow, onCaptureSlide }: { client: Client; separate?: boolean; localInk?: LocalInkState; onExitShow?: () => void; onCaptureSlide?: () => Promise<File | null> }) {
   const [panel, setPanel] = useState<ToolKey | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [notice, setNotice] = useState('');
   const [detail, setDetail] = useState<BubbleDetail>(null);
   const [inkOn, setInkOn] = useState(false);
   const [inkColor, setInkColor] = useState<string>(annotationColors[0]);
@@ -31,6 +32,8 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
   const [inkPage, setInkPage] = useState(1);
   const [inkKey, setInkKey] = useState(0);
   const current = useRef<Lesson | null>(null);
+  const busyRef = useRef(false);
+  busyRef.current = busy;
   const set = (value: Lesson | null) => { current.current = value; setLesson(value); };
 
   const refresh = async () => {
@@ -46,15 +49,16 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
       if (!running) return;
       try {
         const now = current.current;
-        if (!busy && now?.writable && now.active && !now.active.stopped) set(await client.request<Lesson>('classroom/tool-poll', {}));
-        else if (!busy) await refresh();
+        if (!busyRef.current && now?.writable && now.active && !now.active.stopped) set(await client.request<Lesson>('classroom/tool-poll', {}));
+        else if (!busyRef.current) await refresh();
+        if (running) setErr('');
       } catch (error) { if (running) setErr(describe(error)); }
       if (running) timer = setTimeout(poll, current.current?.active ? 1000 : 6000);
     };
     void poll();
     const off = onLessonChange(() => { void refresh().then(() => setErr('')).catch(() => undefined); });
     return () => { running = false; clearTimeout(timer); off(); };
-  }, [busy, client]);
+  }, [client]);
 
   useEffect(() => {
     if (!separate) return;
@@ -70,6 +74,20 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
     void bridge()?.requestInkState().then(apply).catch(() => undefined);
     return off;
   }, [separate]);
+
+  useEffect(() => {
+    if (!separate) return;
+    return bridge()?.onToolbarCollapsed?.(value => {
+      setCollapsed(value);
+      if (value) { setPanel(null); setDetail(null); setInkOn(false); setInkErasing(false); }
+    });
+  }, [separate]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 2500);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const run = async <T,>(action: string, body: Row | Blob = {}) => {
     if (busy) return undefined;
@@ -92,19 +110,61 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
     return next;
   };
 
-  const choose = (next: ToolKey) => {
-    const opening = panel !== next;
-    if (panel === 'ink' && next !== 'ink') {
-      setInkOn(false);
-      if (separate) quiet(bridge()?.setInkMode(false));
-      else localInk?.setActive(false);
-    } else if (opening && next === 'ink') {
-      setInkOn(true);
-      if (separate) quiet(bridge()?.setInkMode(true));
-      else localInk?.setActive(true);
+  const setPointerMode = (active: boolean, erasing = false) => {
+    setInkOn(active);
+    setInkErasing(erasing);
+    if (separate) {
+      quiet(bridge()?.setInkConfig({ color: inkColor, width: inkWidth, erasing }));
+      quiet(bridge()?.setInkMode(active));
+    } else if (localInk) {
+      localInk.setErasing(erasing);
+      localInk.setActive(active);
     }
+  };
+
+  const choose = (next: ToolKey) => {
     setDetail(null);
     setErr('');
+    if (next === 'mouse') {
+      setPointerMode(false, false);
+      if (panel) {
+        setPanel(null);
+        if (separate) quiet(bridge()?.openToolbarDetails(false));
+      }
+      return;
+    }
+    if (next === 'ink') {
+      const alreadyPen = (separate ? inkOn : Boolean(localInk?.active)) && !(separate ? inkErasing : Boolean(localInk?.erasing));
+      setPointerMode(true, false);
+      if (!alreadyPen) {
+        if (panel) {
+          setPanel(null);
+          if (separate) quiet(bridge()?.openToolbarDetails(false));
+        }
+        return;
+      }
+      const opening = panel !== 'ink';
+      setPanel(opening ? 'ink' : null);
+      if (separate) quiet(bridge()?.openToolbarDetails(opening));
+      return;
+    }
+    if (next === 'eraser') {
+      const alreadyEraser = (separate ? inkOn : Boolean(localInk?.active)) && (separate ? inkErasing : Boolean(localInk?.erasing));
+      setPointerMode(true, true);
+      if (!alreadyEraser) {
+        if (panel) {
+          setPanel(null);
+          if (separate) quiet(bridge()?.openToolbarDetails(false));
+        }
+        return;
+      }
+      const opening = panel !== 'eraser';
+      setPanel(opening ? 'eraser' : null);
+      if (separate) quiet(bridge()?.openToolbarDetails(opening));
+      return;
+    }
+    const opening = panel !== next;
+    setPointerMode(false, false);
     setPanel(opening ? next : null);
     if (separate) quiet(bridge()?.openToolbarDetails(opening));
     if (next === 'score' || next === 'more') void run<Lesson>('students', {}).then(value => { if (value) set(value); });
@@ -119,10 +179,7 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
       if (separate) quiet(bridge()?.setInkMode(false));
       else localInk?.setActive(false);
     }
-    if (separate) {
-      quiet(bridge()?.minimizeToolbar());
-      if (next) quiet(bridge()?.openToolbarDetails(false));
-    }
+    if (separate) quiet(bridge()?.minimizeToolbar());
   };
 
   const ink: InkControls = localInk ? {
@@ -168,15 +225,19 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
 
   const handlers: BubbleHandlers = {
     close: () => {
-      if (panel === 'ink') {
-        if (separate) quiet(bridge()?.setInkMode(false));
-        else localInk?.setActive(false);
-      }
+      if (panel === 'ink' || panel === 'eraser') setPointerMode(false, false);
       setPanel(null);
       setDetail(null);
       if (separate) quiet(bridge()?.openToolbarDetails(false));
     },
     back: () => setDetail(null),
+    switchPanel: (next: ToolKey) => {
+      setDetail(null);
+      setErr('');
+      setPointerMode(false, false);
+      setPanel(next);
+      if (separate) quiet(bridge()?.openToolbarDetails(true));
+    },
     start: (kind: ToolStartKind, file?: File | null) => {
       setDetail(null);
       if (kind === 'photo') {
@@ -185,6 +246,31 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
         return;
       }
       void state('tool-start', { kind });
+    },
+    restart: (kind: ToolStartKind, file?: File | null) => {
+      if (busy) return;
+      setDetail(null);
+      const currentTool = lesson?.active;
+      const runRestart = async () => {
+        setBusy(true);
+        setErr('');
+        try {
+          if (currentTool) {
+            const ended = await client.request<Lesson>('classroom/tool-end', { objectId: currentTool.objectId }, { confirmed: true });
+            if (ended) set(ended);
+          }
+          const payload = kind === 'photo' ? (file ? new Blob([file], { type: 'image/png' }) : null) : { kind };
+          if (!payload) { setErr('请先选择 PNG 截图'); return; }
+          const next = await client.request<Lesson>('classroom/tool-start', payload, { confirmed: true });
+          if (next) set(next);
+        } catch (error) {
+          setErr(describe(error));
+          await refresh().catch(() => undefined);
+        } finally {
+          setBusy(false);
+        }
+      };
+      void runRestart();
     },
     choosePhoto: separate && hasPhotoBridge() ? async () => {
       const picked = await bridge()?.choosePhoto?.();
@@ -199,12 +285,18 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
       const bytes = new Uint8Array(shot.bytes.byteLength);
       bytes.set(shot.bytes);
       return new File([bytes], shot.name, { type: 'image/png' });
-    } : undefined,
-    end: () => { if (lesson?.active) void state('tool-end', { objectId: lesson.active.objectId }); },
-    score: (students, points, objectId) => {
+    } : onCaptureSlide,
+    end: () => {
+      if (!lesson?.active) return;
+      setDetail(null);
+      void state('tool-end', { objectId: lesson.active.objectId });
+    },
+    score: async (students, points, objectId) => {
       const body: Row = { students, score: points };
       if (objectId) body.objectId = objectId;
-      return run('score', body);
+      const result = await run('score', body);
+      if (result !== undefined) setNotice(`已给 ${students.length} 人${points > 0 ? '加 ' + points : '减 ' + Math.abs(points)} 分`);
+      return result;
     },
     correction: (active, type) => { if (lesson?.active) void state('correction', { active, objectId: lesson.active.objectId, correctType: type }); },
     correctionStatus: () => {
@@ -236,17 +328,55 @@ export function PresentationToolbar({ client, separate = false, localInk }: { cl
         })
         .finally(() => setBusy(false));
     },
+    exitShow: () => {
+      setDetail(null);
+      setPanel(null);
+      setPointerMode(false, false);
+      if (separate) {
+        void bridge()?.exitSlideshow?.().catch(error => setErr(describe(error)));
+      } else {
+        onExitShow?.();
+      }
+    },
+    endLessonAndExit: () => {
+      setDetail(null);
+      setBusy(true);
+      setErr('');
+      return client.request<Lesson>('classroom/end', { force: true }, { confirmed: true, signal: AbortSignal.timeout(15000) })
+        .then(async next => {
+          if (next) set(next);
+          setPanel(null);
+          setPointerMode(false, false);
+          if (separate) await bridge()?.exitSlideshow?.();
+          else onExitShow?.();
+        })
+        .catch(async error => {
+          setErr(describe(error));
+          await refresh().catch(() => undefined);
+        })
+        .finally(() => setBusy(false));
+    },
+  };
+
+  const activeInk = separate ? inkOn : Boolean(localInk?.active);
+  const activeErasing = separate ? inkErasing : Boolean(localInk?.erasing);
+  const isSelected = (key: ToolKey) => {
+    if (key === 'mouse') return !activeInk && (!panel || panel === 'mouse');
+    if (key === 'ink') return activeInk && !activeErasing;
+    if (key === 'eraser') return activeInk && activeErasing;
+    return panel === key;
   };
 
   return <div className={'presentation-tools' + (separate ? ' external-tools' : '') + (collapsed ? ' collapsed' : '')}>
     {!collapsed && panel && <div className="toolbar-bubble-slot">
-      <ToolBubble panel={panel} lesson={lesson} detail={detail} busy={busy} error={err} ink={ink} handlers={handlers} />
+      <ToolBubble key={panel} panel={panel} lesson={lesson} detail={detail} busy={busy} error={err} notice={notice} ink={ink} handlers={handlers} />
     </div>}
     <div className="toolbar-dock">
       <div className="toolbar-actions" aria-label="放映课堂工具">
-        {!collapsed && buttons.map(key => <ToolIconButton key={key} panel={key} selected={panel === key} live={lesson?.active?.kind === key} onClick={() => choose(key)} />)}
+        {!collapsed && buttons.map(key => <ToolIconButton key={key} panel={key} selected={isSelected(key)} live={lesson?.active?.kind === key} onClick={() => choose(key)} />)}
         <button className="toolbar-collapse" onClick={collapse} aria-label={collapsed ? '展开课堂工具' : '收起课堂工具'} title={collapsed ? '展开课堂工具' : '收起课堂工具'}>
           <Icon name={collapsed ? 'up' : 'down'} size={16} />
+          {collapsed && <span className="toolbar-label">展开</span>}
         </button>
       </div>
     </div>

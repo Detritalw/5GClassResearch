@@ -78,7 +78,7 @@ function App() {
   const doAuth = async (action: string, data: Record<string, unknown>, confirmed = false) => {
     try {
       const next = await client.request<Session>('auth/' + action, data, { confirmed });
-      await window.fivegDesktop?.resetClassroom();
+      if (action === 'select' || action === 'leave') await window.fivegDesktop?.resetClassroom();
       accept(next);
     } catch (e) { setErr(describe(e)); }
   };

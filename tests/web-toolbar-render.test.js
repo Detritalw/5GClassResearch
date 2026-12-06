@@ -21,8 +21,8 @@ function renderEntry() {
         import { Client } from './web/client';
         const noop = () => undefined;
         const handlers = {
-          close: noop, back: noop, start: noop, end: noop, score: noop, correction: noop, correctionStatus: noop,
-          rank: noop, roster: noop, tools: noop, assistant: noop, analysis: noop, endLesson: noop,
+          close: noop, back: noop, switchPanel: noop, start: noop, restart: noop, end: noop, score: noop, correction: noop, correctionStatus: noop,
+          rank: noop, roster: noop, tools: noop, assistant: noop, analysis: noop, endLesson: noop, exitShow: noop, endLessonAndExit: noop,
         };
         const ink = {
           active: false, color: '#e23b3b', width: 5, erasing: false, page: 3,
@@ -54,8 +54,10 @@ function renderEntry() {
           } }),
           photo: bubble('photo', { kind: 'photo', objectId: 10, studentId: null, studentName: '', stopped: false, correcting: false, results: { status: 0, counts: { total: 40, submitted: 12, corrected: 5, correcting: 2 } } }),
           score: bubble('score', null),
+          conflict: bubble('roll', { kind: 'quick', objectId: 9, studentId: null, studentName: '', stopped: false, results: null }),
           more: bubble('more', null),
           ink: bubble('ink', null),
+          end: bubble('end', null),
           analysis: bubble('more', null, { kind: 'analysis', value: { all_times: 14, correct_rate: 82 } }),
           inkOverlay: renderToStaticMarkup(React.createElement(InkOverlay)),
           navPrev: renderToStaticMarkup(React.createElement(SlideNav, { side: 'left' })),
@@ -78,13 +80,23 @@ test('toolbar and teacher bubbles render without raw JSON', () => {
   let markup;
   try {
     markup = renderEntry();
-    assert.match(markup.toolbar, /aria-label="点名"/);
+    assert.match(markup.toolbar, /aria-label="鼠标"/);
+    assert.match(markup.toolbar, />鼠标</);
+    assert.match(markup.toolbar, />批注</);
+    assert.match(markup.toolbar, />橡皮</);
     assert.match(markup.toolbar, /aria-label="批注"/);
+    assert.match(markup.toolbar, /aria-label="橡皮擦"/);
+    assert.match(markup.toolbar, /aria-label="点名"/);
     assert.match(markup.toolbar, /aria-label="更多"/);
+    assert.match(markup.toolbar, /aria-label="结束"/);
     assert.doesNotMatch(markup.toolbar, /<pre>/);
 
     assert.match(markup.roll, /林小雨/);
+    assert.match(markup.roll, /换一位/);
     assert.match(markup.roll, /结束本轮点名/);
+    assert.match(markup.conflict, /当前正在进行/);
+    assert.match(markup.conflict, /查看当前互动/);
+    assert.match(markup.conflict, /结束当前互动/);
     assert.match(markup.race, /周子航/);
     assert.match(markup.quick, /已作答/);
     assert.match(markup.quick, />13</);
@@ -94,12 +106,17 @@ test('toolbar and teacher bubbles render without raw JSON', () => {
     assert.match(markup.photo, />12</);
     assert.match(markup.photo, />30%</);
     assert.match(markup.score, /林小雨/);
+    assert.match(markup.score, /仅选在线/);
+    assert.match(markup.score, /-1 分/);
     assert.match(markup.more, /在线名册/);
     assert.match(markup.more, /课堂排名/);
-    assert.match(markup.more, /下课/);
+    assert.doesNotMatch(markup.more, /下课/);
     assert.match(markup.ink, /画笔/);
     assert.match(markup.ink, /橡皮/);
     assert.match(markup.ink, /板书只保存在本机/);
+    assert.match(markup.end, /仅下课/);
+    assert.match(markup.end, /仅退出放映/);
+    assert.match(markup.end, /下课并退出放映/);
     assert.match(markup.analysis, /课堂分析已生成/);
     assert.match(markup.analysis, /82%/);
     assert.match(markup.inkOverlay, /ink-stage/);

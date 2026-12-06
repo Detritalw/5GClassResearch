@@ -1,7 +1,7 @@
 import { confirmDialog } from './dialog';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Client, asRow, describe, list, str } from './client';
+import { Client, ClientError, asRow, describe, list, str } from './client';
 import type { DesktopData, Row, Session } from './client';
 import { AppearanceControls } from './appearance';
 import { Icon } from './icons';
@@ -45,9 +45,13 @@ export function Login({ client, onSession, onBack, desktop }: { client: Client; 
       if (!current || Date.now() >= scan.expires) return;
       try {
         const result = await client.request<Session | { pending: true }>('auth/scan-poll', { generation: scan.generation }, { signal: abort.signal });
-        if (current && 'accounts' in result) { onSession(result); return; }
+        if (current && 'accounts' in result) { await window.fivegDesktop?.resetClassroom(); onSession(result); return; }
         if (current) timer = setTimeout(poll, 2000);
-      } catch (error) { if (current) setMessage(describe(error)); }
+      } catch (error) {
+        if (!current || abort.signal.aborted) return;
+        setMessage(describe(error));
+        if (!(error instanceof ClientError && error.status >= 400 && error.status < 500)) timer = setTimeout(poll, 3000);
+      }
     };
     timer = setTimeout(poll, 2000);
     return () => { current = false; abort.abort(); clearTimeout(timer); };
@@ -116,7 +120,7 @@ export function Login({ client, onSession, onBack, desktop }: { client: Client; 
         {mode === 'password' && <><label>手机号<input name="username" type="tel" autoComplete="username" required /></label><label>密码<input name="password" type="password" autoComplete="current-password" required /></label></>}
         {mode === 'link' && <label>教师端入口链接<input name="link" type="password" autoComplete="off" required /></label>}
         {mode === 'session' && <><label>教师 UID<input name="uid" required /></label><label>业务会话<input name="sessionid" type="password" autoComplete="off" required /></label></>}
-        {mode === 'scan' && <div className="scan">{scan && scan.expires > clock ? <><img alt="教师 APP 授权二维码" src={scan.image} width="240" height="240" onError={() => setMessage('二维码显示失败，请点击刷新。')} /><div className="scan-info"><strong className="scan-timer">{Math.max(0, Math.ceil((scan.expires - clock) / 1000))} 秒</strong><p>打开教师 APP 扫一扫并确认授权，大屏会自动进入开课区。</p></div></> : <p className="empty">{scan ? '二维码已过期，请刷新。' : '使用教师 APP 扫码授权。'}</p>}</div>}
+        {mode === 'scan' && <div className="scan">{scan && scan.expires > clock ? <><img alt="教师 APP 授权二维码" src={scan.image} width="240" height="240" onError={() => setMessage('二维码显示失败，请点击刷新。')} /><div className="scan-info"><strong className="scan-timer">{Math.max(0, Math.ceil((scan.expires - clock) / 1000))} 秒</strong><p>打开教师 APP 扫一扫并确认授权，大屏会自动进入开课区。</p></div></> : <div className="scan-expired"><p className="empty">{scan ? '二维码已过期，请刷新。' : '使用教师 APP 扫码授权。'}</p>{scan && <button type="button" onClick={() => { setScan(null); setScanGeneration(value => value + 1); }}><Icon name="sync" size={16} />立即刷新二维码</button>}</div>}</div>}
         {(mode === 'recovery' || mode === 'register') && <>
           {mode === 'register' && <><label>姓名<input name="name" maxLength={5} required /></label><label>学科与年级<select name="option" required><option value="">选择学科与年级</option>{registration.map(r => <option key={str(r.subjectId) + ':' + str(r.gradeId)} value={str(r.subjectId) + ':' + str(r.gradeId)}>{str(r.subjectName)} · {str(r.gradeName)}</option>)}</select></label></>}
           <label>手机号<input name="phone" type="tel" required /></label>

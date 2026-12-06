@@ -33,11 +33,13 @@ export type DesktopBridge = {
   choosePhoto: () => Promise<{ name: string; bytes: Uint8Array } | null>;
   capturePhoto: () => Promise<{ name: string; bytes: Uint8Array } | null>;
   slideNav: (direction: 'prev' | 'next') => Promise<void>;
+  exitSlideshow?: () => Promise<void>;
   inkCommand: (command: InkCommandMessage) => Promise<void>;
   lessonChanged?: (reason: string) => Promise<void>;
   onLessonChanged?: (cb: (reason: string) => void) => () => void;
   onInkState: (cb: (state: InkStateMessage) => void) => () => void;
   onInkCommand: (cb: (command: InkCommandMessage) => void) => () => void;
+  onToolbarCollapsed?: (cb: (collapsed: boolean) => void) => () => void;
 };
 declare global { interface Window { fivegDesktop?: DesktopBridge } }
 const emptyPrefs: DesktopPrefs = { autoStart:false, classId:0, subjectId:0, office:'system' };
@@ -144,14 +146,14 @@ export function useDesktopCourseware() {
     setProgress({stage:'converting',message:'正在准备应用内放映…'});
     try { const result = await bridge.openInternal(); setDeck(result); } catch (e) { setProgress({stage:'ready',message:describe(e)}); }
   };
-  return { bridge, progress, deck, close:() => setDeck(null), open, internal };
+  return { bridge, progress, deck, close:() => setDeck(null), dismiss: () => setProgress(null), open, internal };
 }
-export function DownloadProgress({ progress, onCancel, onInternal }: { progress: Download; onCancel: () => void; onInternal: () => void }) {
+export function DownloadProgress({ progress, onCancel, onInternal, onDismiss }: { progress: Download; onCancel: () => void; onInternal: () => void; onDismiss?: () => void }) {
   const { stage, received = 0, total = 0 } = progress;
-  return <div className="message" role="status"><strong>{progress.name || '课件'}</strong>{stage === 'downloading' ? <div className="actions">{total ? <progress max={total} value={received} /> : <progress />}<span>{total ? Math.round(received * 100 / total) + '% · ' : ''}{(received/1048576).toFixed(1)} MB</span><button onClick={onCancel}>取消下载</button></div> : <p>{progress.message || (stage === 'downloaded' ? '下载完成，正在打开…' : '')}</p>}{['office','ready'].includes(stage) && <button onClick={onInternal}>改用应用内放映</button>}</div>;
+  return <div className="message" role="status"><strong>{progress.name || '课件'}</strong>{stage === 'downloading' ? <div className="actions">{total ? <progress max={total} value={received} /> : <progress />}<span>{total ? Math.round(received * 100 / total) + '% · ' : ''}{(received/1048576).toFixed(1)} MB</span><button onClick={onCancel}>取消下载</button></div> : <p>{progress.message || (stage === 'downloaded' ? '下载完成，正在打开…' : '')}</p>}<div className="actions">{['office','ready'].includes(stage) && <button onClick={onInternal}>改用应用内放映</button>}{onDismiss && ['error', 'ready'].includes(stage) && <button className="quiet" onClick={onDismiss}>关闭</button>}</div></div>;
 }
 
-export function LocalSlides({ deck, close, client, materialKey, writable = false, renderToolbar }: { deck: LocalDeck; close: () => void; client?: Client; materialKey?: number; writable?: boolean; renderToolbar: (ink: LocalInkState) => React.ReactNode }) {
+export function LocalSlides({ deck, close, client, materialKey, writable = false, renderToolbar }: { deck: LocalDeck; close: () => void; client?: Client; materialKey?: number; writable?: boolean; renderToolbar: (ink: LocalInkState, captureSlide: () => Promise<File | null>) => React.ReactNode }) {
   const [page, setPage] = useState(1), [total, setTotal] = useState(0), [err, setErr] = useState('');
   const [inkActive, setInkActive] = useState(false);
   const [inkColor, setInkColor] = useState<string>(annotationColors[0]);
@@ -202,13 +204,24 @@ export function LocalSlides({ deck, close, client, materialKey, writable = false
   }, [doc, page, size]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
+      if (e.key === 'Escape') {
+        if (document.querySelector('.dialog-layer')) return;
+        close();
+      }
       if ((e.target as HTMLElement)?.closest('input,select,textarea,button')) return;
       if (['ArrowRight','PageDown',' '].includes(e.key)) { e.preventDefault(); setPage(p => Math.min(total || 1,p+1)); }
       if (['ArrowLeft','PageUp'].includes(e.key)) { e.preventDefault(); setPage(p => Math.max(1,p-1)); }
     };
     window.addEventListener('keydown',key); return () => window.removeEventListener('keydown',key);
   }, [total,close]);
+  const captureSlide = () => new Promise<File | null>((resolve, reject) => {
+    const el = canvas.current;
+    if (!el || el.width <= 0 || el.height <= 0) { resolve(null); return; }
+    el.toBlob(blob => {
+      if (!blob) { reject(new Error('无法截取当前幻灯片')); return; }
+      resolve(new File([blob], `幻灯片第${page}页.png`, { type: 'image/png' }));
+    }, 'image/png');
+  });
   return <section className="local-stage" aria-label="应用内放映">
     <div className="local-head">
       <strong>{deck.name}</strong>
@@ -232,6 +245,6 @@ export function LocalSlides({ deck, close, client, materialKey, writable = false
       <button className="local-edge" disabled={page <= 1} onClick={() => setPage(p => Math.max(1, p - 1))} aria-label="上一页" title="上一页"><Icon name="up" size={24} /></button>
       <button className="local-edge" disabled={page >= total} onClick={() => setPage(p => Math.min(total || 1, p + 1))} aria-label="下一页" title="下一页"><Icon name="down" size={24} /></button>
     </div>
-    {renderToolbar(localInk)}
+    {renderToolbar(localInk, captureSlide)}
   </section>;
 }

@@ -1,8 +1,11 @@
 import { Icon } from './icons';
 
+let inFlight = false;
 function nav(direction: 'prev' | 'next') {
   const bridge = window.fivegDesktop;
-  if (bridge) void bridge.slideNav?.(direction)?.catch(() => undefined);
+  if (!bridge?.slideNav || inFlight) return;
+  inFlight = true;
+  void bridge.slideNav(direction).catch(() => undefined).finally(() => { inFlight = false; });
 }
 
 export function SlideNav({ side: _side }: { side: 'left' | 'right' }) {

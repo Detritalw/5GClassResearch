@@ -109,7 +109,7 @@ async function uploadPhotoPng(credentials, buffer, fetchImpl = global.fetch) {
   const base = `https://${host}/${key}`;
 
   async function request(method, query, contentType, body, contentMd5 = '') {
-    const date = new Date().toISOString();
+    const date = new Date().toUTCString();
     const signedHeaders = {
       'x-oss-date': date,
       'x-oss-security-token': securitytoken,

@@ -1,5 +1,5 @@
-param(
-  [Parameter(Mandatory = $true)][ValidateSet('prev', 'next')][string]$Direction,
+﻿param(
+  [Parameter(Mandatory = $true)][ValidateSet('prev', 'next', 'exit')][string]$Direction,
   [string]$App = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -12,7 +12,7 @@ foreach ($prog in $progs) {
       $windows = $office.SlideShowWindows
       if ($windows -and $windows.Count -gt 0) {
         $view = $windows.Item(1).View
-        if ($Direction -eq 'prev') { $view.Previous() } else { $view.Next() }
+        if ($Direction -eq 'prev') { $view.Previous() } elseif ($Direction -eq 'next') { $view.Next() } else { $view.Exit() }
         $changed = $true
         break
       }

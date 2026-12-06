@@ -69,6 +69,18 @@ export function ClassroomView({ client, initial, defaults, classes, onRefresh, o
   const [messages, setMessages] = useState<unknown>(null), [draw, setDraw] = useState<unknown>(null);
   const [status, setStatus] = useState<unknown>(null), [correctType, setCorrectType] = useState(1);
   const [file, setFile] = useState<File | null>(null);
+  const [photoPreview, setPhotoPreview] = useState('');
+  useEffect(() => {
+    if (!file || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') { setPhotoPreview(''); return; }
+    const url = URL.createObjectURL(file);
+    setPhotoPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 3500);
+    return () => clearTimeout(timer);
+  }, [notice]);
   const active = lesson?.active;
   const lessonId = lesson?.info.id;
   const writable = lesson?.writable;
@@ -132,6 +144,13 @@ export function ClassroomView({ client, initial, defaults, classes, onRefresh, o
     }
   };
   const toolStart = (kind: keyof typeof toolNames) => void state('tool-start', kind === 'photo' && file ? new Blob([file], { type: 'image/png' }) : { kind }, '', '', true).then(next => { if (next) { setTab('live'); setStatus(null); setFile(null); } });
+  const toolRestart = async (kind: keyof typeof toolNames) => {
+    if (busy || !lesson?.active) return;
+    const ended = await call<Lesson>('tool-end', { objectId: lesson.active.objectId }, '', '', true);
+    if (!ended) return;
+    setLesson(ended);
+    await state('tool-start', { kind }, '', '', true).then(next => { if (next) { setTab('live'); setStatus(null); } });
+  };
   const courseDraw = async (m: Material) => { if (handout) { const result = await call('draw', { objectId: handout.id, key: m.key }); if (result !== undefined) setDraw(result); } };
   const score = async (students: number[], score: number, objectId?: number) => {
     const result = await call('score', { students, score, objectId }, '确认给选中的 ' + students.length + ' 名学生记 ' + score + ' 分？', '评分已提交。');
@@ -234,7 +253,7 @@ export function ClassroomView({ client, initial, defaults, classes, onRefresh, o
                 : <button className="primary" disabled={busy || !writable} onClick={() => void state('send', { objectId: handout.id }, '确认把「' + handout.name + '」下发到学生端？')}><Icon name="send" />下发讲义</button>}
             </div>
             <h3>课件</h3>
-            {desktop.progress && <DownloadProgress progress={desktop.progress} onCancel={() => void desktop.bridge?.cancelCourseware()} onInternal={() => void desktop.internal()} />}
+            {desktop.progress && <DownloadProgress progress={desktop.progress} onCancel={() => void desktop.bridge?.cancelCourseware()} onInternal={() => void desktop.internal()} onDismiss={desktop.dismiss} />}
             {!handout.materials.length && <p className="empty">这份讲义没有课件。</p>}
             {handout.materials.map(m => <div className="mat" key={m.key}>
               <span className={'ext ' + extOf(m.name).toLowerCase()}>{extOf(m.name) || '文件'}</span>
@@ -255,12 +274,14 @@ export function ClassroomView({ client, initial, defaults, classes, onRefresh, o
         <div className="score-bar">
           {!bigScreen && <span className="muted">点选学生后加减分</span>}
           <div className="stepper"><button aria-label="减少分值" onClick={() => setPoints(v => Math.max(-999, v - 1))}><Icon name="subtract" /></button><strong>{points > 0 ? '+' + points : points}</strong><button aria-label="增加分值" onClick={() => setPoints(v => Math.min(999, v + 1))}><Icon name="add" /></button></div>
-          <button className="quiet" onClick={() => setSelected(lesson.students.map(s => s.id))}>全选</button>
+          <div className="seg" role="group" aria-label="快捷分值">{[-1, 1, 2].map(v => <button key={v} className={points === v ? 'on' : ''} onClick={() => setPoints(v)}>{v > 0 ? '+' + v : v} 分</button>)}</div>
+          <button className="quiet" disabled={!lesson.students.some(s => s.online)} onClick={() => setSelected(lesson.students.filter(s => s.online).map(s => s.id))}>仅选在线</button>
+          <button className="quiet" disabled={!lesson.students.length} onClick={() => setSelected(lesson.students.map(s => s.id))}>全选</button>
           <button className="quiet" disabled={!selected.length} onClick={() => setSelected([])}>清空</button>
           {lesson.assistant && permission(11) && selected.length === 1 && <button disabled={busy} onClick={() => void call('messages', { studentId: selected[0] }).then(setMessages)}><Icon name="spark" size={16} />吉仔对话</button>}
           <button className="primary" disabled={busy || !writable || !selected.length || !points} onClick={() => void score(selected, points)}>确认评分（{selected.length} 人）</button>
         </div>
-        <div className="roster">{lesson.students.map(s => <button key={s.id} className={'stu' + (s.online ? '' : ' off') + (selected.includes(s.id) ? ' on' : '')} aria-pressed={selected.includes(s.id)} onClick={() => setSelected(v => v.includes(s.id) ? v.filter(x => x !== s.id) : [...v, s.id])}>
+        <div className="roster">{[...lesson.students].sort((a, b) => Number(b.online) - Number(a.online)).map(s => <button key={s.id} className={'stu' + (s.online ? '' : ' off') + (selected.includes(s.id) ? ' on' : '')} aria-pressed={selected.includes(s.id)} onClick={() => setSelected(v => v.includes(s.id) ? v.filter(x => x !== s.id) : [...v, s.id])}>
           <span className="av" style={{ background: 'oklch(.62 .09 ' + avatarHue(s.name) + ')' }}>{initials(s.name)}</span>
           <span className="nm">{s.name || '学生 ' + s.id}</span>
           <span className="on-dot" title={s.online ? '在线' : '离线'} />
@@ -275,11 +296,13 @@ export function ClassroomView({ client, initial, defaults, classes, onRefresh, o
           <div className="photo-row">
             <span className="tool-tile-icon"><Icon name="photo" size={24} /></span>
             <div><strong>拍照作答</strong><small>{file ? '已选择：' + file.name : toolInfo.photo.desc}</small></div>
+            {photoPreview && <img className="photo-preview" src={photoPreview} alt="题目截图预览" />}
+            {file && <button className="quiet" disabled={busy} onClick={() => setFile(null)}>清除</button>}
             <label className="button">选择图片<input hidden type="file" accept="image/png,.png" onChange={e => setFile(e.target.files?.[0] || null)} /></label>
             {desktop.bridge?.capturePhoto && !desktop.deck && <button disabled={busy || !writable || Boolean(active)} onClick={() => void capturePhoto()}><Icon name="camera" size={16} />截取当前幻灯片</button>}
             <button className="primary" disabled={busy || !writable || !file || Boolean(active)} onClick={() => toolStart('photo')}>发起</button>
           </div>
-          {active && <div className="subpanel active-tool"><div className="between"><h3><Icon name={toolInfo[active.kind].icon} />{toolNames[active.kind]}</h3><button disabled={busy || !writable} onClick={() => void state('tool-end', { objectId: active.objectId }, '', '', true)}>结束互动</button></div>{active.timedOut ? <p>已达到时限，请结束互动。</p> : !active.stopped && <p className="waiting"><span className="pulse" />正在等待学生参与…</p>}{active.studentId && <div className="winner"><strong>{active.studentName}</strong>{[1,2].map(n => <button key={n} disabled={busy || !writable} onClick={() => void score([active.studentId!], n, active.objectId)}>+{n} 分</button>)}</div>}
+          {active && <div className="subpanel active-tool"><div className="between"><h3><Icon name={toolInfo[active.kind].icon} />{toolNames[active.kind]}</h3><div className="actions">{(active.kind === 'roll' || ((active.stopped || active.timedOut) && ['race', 'quick'].includes(active.kind))) && <button disabled={busy || !writable} onClick={() => void toolRestart(active.kind)}><Icon name="sync" size={16} />{active.kind === 'roll' ? '换一位' : '重新发起'}</button>}<button disabled={busy || !writable} onClick={() => void state('tool-end', { objectId: active.objectId }, '', '', true)}>结束互动</button></div></div>{active.timedOut ? <p>已达到时限，请结束或重新发起互动。</p> : !active.stopped && <p className="waiting"><span className="pulse" />正在等待学生参与…</p>}{active.studentId && <div className="winner"><strong>{active.studentName}</strong>{[1,2].map(n => <button key={n} disabled={busy || !writable} onClick={() => void score([active.studentId!], n, active.objectId)}>+{n} 分</button>)}</div>}
             {active.kind === 'quick' && list(active.results?.stu_list ?? active.results?.answer_stu_list ?? active.results?.student_list).map((s,i) => <div className="item" key={field(s, 'stu_id', 'id') || i}>{field(s, 'stu_name', 'name')}<div className="actions">{[1,2].map(n => <button key={n} disabled={busy || !writable} onClick={() => void score([Number(s.stu_id ?? s.id)], n, active.objectId)}>+{n} 分</button>)}</div></div>)}{active.results && (active.kind === 'quick' ? <QuickCounts value={active.results} /> : active.kind === 'photo' ? <PhotoCounts value={active.results} /> : null)}{active.kind === 'photo' && <><div className="actions"><div className="seg" role="group" aria-label="批改方式">{[1, 2].map(n => <button key={n} className={correctType === n ? 'on' : ''} onClick={() => setCorrectType(n)}>方式 {n}</button>)}</div><button disabled={busy || !writable} onClick={() => void state('correction', { active: !active.correcting, objectId: active.objectId, correctType }, '', '', true)}>{active.correcting ? '结束批改' : '开始批改'}</button><button disabled={busy || !writable} onClick={() => void call('correction-status', { objectId: active.objectId }).then(setStatus)}>批改进度</button></div>{status != null && <CorrectionCounts value={status} />}</>}</div>}
           {!active && !bigScreen && <p className="muted small">同一时刻只能进行一个互动；放映时也可以在屏幕底部工具条里发起。</p>}
         </section>
@@ -295,7 +318,7 @@ export function ClassroomView({ client, initial, defaults, classes, onRefresh, o
       {tab === 'permissions' && <section className="panel"><h2><Icon name="shield" />课堂权限</h2><div className="perm-list">{lesson.permissions.map((r,i) => { const on = Number(r.status) === 1; return <div className="lesson-card" key={i}><b>{field(r,'name','title') || permissionNames[Number(r.id)] || '课堂权限'}</b><span className={'chip ' + (on ? 'ok' : 'bad')}>{on ? '已授权' : '未授权'}</span></div>; })}</div>{!lesson.permissions.length && <p className="empty">暂无权限信息</p>}</section>}
       {tab === 'analysis' && <section className="panel"><div className="between"><h2><Icon name="chart" />课堂分析</h2><button className="primary" disabled={busy || !writable} onClick={() => void call<{ lesson: Lesson; analysis: unknown }>('analysis', {}, '', '课堂分析已生成。', true).then(r => { if (r) setLesson(r.lesson); })}>生成分析</button></div>{lesson.analysis ? <AnalysisMini value={lesson.analysis} /> : <p className="empty">暂无课堂分析</p>}</section>}
     </>}
-    {desktop.deck && <LocalSlides deck={desktop.deck} close={desktop.close} client={client} materialKey={desktop.deck.key} writable={Boolean(writable)} renderToolbar={ink => <PresentationToolbar client={client} localInk={ink}/>}/>}
+    {desktop.deck && <LocalSlides deck={desktop.deck} close={desktop.close} client={client} materialKey={desktop.deck.key} writable={Boolean(writable)} renderToolbar={(ink, captureSlide) => <PresentationToolbar client={client} localInk={ink} onExitShow={desktop.close} onCaptureSlide={captureSlide}/>}/>}
   </div>;
 }
 

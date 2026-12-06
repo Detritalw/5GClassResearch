@@ -18,6 +18,7 @@ import { Sparkle24Regular } from '@fluentui/react-icons/svg/sparkle';
 import { DataBarVertical24Regular } from '@fluentui/react-icons/svg/data-bar-vertical';
 import { Power20Regular } from '@fluentui/react-icons/svg/power';
 import { Pen20Regular, Pen20Filled } from '@fluentui/react-icons/svg/pen';
+import { Cursor20Regular, Cursor20Filled } from '@fluentui/react-icons/svg/cursor';
 import { Eraser20Regular, Eraser20Filled } from '@fluentui/react-icons/svg/eraser';
 import { ArrowUndo20Regular } from '@fluentui/react-icons/svg/arrow-undo';
 import { Delete20Regular } from '@fluentui/react-icons/svg/delete';
@@ -57,7 +58,7 @@ import { Globe20Regular } from '@fluentui/react-icons/svg/globe';
 import { CalendarLtr20Regular } from '@fluentui/react-icons/svg/calendar-ltr';
 
 export type IconName =
-  | 'roll' | 'race' | 'quick' | 'photo' | 'score' | 'more' | 'ink'
+  | 'mouse' | 'roll' | 'race' | 'quick' | 'photo' | 'score' | 'more' | 'ink'
   | 'eraser' | 'undo' | 'clear' | 'close' | 'up' | 'down' | 'left' | 'right'
   | 'users' | 'chart' | 'trophy' | 'grid' | 'spark' | 'power' | 'alert' | 'check'
   | 'camera' | 'fullscreen' | 'add' | 'subtract'
@@ -78,6 +79,7 @@ const icons: IconSet = {
   photo: { 20: { regular: Camera20Regular, filled: Camera20Filled } },
   score: { 20: { regular: Star20Regular, filled: Star20Filled } },
   more: { 20: { regular: MoreHorizontal20Regular, filled: MoreHorizontal20Filled } },
+  mouse: { 20: { regular: Cursor20Regular, filled: Cursor20Filled } },
   ink: { 20: { regular: Pen20Regular, filled: Pen20Filled } },
   eraser: { 20: { regular: Eraser20Regular, filled: Eraser20Filled } },
   undo: { 20: { regular: ArrowUndo20Regular } },

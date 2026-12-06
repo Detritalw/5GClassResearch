@@ -1,24 +1,30 @@
-export type ToolKey = 'roll' | 'race' | 'quick' | 'photo' | 'score' | 'more' | 'ink';
+export type ToolKey = 'mouse' | 'ink' | 'eraser' | 'roll' | 'race' | 'quick' | 'photo' | 'score' | 'more' | 'end';
 export type Row = Record<string, unknown>;
 
 export const toolLabels: Record<ToolKey, string> = {
+  mouse: '鼠标',
+  ink: '批注',
+  eraser: '橡皮擦',
   roll: '点名',
   race: '抢答',
   quick: '快速作答',
   photo: '拍照作答',
   score: '加减分',
   more: '更多',
-  ink: '批注',
+  end: '结束',
 };
 
 export const bubbleTitles: Record<ToolKey, string> = {
+  mouse: '鼠标模式',
+  ink: '幻灯片批注',
+  eraser: '橡皮擦',
   roll: '随机点名',
   race: '抢答',
   quick: '快速作答',
   photo: '拍照作答',
   score: '课堂加减分',
   more: '课堂工具',
-  ink: '幻灯片批注',
+  end: '结束课堂或放映',
 };
 
 export const annotationColors = ['#e23b3b', '#2f6fd0', '#1d2733', '#2f8a64'] as const;

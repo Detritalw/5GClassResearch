@@ -456,6 +456,74 @@ test('photo tool start accepts the raw PNG body and reaches the photo answer tas
   assert.equal(data.active.objectId, 7176114);
 });
 
+test('photo upload failure does not lock other classroom tools and uncertain tool failure stays scoped to tools', async t => {
+  const f = upstream();
+  let mode = 'oss-fail';
+  const fetchImpl = async (url, options) => {
+    if (url.pathname === '/public/get_oss_token/') return { ok: true, json: async () => ({ response: 'ok', data: { accesskeyid: 'AK', accesskeysecret: 'SK', securitytoken: 'TOKEN', endpoint: 'oss-cn-beijing.aliyuncs.com', bucket: 'gxketang', oss_cdn: 'https://file.5gzhike.com/' } }) };
+    if (String(url).includes('gxketang.oss-cn-beijing.aliyuncs.com')) {
+      if (mode === 'oss-fail') return { ok: false, status: 403, text: async () => 'Forbidden' };
+      return f.fetchImpl(url, options);
+    }
+    if (url.pathname === '/tea/test/inlesson/screenshot/create/') {
+      if (mode === 'create-uncertain') throw new Error('network timeout');
+      return { ok: true, json: async () => ({ response: 'ok', data: { object_id: 7176114, status: 0 } }) };
+    }
+    if (url.pathname === '/tea/test/inlesson/random/roll/call/create/') return { ok: true, json: async () => ({ response: 'ok', data: { object_id: 7176115 } }) };
+    if (url.pathname === '/tea/test/inlesson/tool/end/') return { ok: true, json: async () => ({ response: 'ok', data: {} }) };
+    if (url.pathname === '/tea/test/inlesson/online/stu/list/') return { ok: true, json: async () => ({ response: 'ok', data: { stu_list: [{ stu_id: 101, stu_name: '学生甲', online_status: 1 }] } }) };
+    if (url.pathname === '/tea/test/common/grade/submit/') return { ok: true, json: async () => ({ response: 'ok', data: {} }) };
+    if (url.pathname === '/tea/test/inlesson/down/') return { ok: true, json: async () => ({ response: 'ok', data: '' }) };
+    return f.fetchImpl(url, options);
+  };
+  const base = await listen(t, { fetchImpl });
+  const { cookie, session } = await login(base);
+  const headers = { 'X-Classroom-Account': session.account.id, 'X-Classroom-Confirm': 'yes', 'X-Classroom-Revision': String(session.revision) };
+  const started = await request(base, '/api/classroom/start', { method: 'POST', cookie, headers, body: { classId: 20, subjectId: 3 } });
+  assert.equal(started.response.status, 200);
+  let rev = started.response.headers.get('x-classroom-revision');
+
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from([0, 0, 0, 0])]);
+  const failedUpload = await fetch(base + '/api/classroom/tool-start', {
+    method: 'POST',
+    headers: { Origin: base, Cookie: cookie, 'Content-Type': 'image/png', 'X-Classroom-Account': session.account.id, 'X-Classroom-Confirm': 'yes', 'X-Classroom-Revision': rev },
+    body: png,
+  });
+  const failedUploadData = await failedUpload.json();
+  assert.equal(failedUpload.status, 422);
+  assert.equal(failedUploadData.uncertain, false);
+  rev = failedUpload.headers.get('x-classroom-revision');
+
+  const roll = await request(base, '/api/classroom/tool-start', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Revision': rev }, body: { kind: 'roll' } });
+  assert.equal(roll.response.status, 200, JSON.stringify(roll.data));
+  rev = roll.response.headers.get('x-classroom-revision');
+  const endedRoll = await request(base, '/api/classroom/tool-end', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Revision': rev }, body: { objectId: 7176115 } });
+  assert.equal(endedRoll.response.status, 200);
+  rev = endedRoll.response.headers.get('x-classroom-revision');
+
+  mode = 'create-uncertain';
+  const uncertainPhoto = await fetch(base + '/api/classroom/tool-start', {
+    method: 'POST',
+    headers: { Origin: base, Cookie: cookie, 'Content-Type': 'image/png', 'X-Classroom-Account': session.account.id, 'X-Classroom-Confirm': 'yes', 'X-Classroom-Revision': rev },
+    body: png,
+  });
+  const uncertainPhotoData = await uncertainPhoto.json();
+  assert.equal(uncertainPhoto.status, 422);
+  assert.equal(uncertainPhotoData.uncertain, true);
+  rev = uncertainPhoto.headers.get('x-classroom-revision');
+
+  // Other classroom tools like score still work even when tool-start is uncertain
+  const scored = await request(base, '/api/classroom/score', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Revision': rev }, body: { students: [101], score: 1 } });
+  assert.equal(scored.response.status, 200, JSON.stringify(scored.data));
+  rev = scored.response.headers.get('x-classroom-revision');
+
+  // Ending the lesson clears classroom-scoped locks
+  const ended = await request(base, '/api/classroom/end', { method: 'POST', cookie, headers: { ...headers, 'X-Classroom-Revision': rev }, body: { force: true } });
+  assert.equal(ended.response.status, 200);
+  const afterEnd = await request(base, '/api/session', { cookie });
+  assert.deepEqual(afterEnd.data.uncertain, []);
+});
+
 test('forced lesson end bypasses the stale revision guard', async t => {
   const f = upstream();
   const fetchImpl = async (url, options) => {
