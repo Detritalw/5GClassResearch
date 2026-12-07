@@ -14,6 +14,7 @@ const { toolbarBounds, inkBounds } = require('./toolbar-layout');
 const { createInkPageTracker } = require('./ink-page');
 const { inkDraftStorage, registerInkDraftIPC } = require('./ink-draft-storage');
 const { switchInkAsset } = require('./ink-transition');
+const { createInkLifecycle, resetClassroomWithFlush } = require('./ink-lifecycle');
 const { validatePhoto } = require('./photo');
 const trust = require('./trust');
 const dir = __dirname;
@@ -224,16 +225,25 @@ function toolbar(windowInfo) {
   if (collapsed) overlay.blur();
 }
 function clearMonitor() { monitorStop?.(); monitorStop = null; toolbar({active:false}); }
+const inkLifecycle = createInkLifecycle({
+  ipcMain,
+  getInk: () => ink,
+  isActive: () => inkOn,
+  onFailure: error => dialog.showErrorBox('批注尚未保存', `${error.message}\n已取消退出，请稍后重试。`),
+});
 async function resetClassroom() {
-  activeJob?.abort();
-  clearMonitor();
-  resetInk();
-  resetNav();
-  latest = null; slide = null; collapsed = false; detailsOpen = false;
-  if (cache) {
-    await rm(cache, { recursive:true, force:true }).catch(() => {});
-    await mkdir(cache, { recursive:true }).catch(() => {});
-  }
+  await resetClassroomWithFlush({
+    abort: () => activeJob?.abort(),
+    flushInk: inkLifecycle.flushInk,
+    clearMonitor,
+    resetInk,
+    resetNav,
+    resetState: () => { latest = null; slide = null; collapsed = false; detailsOpen = false; },
+    clearCache: cache ? async () => {
+      await rm(cache, { recursive:true, force:true }).catch(() => {});
+      await mkdir(cache, { recursive:true }).catch(() => {});
+    } : null,
+  });
 }
 async function openAsset(asset, pref) {
   clearMonitor();
@@ -272,7 +282,20 @@ async function requestSession() {
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance',() => { if (root?.isMinimized()) root.restore(); root?.focus(); });
 app.on('window-all-closed',() => app.quit());
-app.on('before-quit',() => { activeJob?.abort(); clearMonitor(); ink?.destroy(); ink = null; resetNav(); server?.close(); });
+let quitCleanupDone = false;
+function cleanupBeforeQuit() {
+  if (quitCleanupDone) return;
+  quitCleanupDone = true;
+  activeJob?.abort();
+  clearMonitor();
+  resetInk();
+  resetNav();
+  server?.close();
+}
+app.on('before-quit', event => {
+  if (!inkLifecycle.guard(event, () => app.quit())) return;
+  cleanupBeforeQuit();
+});
 app.whenReady().then(async () => {
   await mkdir(app.getPath('userData'),{recursive:true});
   cache = join(app.getPath('userData'),'courseware');
@@ -292,7 +315,8 @@ app.whenReady().then(async () => {
   const d = screen.getPrimaryDisplay().workArea;
   root = new BrowserWindow({ width:Math.min(1500,d.width), height:Math.min(980,d.height), minWidth:640,minHeight:520,show:false, webPreferences:webPrefs(profile) });
   restrict(root); root.setMenu(null); root.maximize(); root.once('ready-to-show',() => root.show());
-  root.on('closed',() => { overlay?.destroy(); overlay = null; ink?.destroy(); ink = null; resetNav(); app.quit(); });
+  root.on('close', event => { inkLifecycle.guard(event, () => { if (!root.isDestroyed()) root.close(); }); });
+  root.on('closed',() => { overlay?.destroy(); overlay = null; resetNav(); app.quit(); });
   ipcMain.handle('trust:status', async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('请在设置页查看证书状态'); return certificateStatus(); });
   ipcMain.handle('trust:install', async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('请在设置页配置证书信任'); return certificateAction('install'); });
   ipcMain.handle('trust:uninstall', async event => { requireTrusted(event); if (event.sender !== root.webContents) throw new Error('请在设置页移除证书信任'); return certificateAction('uninstall'); });

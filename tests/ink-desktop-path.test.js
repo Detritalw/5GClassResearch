@@ -11,6 +11,7 @@ const crypto = require('node:crypto');
 const { buildSync } = require('esbuild');
 const { inkDraftStorage, registerInkDraftIPC } = require('../desktop/ink-draft-storage');
 const { prepareInkWindow, switchInkAsset } = require('../desktop/ink-transition');
+const { createInkLifecycle, resetClassroomWithFlush } = require('../desktop/ink-lifecycle');
 
 const bundled = buildSync({ stdin: { contents: "export { InkSyncController, inkDraftKey } from './web/ink-sync-controller'; export { inkDraftAdapter } from './web/ink-draft-adapter';", resolveDir: path.join(__dirname, '..'), loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', write: false }).outputFiles[0].text;
 const moduleObject = { exports: {} }; new Function('module', 'exports', 'require', bundled)(moduleObject, moduleObject.exports, require);
@@ -87,5 +88,114 @@ if (['unsaved', 'uncertain', 'read'].includes(process.argv[2])) {
     const directory = mkdtempSync(path.join(process.env.FIVEG_TEST_TMP || tmpdir(), 'ink-path-'));
     try { const env = boundary(directory); env.bridge.onInkPrepare(id => env.bridge.inkPrepared(id, false)); await assert.rejects(prepareInkWindow(env.win, env.ipc, true, 500), /保存失败/); assert.equal(env.win.ignoring, false); }
     finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const runRestart = (mode, directory) => JSON.parse(execFileSync(process.execPath, [__filename, mode, directory], { encoding: 'utf8' }));
+  test('exit while drawing waits for the flush and restores the stroke after restart', async () => {
+    const directory = mkdtempSync(path.join(process.env.FIVEG_TEST_TMP || tmpdir(), 'ink-path-'));
+    try {
+      const env = boundary(directory);
+      const request = async requestPath => { if (requestPath.endsWith('draw-state')) return { draw_data: {} }; throw { status: 502, uncertain: true }; };
+      const state = createController(env.bridge, a, request);
+      await state.controller.start();
+      env.bridge.onInkPrepare(id => {
+        // The shipped annotation window commits the pointer-down stroke before answering.
+        state.controller.update({ 1: [{ id: 41, color: '#ff0000', width: 5, points: [{ x: 0.25, y: 0.35 }, { x: 0.5, y: 0.55 }] }] });
+        env.bridge.inkPrepared(id, state.controller.flushDraft());
+      });
+      const lifecycle = createInkLifecycle({ ipcMain: env.ipc, getInk: () => env.win, isActive: () => true, timeout: 500 });
+      let resumed = 0;
+      const event = { prevented: false, preventDefault() { this.prevented = true; } };
+      assert.equal(lifecycle.guard(event, () => { resumed++; }), false);
+      assert.equal(event.prevented, true);
+      await lifecycle.flushInk();
+      await tick();
+      assert.equal(resumed, 1);
+      assert.ok(env.bridge.getInkDraft(inkDraftKey(scopeFor(a), a.key)));
+      state.controller.close();
+      assert.deepEqual(runRestart('read', directory).pages[1][0].points, [{ x: 0.25, y: 0.35 }, { x: 0.5, y: 0.55 }]);
+      const again = { preventDefault() { throw new Error('a flushed exit must not be delayed'); } };
+      assert.equal(lifecycle.guard(again, () => { throw new Error('a flushed exit must resume only once'); }), true);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+  test('failed exit flush cancels quitting and leaves the annotation window active', async () => {
+    const directory = mkdtempSync(path.join(process.env.FIVEG_TEST_TMP || tmpdir(), 'ink-path-'));
+    try {
+      const env = boundary(directory); let failure;
+      env.bridge.onInkPrepare(id => env.bridge.inkPrepared(id, false));
+      const lifecycle = createInkLifecycle({ ipcMain: env.ipc, getInk: () => env.win, isActive: () => true, timeout: 500, onFailure: error => { failure = error; } });
+      let resumed = 0;
+      const event = { prevented: false, preventDefault() { this.prevented = true; } };
+      assert.equal(lifecycle.guard(event, () => { resumed++; }), false);
+      assert.equal(event.prevented, true);
+      await lifecycle.flushInk().catch(() => undefined);
+      await tick();
+      assert.match(failure?.message || '', /保存失败/);
+      assert.equal(resumed, 0);
+      assert.equal(env.win.ignoring, false);
+      assert.equal(lifecycle.ready(), false);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+  test('classroom reset flushes a live stroke before destroying the ink window', async () => {
+    const directory = mkdtempSync(path.join(process.env.FIVEG_TEST_TMP || tmpdir(), 'ink-path-'));
+    try {
+      const env = boundary(directory);
+      const request = async requestPath => { if (requestPath.endsWith('draw-state')) return { draw_data: {} }; throw { status: 502, uncertain: true }; };
+      const state = createController(env.bridge, a, request);
+      await state.controller.start();
+      let release, prepared = 0;
+      env.bridge.onInkPrepare(id => {
+        prepared++;
+        state.controller.update({ 1: [{ id: 42, color: '#ff0000', width: 5, points: [{ x: 0.4, y: 0.1 }] }] });
+        release = () => env.bridge.inkPrepared(id, state.controller.flushDraft());
+      });
+      const lifecycle = createInkLifecycle({ ipcMain: env.ipc, getInk: () => env.win, isActive: () => true, timeout: 500 });
+      const calls = [];
+      const resetting = resetClassroomWithFlush({
+        abort: () => calls.push('abort'),
+        flushInk: lifecycle.flushInk,
+        clearMonitor: () => calls.push('clear'),
+        resetInk: () => calls.push('reset'),
+        resetNav: () => calls.push('nav'),
+        resetState: () => calls.push('state'),
+        clearCache: async () => { calls.push('cache'); },
+      });
+      await tick();
+      assert.deepEqual(calls, ['abort']);
+      assert.equal(prepared, 1);
+      release();
+      await resetting;
+      assert.deepEqual(calls, ['abort', 'clear', 'reset', 'nav', 'state', 'cache']);
+      assert.ok(env.bridge.getInkDraft(inkDraftKey(scopeFor(a), a.key)));
+      state.controller.close();
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+  test('failed reset flush leaves the classroom and ink window intact', async () => {
+    const directory = mkdtempSync(path.join(process.env.FIVEG_TEST_TMP || tmpdir(), 'ink-path-'));
+    try {
+      const env = boundary(directory);
+      env.bridge.onInkPrepare(id => env.bridge.inkPrepared(id, false));
+      const lifecycle = createInkLifecycle({ ipcMain: env.ipc, getInk: () => env.win, isActive: () => true, timeout: 500 });
+      const calls = [];
+      await assert.rejects(resetClassroomWithFlush({
+        abort: () => calls.push('abort'),
+        flushInk: lifecycle.flushInk,
+        clearMonitor: () => calls.push('clear'),
+        resetInk: () => calls.push('reset'),
+        resetNav: () => calls.push('nav'),
+        resetState: () => calls.push('state'),
+        clearCache: async () => { calls.push('cache'); },
+      }), /保存失败/);
+      assert.deepEqual(calls, ['abort']);
+      assert.equal(env.win.ignoring, false);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+  test('main routes window close, app quit and classroom reset through the flush lifecycle', () => {
+    const main = readFileSync(path.join(__dirname, '../desktop/main.js'), 'utf8');
+    assert.match(main, /const inkLifecycle = createInkLifecycle\(/);
+    assert.match(main, /app\.on\('before-quit', event => \{\s*if \(!inkLifecycle\.guard\(event, \(\) => app\.quit\(\)\)\) return;/);
+    assert.match(main, /root\.on\('close', event => \{ inkLifecycle\.guard\(event, \(\) => \{ if \(!root\.isDestroyed\(\)\) root\.close\(\); \}\); \}\);/);
+    assert.match(main, /flushInk: inkLifecycle\.flushInk/);
+    assert.doesNotMatch(main, /root\.on\('closed',\(\) => \{[^}]*ink\?\.destroy\(\)/);
   });
 }
