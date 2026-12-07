@@ -41,13 +41,13 @@ export function AiPlansPanel({ client, onExpired }: { client: Client; onExpired:
   const save = async () => {
     const result = await request<Row>('plan-save', { id, ...form }, `确认保存教案模板「${form.catalogName || '新模板'}」？`);
     if (!result) return;
-    setNotice(str(result.message) || '模板已保存并回读。');
+    setNotice(str(result.message) || '模板已保存。');
     await load();
   };
   const remove = async (template: Template) => {
     const result = await request<Row>('plan-delete', { id: Number(template.temp_id) }, `确认删除教案模板「${field(asRow(template.temp_info), 'catalog_name') || template.temp_id}」？`);
     if (!result) return;
-    setNotice(str(result.message) || '模板已删除并回读。');
+    setNotice(str(result.message) || '模板已删除。');
     if (id === Number(template.temp_id)) pick(null);
     await load();
   };
@@ -124,7 +124,7 @@ export function AiReportsPanel({ client, onGenerate, onExpired }: { client: Clie
     if (!text) return;
     setPrompt(text); setNotice('提示词已生成；选择助手后会填入对话输入框，需要手动发送。');
   };
-  return <section className="panel"><div className="between"><h2>学情报告</h2><span className="muted">报告由普通 AI 对话生成，网页不调用独立报告接口。</span></div>
+  return <section className="panel"><div className="between"><h2>学情报告</h2></div>
     {error && <p role="alert" className="message error">{error}</p>}{notice && <p role="status" className="message">{notice}</p>}
     <div className="form-row"><label>报告类型<select value={type} onChange={event => { setType(Number(event.target.value)); setPrompt(''); }}>{reportTypes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       {(type === 5 || type === 6) ? <label>年级<select value={grade} onChange={event => setGrade(event.target.value)}>{grades.map(row => <option key={row} value={row}>{row}</option>)}</select></label>

@@ -13,6 +13,9 @@ foreach ($prog in $progs) {
       if ($windows -and $windows.Count -gt 0) {
         $view = $windows.Item(1).View
         if ($Direction -eq 'prev') { $view.Previous() } elseif ($Direction -eq 'next') { $view.Next() } else { $view.Exit() }
+        if ($Direction -ne 'exit') {
+          try { [Console]::WriteLine([int]$view.CurrentShowPosition) } catch {}
+        }
         $changed = $true
         break
       }

@@ -85,7 +85,7 @@ export function RecordedUploadPanel({ client, onExpired, onDone }: { client: Cli
     {error && <p role="alert" className="message error">{error}</p>}{notice && <p role="status" className="message">{notice}</p>}{startError && <p role="alert" className="message error">{startError}</p>}
     {task ? <div className="stack"><p><strong>{str(task.title)}</strong> · {str(task.fileName)} · {megabytes(Number(task.fileSize) || 0)}</p>
       <p>{str(task.phaseLabel)} · {str(task.progress)}%</p><span className="meter" role="img" aria-label={`上传进度 ${str(task.progress)}%`}><span className="meter-fill" style={{ width: Math.max(0, Math.min(100, Number(task.progress) || 0)) + '%' }} /></span>
-      {transfer > 0 && <p className="muted">正在把文件发送到本机服务：{transfer}%</p>}{str(task.error) && <p className="message error">{str(task.error)}</p>}
+      {transfer > 0 && <p className="muted">正在上传：{transfer}%</p>}{str(task.error) && <p className="message error">{str(task.error)}</p>}
       <div className="actions"><button disabled={busy || !task.canPause} onClick={() => void control('recorded-upload-pause', '确认暂停上传？')}>暂停</button><button disabled={busy || !task.canResume} onClick={() => void resume()}>继续</button><button className="danger" disabled={busy || !task.canCancel} onClick={() => void control('recorded-upload-cancel', '确认取消上传并删除已上传的录播文件？')}>取消上传</button><button disabled={busy} onClick={() => void status()}>刷新状态</button></div>
       {task.needsFile === true && <label>重新选择原视频文件<input type="file" accept=".mp4,.mov,.avi,.mkv,.ts,.wmv" onChange={event => setFile(event.target.files?.[0] || null)} /></label>}
     </div> : <div className="stack">
@@ -95,7 +95,7 @@ export function RecordedUploadPanel({ client, onExpired, onDone }: { client: Cli
         <label>学科<select value={subjectId} onChange={event => setSubjectId(Number(event.target.value))}>{subjects.map(row => <option key={str(row.id)} value={Number(row.id)}>{str(row.name)}</option>)}</select></label>
         <label>课堂类型<select value={courseType} onChange={event => setCourseType(Number(event.target.value))}>{types.map(row => <option key={str(row.id)} value={Number(row.id)}>{str(row.name)}</option>)}</select></label></div>
       <label>教学思路（选填）<input value={concept} maxLength={200} onChange={event => setConcept(event.target.value)} /></label>
-      <div className="save-bar"><span>文件先传到本机服务，再由服务分片上传到学校云存储；刷新页面后仍可继续。</span><button className="primary" disabled={busy || !file || !title || !gradeId || !subjectId} onClick={() => void submit()}>确认上传</button></div>
+      <div className="save-bar"><span>支持断点续传，刷新页面后可继续上传。</span><button className="primary" disabled={busy || !file || !title || !gradeId || !subjectId} onClick={() => void submit()}>确认上传</button></div>
     </div>}
   </section>;
 }
@@ -142,7 +142,7 @@ export function MaterialUploadPanel({ client, onExpired, onDone }: { client: Cli
     const chapter = list(options?.chapters).find(row => Number(row.id) === Number(session?.catalogId));
     const result = await request<Row>('material-upload-register', { uploadId: str(session?.uploadId), items: rows.map(row => ({ index: Number(row.index), ...asRow(edits[Number(row.index)]) })) }, `确认把 ${rows.length} 个素材登记到「${str(chapter?.name)}」？`);
     if (!result) return;
-    setNotice(str(result.message) || '素材已登记，并在我的素材中回读到。');
+    setNotice(str(result.message) || '素材已登记。');
     setFiles([]); setEdits({});
     await status();
     onDone();
@@ -160,6 +160,6 @@ export function MaterialUploadPanel({ client, onExpired, onDone }: { client: Cli
     : <div className="stack"><div className="form-row"><label>目标章节<select value={catalogId} onChange={event => setCatalogId(Number(event.target.value))}>{list(options?.chapters).map(row => <option key={str(row.id)} value={Number(row.id)}>{'—'.repeat(Number(row.depth) || 0)} {str(row.name)}</option>)}</select></label>
       <label>素材文件（单个小于 400MB，最多 20 个）<input type="file" multiple onChange={event => setFiles(Array.from(event.target.files || []))} /></label></div>
       {files.length > 0 && <p className="muted">已选择 {files.length} 个文件：{files.map(item => item.name).join('、')}</p>}
-      <div className="save-bar"><span>文件先传到本机服务，再上传到学校云存储；登记前可修改名称、分类和共享。</span><button className="primary" disabled={busy || !files.length || !catalogId} onClick={() => void submit()}>上传文件</button></div></div>}
+      <div className="save-bar"><span>上传后可修改名称、分类和共享设置，再统一登记。</span><button className="primary" disabled={busy || !files.length || !catalogId} onClick={() => void submit()}>上传文件</button></div></div>}
   </section>;
 }

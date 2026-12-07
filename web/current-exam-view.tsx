@@ -89,9 +89,9 @@ function ExamOverview({ client, classes, onExpired }: { client: Client; classes:
       try {
         const value = await client.request<Row[]>('exam/current-exam-subjects', { id: Number(selected.id) });
         setSubjects(list(value));
-        setNotice('考试排期已保存，并完成科目回读。');
+        setNotice('考试排期已保存。');
       } catch (reason) {
-        setNotice('排期写入已成功，但科目回读失败。请刷新后手动核对，不要重复保存。' + describe(reason));
+        setNotice('排期已保存，请刷新列表查看。' + describe(reason));
       }
     } catch (reason) {
       if (reason instanceof ClientError && reason.status === 401) onExpired();
@@ -102,7 +102,7 @@ function ExamOverview({ client, classes, onExpired }: { client: Client; classes:
   return <div className="stack">
     {(error || notice) && <p className={'message ' + (error ? 'error' : '')} role={error ? 'alert' : 'status'}>{error || notice}</p>}
     <section className="panel"><div className="between"><h2>新版考务</h2><button disabled={busy} onClick={() => void loadList(1)}>刷新考试</button></div>
-      <p className="muted">选择考试后查看科目并设置逐科排期。创建和排期都会先展示范围，再提交并回读。</p>
+      <p className="muted">选择考试后查看科目并设置逐科排期。</p>
       {exams.map(exam => <article className={'exam-card' + (Number(selected?.id) === Number(exam.id) ? ' selected' : '')} key={str(exam.id)}>
         <div><strong>{str(exam.name)}</strong><p>{str(exam.grade)} · {str(exam.type)} · {str(exam.start)} 至 {str(exam.end)}</p><p>{list(exam.subjects).map(str).join('、') || '暂无科目'}</p></div>
         <button disabled={busy} onClick={() => void openExam(exam)}>查看科目与排期</button>
@@ -125,7 +125,7 @@ function ExamOverview({ client, classes, onExpired }: { client: Client; classes:
         <label>考试类型<select name="type" required defaultValue="">{list(options.types).map(row => <option key={str(row.id)} value={str(row.id)}>{str(row.name)}</option>)}</select></label>
         <label>开始日期<input name="startDate" type="date" required /></label><label>结束日期<input name="endDate" type="date" required /></label>
         <fieldset><legend>考试科目</legend>{list(options.subjects).map(row => <label className="check" key={str(row.id)}><input name="subjectIds" type="checkbox" value={Number(row.id)} />{str(row.name)}</label>)}</fieldset>
-        <button className="primary" disabled={busy || !classes.length}>创建并回读考试</button>
+        <button className="primary" disabled={busy || !classes.length}>创建考试</button>
       </form>}
     </section>
   </div>;
@@ -202,7 +202,7 @@ function PaperTasks({ client, onExpired }: { client: Client; onExpired: () => vo
     if (!selected || !draft) return;
     const text = asRow(draft.text), groupRows = list(draft.groups);
     if (!str(text.title).trim()) { state.setError('请填写试卷标题'); return; }
-    if (!await confirmDialog(`保存试卷“${str(text.title)}”？\n将重读试卷版本，变化时不会写入。`)) return;
+    if (!await confirmDialog(`保存试卷“${str(text.title)}”？`)) return;
     const result = await state.run(() => client.request<Row>('exam/current-exam-paper-editor-save', {
       token: str(selected.token), text,
       template: Array.isArray(draft.template) ? draft.template : [], sort: str(draft.sort),
@@ -211,20 +211,20 @@ function PaperTasks({ client, onExpired }: { client: Client; onExpired: () => vo
     if (!result) return;
     const fresh = asRow(asRow(result.editor).draft);
     if (Object.keys(fresh).length) setDraft(fresh);
-    state.setNotice(str(result.message) || '试卷已保存并回读。');
+    state.setNotice(str(result.message) || '试卷已保存。');
   };
   const saveSheet = async () => {
     if (!selected) return;
-    if (!await confirmDialog(`保存答题卡“${str(settings.title)}”？\n纸张：${str(settings.paper)} · ${str(settings.paper) === 'A3' ? str(settings.columns) + ' 栏' : '1 栏'}\n考号：${str(settings.identity)} · ${str(settings.digits)} 位\n系统将重新生成完整坐标并回读。`)) return;
+    if (!await confirmDialog(`保存答题卡“${str(settings.title)}”？\n纸张：${str(settings.paper)} · ${str(settings.paper) === 'A3' ? str(settings.columns) + ' 栏' : '1 栏'}\n考号：${str(settings.identity)} · ${str(settings.digits)} 位`)) return;
     const result = await state.run(() => client.request<Row>('exam/current-exam-paper-sheet-save', { token: str(selected.token), settings }, { confirmed: true }));
-    if (result) { setSettings(asRow(result.settings)); setAreas(list(result.areas)); setPages(Number(result.pages) || 0); state.setNotice('答题卡已保存并回读。'); }
+    if (result) { setSettings(asRow(result.settings)); setAreas(list(result.areas)); setPages(Number(result.pages) || 0); state.setNotice('答题卡已保存。'); }
   };
   const finish = async () => {
     if (!selected || !bookId || !chapterIds.length) { state.setError('请选择教材和至少一个章节'); return; }
     const names = chapters.filter(row => chapterIds.includes(Number(row.id))).map(row => str(row.name)).join('、');
-    if (!await confirmDialog(`完成组卷“${str(selected.name)}”？\n教材：${str(books.find(book => Number(book.id) === bookId)?.name)}\n章节：${names}\n完成后将继续回读任务状态。`)) return;
+    if (!await confirmDialog(`完成组卷“${str(selected.name)}”？\n教材：${str(books.find(book => Number(book.id) === bookId)?.name)}\n章节：${names}`)) return;
     const result = await state.run(() => client.request<Row>('exam/current-exam-paper-finish', { token: str(selected.token), bookId, chapterIds }, { confirmed: true }));
-    if (result) { state.setNotice(str(result.message) || '已完成组卷并回读任务状态。'); await load(1); }
+    if (result) { state.setNotice(str(result.message) || '已完成组卷。'); await load(1); }
   };
   const text = asRow(draft?.text), template = Array.isArray(draft?.template) ? draft.template.map(str) : [];
   const templateLabels = ['主标题', '副标题', '装订线', '保密标记', '试卷信息栏', '考生输入栏', '誊分栏', '注意事项', '大题及注释', '大题评分区'];
@@ -238,15 +238,15 @@ function PaperTasks({ client, onExpired }: { client: Client; onExpired: () => vo
       <div className="actions"><button disabled={state.busy || page <= 1} onClick={() => void load(page - 1)}>上一页</button><span>第 {page} / {total} 页</span><button disabled={state.busy || page >= total} onClick={() => void load(page + 1)}>下一页</button></div>
     </section>
     {mode === 'preview' && <section className="panel"><div className="between"><h2>{str(selected?.name)} · 试卷预览</h2><button onClick={() => setMode(null)}>关闭预览</button></div><div className="paper-preview-lines">{lines.map((line, index) => <p key={index}>{line}</p>)}</div></section>}
-    {mode === 'edit' && draft && <section className="panel paper-editor"><div className="between"><div><h2>{str(text.title) || '编辑试卷'}</h2><p className="muted">由服务端版本重新读取，写入后回读。</p></div><button onClick={() => setMode(null)}>关闭编辑器</button></div>
+    {mode === 'edit' && draft && <section className="panel paper-editor"><div className="between"><div><h2>{str(text.title) || '编辑试卷'}</h2></div><button onClick={() => setMode(null)}>关闭编辑器</button></div>
       <div className="editor-grid"><label>试卷标题<input value={str(text.title)} onChange={event => setDraft({ ...draft, text: { ...text, title: event.target.value } })} /></label><label>副标题<input value={str(text.subtitle)} onChange={event => setDraft({ ...draft, text: { ...text, subtitle: event.target.value } })} /></label><label>考生输入栏<input value={str(text.studentInfo)} onChange={event => setDraft({ ...draft, text: { ...text, studentInfo: event.target.value } })} /></label><label>题组排序<select value={str(draft.sort)} onChange={event => setDraft({ ...draft, sort: event.target.value })}><option>由易到难</option><option>由难到易</option><option>自定义</option></select></label></div>
       <label>注意事项<textarea value={str(text.notice)} onChange={event => setDraft({ ...draft, text: { ...text, notice: event.target.value } })} /></label>
       <fieldset><legend>试卷模板</legend><div className="target-grid">{templateLabels.map(label => <label className="check" key={label}><input type="checkbox" checked={template.includes(label)} onChange={event => setDraft({ ...draft, template: event.target.checked ? [...template, label] : template.filter(value => value !== label) })} />{label}</label>)}</div></fieldset>
       <div className="paper-group-grid">{list(draft.groups).map((group, groupIndex) => <div className="subpanel" key={groupIndex}><label>题组 {groupIndex + 1}<input value={str(group.title)} onChange={event => setDraft({ ...draft, groups: list(draft.groups).map((row, index) => index === groupIndex ? { ...row, title: event.target.value } : row) })} /></label><div className="editor-list">{list(group.items).map((item, itemIndex) => <div className="editor-item" key={itemIndex}><strong>第 {itemIndex + 1} 题 · {str(asRow(item.paperSource).q_id) || str(item.q_id)}</strong><p className="muted">{list(item.ask_list).map((ask, index) => `小问 ${index + 1} · ${Array.isArray(ask.fill_score) ? (ask.fill_score as unknown[]).reduce<number>((sum, value) => sum + Number(value || 0), 0) : str(ask.score)} 分`).join(' · ')}</p></div>)}</div></div>)}</div>
-      <div className="save-bar"><span>保存会重读任务与试卷版本，未知结果不会重试。</span><button className="primary" disabled={state.busy} onClick={() => void saveEditor()}>确认保存试卷</button></div>
+      <div className="save-bar"><button className="primary" disabled={state.busy} onClick={() => void saveEditor()}>保存试卷</button></div>
     </section>}
-    {mode === 'sheet' && <section className="panel paper-sheet-editor"><div className="between"><div><h2>答题卡版面</h2><p className="muted">{areas.length} 个作答区域 · 预计 {pages} 页</p></div><button onClick={() => setMode(null)}>关闭答题卡</button></div><div className="editor-grid"><label>标题<input value={str(settings.title)} onChange={event => setSettings({ ...settings, title: event.target.value })} /></label><label>纸张<select value={str(settings.paper)} onChange={event => setSettings({ ...settings, paper: event.target.value })}><option>A4</option><option>A3</option></select></label><label>分栏<select value={str(settings.columns)} onChange={event => setSettings({ ...settings, columns: Number(event.target.value) })}><option value="2">2 栏</option><option value="3">3 栏</option></select></label><label>考号方式<select value={str(settings.identity)} onChange={event => setSettings({ ...settings, identity: event.target.value })}><option>填涂</option><option>条码+填涂</option></select></label><label>考号位数<input type="number" min="5" max="14" value={str(settings.digits)} onChange={event => setSettings({ ...settings, digits: Number(event.target.value) })} /></label><label>选择题栏数<input type="number" min="1" max="4" value={str(settings.choiceColumns)} onChange={event => setSettings({ ...settings, choiceColumns: Number(event.target.value) })} /></label><label>每组题数<input type="number" min="1" max="5" value={str(settings.choiceGroupSize)} onChange={event => setSettings({ ...settings, choiceGroupSize: Number(event.target.value) })} /></label><label className="check"><input type="checkbox" checked={settings.choiceAutoLayout === true} onChange={event => setSettings({ ...settings, choiceAutoLayout: event.target.checked })} />自动铺满</label></div><label>注意事项<textarea value={str(settings.notice)} onChange={event => setSettings({ ...settings, notice: event.target.value })} /></label><div className="save-bar"><span>保存时服务端重新生成坐标，并核对题目签名。</span><button className="primary" disabled={state.busy} onClick={() => void saveSheet()}>确认保存答题卡</button></div></section>}
-    {mode === 'finish' && <section className="panel"><div className="between"><h2>完成组卷</h2><button onClick={() => setMode(null)}>关闭</button></div><div className="editor-grid"><label>关联教材<select value={bookId} onChange={event => void loadChapters(Number(event.target.value))}><option value="0">请选择</option>{books.map(book => <option value={Number(book.id)} key={str(book.id)}>{str(book.name)}</option>)}</select></label></div><fieldset><legend>关联章节</legend><div className="target-grid">{chapters.map(chapter => <label className="check" key={str(chapter.id)}><input type="checkbox" checked={chapterIds.includes(Number(chapter.id))} onChange={event => setChapterIds(event.target.checked ? [...chapterIds, Number(chapter.id)] : chapterIds.filter(id => id !== Number(chapter.id)))} />{str(chapter.name)}</label>)}</div></fieldset><div className="save-bar"><span>完成前会重读教材、章节和任务状态。</span><button className="primary" disabled={state.busy || !bookId || !chapterIds.length} onClick={() => void finish()}>确认完成组卷</button></div></section>}
+    {mode === 'sheet' && <section className="panel paper-sheet-editor"><div className="between"><div><h2>答题卡版面</h2><p className="muted">{areas.length} 个作答区域 · 预计 {pages} 页</p></div><button onClick={() => setMode(null)}>关闭答题卡</button></div><div className="editor-grid"><label>标题<input value={str(settings.title)} onChange={event => setSettings({ ...settings, title: event.target.value })} /></label><label>纸张<select value={str(settings.paper)} onChange={event => setSettings({ ...settings, paper: event.target.value })}><option>A4</option><option>A3</option></select></label><label>分栏<select value={str(settings.columns)} onChange={event => setSettings({ ...settings, columns: Number(event.target.value) })}><option value="2">2 栏</option><option value="3">3 栏</option></select></label><label>考号方式<select value={str(settings.identity)} onChange={event => setSettings({ ...settings, identity: event.target.value })}><option>填涂</option><option>条码+填涂</option></select></label><label>考号位数<input type="number" min="5" max="14" value={str(settings.digits)} onChange={event => setSettings({ ...settings, digits: Number(event.target.value) })} /></label><label>选择题栏数<input type="number" min="1" max="4" value={str(settings.choiceColumns)} onChange={event => setSettings({ ...settings, choiceColumns: Number(event.target.value) })} /></label><label>每组题数<input type="number" min="1" max="5" value={str(settings.choiceGroupSize)} onChange={event => setSettings({ ...settings, choiceGroupSize: Number(event.target.value) })} /></label><label className="check"><input type="checkbox" checked={settings.choiceAutoLayout === true} onChange={event => setSettings({ ...settings, choiceAutoLayout: event.target.checked })} />自动铺满</label></div><label>注意事项<textarea value={str(settings.notice)} onChange={event => setSettings({ ...settings, notice: event.target.value })} /></label><div className="save-bar"><button className="primary" disabled={state.busy} onClick={() => void saveSheet()}>保存答题卡</button></div></section>}
+    {mode === 'finish' && <section className="panel"><div className="between"><h2>完成组卷</h2><button onClick={() => setMode(null)}>关闭</button></div><div className="editor-grid"><label>关联教材<select value={bookId} onChange={event => void loadChapters(Number(event.target.value))}><option value="0">请选择</option>{books.map(book => <option value={Number(book.id)} key={str(book.id)}>{str(book.name)}</option>)}</select></label></div><fieldset><legend>关联章节</legend><div className="target-grid">{chapters.map(chapter => <label className="check" key={str(chapter.id)}><input type="checkbox" checked={chapterIds.includes(Number(chapter.id))} onChange={event => setChapterIds(event.target.checked ? [...chapterIds, Number(chapter.id)] : chapterIds.filter(id => id !== Number(chapter.id)))} />{str(chapter.name)}</label>)}</div></fieldset><div className="save-bar"><button className="primary" disabled={state.busy || !bookId || !chapterIds.length} onClick={() => void finish()}>完成组卷</button></div></section>}
   </div>;
 }
 
@@ -277,11 +277,11 @@ function MarkingTasks({ client, onExpired }: { client: Client; onExpired: () => 
     const values = responses.flatMap(row => scores[str(row.token)] ? [{ responseToken: str(row.token), values: scores[str(row.token)] }] : []);
     if (!values.length) { state.setError('请至少填写一份评分'); return; }
     if (values.some(item => item.values.length !== Math.max(1, parts) || item.values.some(value => value === ''))) { state.setError(`每份须填写 ${Math.max(1, parts)} 个得分`); return; }
-    if (!await confirmDialog(`提交 ${values.length} 份人工评分？\n题目：第 ${str(question.no)} 题 ${str(question.type)}\n提交后不会自动重放未知结果。`)) return;
+    if (!await confirmDialog(`提交 ${values.length} 份人工评分？\n题目：第 ${str(question.no)} 题 ${str(question.type)}`)) return;
     const result = await state.run(() => client.request<Row>('exam/current-exam-marking-submit', { taskToken: str(task?.token), questionToken: str(question.token), scores: values }, { confirmed: true }));
     if (result) {
       const failures = list(result.failures);
-      state.setNotice(`已保存 ${Number(result.success)} 份${failures.length ? `，失败 ${failures.length} 份：${failures.map(row => str(row.reason)).join('；')}` : '，服务端结果校验通过'}。`);
+      state.setNotice(`已保存 ${Number(result.success)} 份${failures.length ? `，失败 ${failures.length} 份：${failures.map(row => str(row.reason)).join('；')}` : ''}。`);
       setScores({}); await openQuestion(question);
     }
   };

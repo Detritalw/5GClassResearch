@@ -14,7 +14,7 @@ function toolbarBounds(slide, screen, { collapsed = false, detailsOpen = false }
   const horizontalInset = 12;
   const bottomInset = 8;
   const available = Math.max(1, area.width - horizontalInset * 2);
-  const width = Math.min(available, collapsed ? 96 : detailsOpen ? 780 : 660);
+  const width = Math.min(available, collapsed ? 96 : detailsOpen ? 780 : 690);
   const perRow = Math.max(1, Math.floor((width - 28 + 6) / 58));
   const rows = collapsed ? 1 : Math.max(1, Math.ceil(11 / perRow));
   const dockHeight = rows * 50 + (rows - 1) * 6 + 24;

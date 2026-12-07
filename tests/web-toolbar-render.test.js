@@ -93,11 +93,13 @@ test('toolbar and teacher bubbles render without raw JSON', () => {
 
     assert.match(markup.roll, /林小雨/);
     assert.match(markup.roll, /换一位/);
-    assert.match(markup.roll, /结束本轮点名/);
-    assert.match(markup.conflict, /当前正在进行/);
-    assert.match(markup.conflict, /查看当前互动/);
-    assert.match(markup.conflict, /结束当前互动/);
+    assert.match(markup.roll, /完成/);
+    assert.match(markup.roll, /roll-reveal/);
+    assert.match(markup.conflict, /发起后将自动切换/);
+    assert.match(markup.conflict, /查看当前/);
+    assert.match(markup.conflict, /开始点名/);
     assert.match(markup.race, /周子航/);
+    assert.match(markup.race, /winner-pop/);
     assert.match(markup.quick, /已作答/);
     assert.match(markup.quick, />13</);
     assert.match(markup.quick, /quick-student/);
@@ -105,6 +107,8 @@ test('toolbar and teacher bubbles render without raw JSON', () => {
     assert.doesNotMatch(markup.quick, /result_list|stu_list|answer/);
     assert.match(markup.photo, />12</);
     assert.match(markup.photo, />30%</);
+    assert.match(markup.photo, /老师批改/);
+    assert.match(markup.photo, /组长批改/);
     assert.match(markup.score, /林小雨/);
     assert.match(markup.score, /仅选在线/);
     assert.match(markup.score, /-1 分/);
@@ -113,7 +117,7 @@ test('toolbar and teacher bubbles render without raw JSON', () => {
     assert.doesNotMatch(markup.more, /下课/);
     assert.match(markup.ink, /画笔/);
     assert.match(markup.ink, /橡皮/);
-    assert.match(markup.ink, /板书只保存在本机/);
+    assert.match(markup.ink, /第 3 页 · 本机草稿/);
     assert.match(markup.end, /仅下课/);
     assert.match(markup.end, /仅退出放映/);
     assert.match(markup.end, /下课并退出放映/);

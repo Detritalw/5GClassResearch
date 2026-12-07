@@ -45,6 +45,7 @@ export type DesktopBridge = {
   onLessonChanged?: (cb: (reason: string) => void) => () => void;
   onInkState: (cb: (state: InkStateMessage) => void) => () => void;
   onInkCommand: (cb: (command: InkCommandMessage) => void) => () => void;
+  onInkStrokeStart?: (cb: () => void) => () => void;
   onToolbarCollapsed?: (cb: (collapsed: boolean) => void) => () => void;
 };
 declare global { interface Window { fivegDesktop?: DesktopBridge } }
@@ -67,7 +68,7 @@ export function CertificateTrust() {
       const result = await bridge.trustCertificate();
       if (result.status === 'cancelled') setNote('已取消管理员授权，未修改本机信任。');
       else if (result.status === 'error') setErr(result.message || '证书信任失败');
-      else setNote(result.trusted ? '已安装并确认本机信任。' : '已导入证书，但状态回读仍未确认信任。');
+      else setNote(result.trusted ? '已安装并确认本机信任。' : '已导入证书，但尚未确认本机信任。');
       setInfo(result.status === 'error' || result.status === 'cancelled' ? info : result);
     } catch (e) { setErr(describe(e)); } finally { setBusy(false); }
   };
@@ -108,11 +109,6 @@ export function DesktopSettings({ client, initial, device, onSave }: { client: C
     pickedFor.current = deviceClassId;
     if (subjects.length === 1 && !prefs.subjectId) set(p => ({ ...p, subjectId: subjects[0].id, autoStart: firstSetup ? true : p.autoStart }));
   }, [options, deviceClassId]);
-  const saveDevice = async () => {
-    setErr(''); setNote(''); setBusy(true);
-    try { onSave(await client.request<Session>('auth/device-preferences', { classId: deviceClassId }, { confirmed: true })); setNote('已保存本机教室班级。'); }
-    catch (e) { setErr(describe(e)); } finally { setBusy(false); }
-  };
   const save = async (e: FormEvent) => {
     e.preventDefault(); setErr(''); setNote(''); setBusy(true);
     const classId = deviceClassId || prefs.classId;
@@ -120,43 +116,50 @@ export function DesktopSettings({ client, initial, device, onSave }: { client: C
     try {
       if (deviceClassId !== (device?.classId || 0)) await client.request<Session>('auth/device-preferences', { classId: deviceClassId }, { confirmed: true });
       onSave(await client.request<Session>('auth/preferences', { ...prefs, classId }));
-      setNote(prefs.autoStart ? '已保存：下次登录会自动开课（优先恢复进行中的课堂）。' : '已保存开课设置。');
+      setNote(prefs.autoStart ? '已保存设置：下次登录会自动开课。' : '已保存设置。');
     } catch (e) { setErr(describe(e)); } finally { setBusy(false); }
   };
-  return <section className="panel settings-panel"><h2>大屏与开课设置</h2>
-    <div className="settings-grid">
-      <div className="subpanel"><h3>本机教室班级</h3><details className="hint"><summary>说明</summary><p>这台教室电脑所属的班级。保存在本机（DPAPI 加密），所有在本机登录的老师默认使用该班级；学科跟随老师账号。</p></details>
-        <div className="form-row"><label>本机班级<select value={deviceClassId} onChange={e => { const next = Number(e.target.value); setDeviceClassId(next); if (!next) return; set(p => ({ ...p, classId: next, subjectId: options.some(o => o.classId === next && o.subjectId === p.subjectId) ? p.subjectId : 0 })); }}><option value={0}>未设置（按账号选择）</option>{classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><button disabled={busy} onClick={() => void saveDevice()}>保存本机班级</button></div>
+  return <section className="panel settings-panel"><h2><Icon name="settings" />大屏与开课设置</h2>
+    <form className="settings-grid" onSubmit={save}>
+      <div className="subpanel stack"><h3>教室默认班级</h3>
+        <p className="muted small">固定这台教室电脑的默认班级，所有在本机登录的老师默认使用该班级。</p>
+        <label>本机班级<select value={deviceClassId} onChange={e => { const next = Number(e.target.value); setDeviceClassId(next); if (!next) return; set(p => ({ ...p, classId: next, subjectId: options.some(o => o.classId === next && o.subjectId === p.subjectId) ? p.subjectId : 0 })); }}><option value={0}>未设置（按账号选择）</option>{classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
       </div>
-      <form className="subpanel stack" onSubmit={save}><h3>本账号开课设置</h3>
+      <div className="subpanel stack"><h3>本账号开课设置</h3>
         {deviceClassId === 0 && <label>默认班级<select value={prefs.classId} onChange={e => { const classId = Number(e.target.value); set(p => ({ ...p, classId, subjectId: options.some(o => o.classId === classId && o.subjectId === p.subjectId) ? p.subjectId : 0 })); }}><option value={0}>请选择班级</option>{classes.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
         <label>默认学科<select value={prefs.subjectId} onChange={e => set(p => ({ ...p, subjectId: Number(e.target.value) }))}><option value={0}>请选择学科</option>{subjects.map(subject => <option key={subject.id} value={subject.id}>{subject.name}</option>)}</select></label>
         <label className="check"><input type="checkbox" checked={prefs.autoStart} onChange={e => set(p => ({ ...p, autoStart: e.target.checked }))} />登录后自动开课</label>
         <label>默认放映方式<select value={prefs.office} onChange={e => set(p => ({ ...p, office: e.target.value as DesktopPrefs['office'] }))}><option value="system">跟随 Windows 系统默认</option><option value="powerpoint">Microsoft PowerPoint</option><option value="wps">WPS 演示</option><option value="internal">应用内放映</option></select></label>
-        <div className="actions"><button className="primary" disabled={busy}>保存开课设置</button></div></form>
-    </div>
+        <div className="actions"><button className="primary" type="submit" disabled={busy}><Icon name="save" size={16} />保存设置</button></div>
+      </div>
+    </form>
     {err && <p role="alert" className="message error">{err}</p>}{note && <p role="status" className="message">{note}</p>}<CertificateTrust /></section>;
 }
 
 export function useDesktopCourseware() {
   const [progress, setProgress] = useState<Download | null>(null), [deck, setDeck] = useState<LocalDeck | null>(null);
+  const lastTarget = useRef<{ handout: number; key: number } | null>(null);
   const bridge = window.fivegDesktop;
   useEffect(() => bridge?.onProgress(setProgress), [bridge]);
   const open = async (handout: number, key: number) => {
     if (!bridge) return;
+    lastTarget.current = { handout, key };
     try { const r = await bridge.saveCourseware({ handout, key }); if (r.bytes && r.name) setDeck({bytes:r.bytes,name:r.name,key:r.key,handout:r.handout,materialId:r.materialId,lessonId:r.lessonId}); }
     catch (e) { setProgress({ stage:'error',message:describe(e) }); }
+  };
+  const retry = () => {
+    if (lastTarget.current) void open(lastTarget.current.handout, lastTarget.current.key);
   };
   const internal = async () => {
     if (!bridge) return;
     setProgress({stage:'converting',message:'正在准备应用内放映…'});
     try { const result = await bridge.openInternal(); setDeck(result); } catch (e) { setProgress({stage:'ready',message:describe(e)}); }
   };
-  return { bridge, progress, deck, close:() => setDeck(null), dismiss: () => setProgress(null), open, internal };
+  return { bridge, progress, deck, close:() => setDeck(null), dismiss: () => setProgress(null), open, retry, internal };
 }
-export function DownloadProgress({ progress, onCancel, onInternal, onDismiss }: { progress: Download; onCancel: () => void; onInternal: () => void; onDismiss?: () => void }) {
+export function DownloadProgress({ progress, onCancel, onInternal, onDismiss, onRetry }: { progress: Download; onCancel: () => void; onInternal: () => void; onDismiss?: () => void; onRetry?: () => void }) {
   const { stage, received = 0, total = 0 } = progress;
-  return <div className="message" role="status"><strong>{progress.name || '课件'}</strong>{stage === 'downloading' ? <div className="actions">{total ? <progress max={total} value={received} /> : <progress />}<span>{total ? Math.round(received * 100 / total) + '% · ' : ''}{(received/1048576).toFixed(1)} MB</span><button onClick={onCancel}>取消下载</button></div> : <p>{progress.message || (stage === 'downloaded' ? '下载完成，正在打开…' : '')}</p>}<div className="actions">{['office','ready'].includes(stage) && <button onClick={onInternal}>改用应用内放映</button>}{onDismiss && ['error', 'ready'].includes(stage) && <button className="quiet" onClick={onDismiss}>关闭</button>}</div></div>;
+  return <div className="message" role="status"><strong>{progress.name || '课件'}</strong>{stage === 'downloading' ? <div className="actions">{total ? <progress max={total} value={received} /> : <progress />}<span>{total ? Math.round(received * 100 / total) + '% · ' : ''}{(received/1048576).toFixed(1)} MB</span><button onClick={onCancel}>取消下载</button></div> : <p>{progress.message || (stage === 'downloaded' ? '下载完成，正在打开…' : '')}</p>}<div className="actions">{stage === 'error' && onRetry && <button className="primary" onClick={onRetry}><Icon name="sync" size={16} />重试</button>}{['office','ready'].includes(stage) && <button onClick={onInternal}>改用应用内放映</button>}{onDismiss && ['error', 'ready'].includes(stage) && <button className="quiet" onClick={onDismiss}>关闭</button>}</div></div>;
 }
 
 export function LocalSlides({ deck, close, client, materialKey, writable = false, renderToolbar }: { deck: LocalDeck; close: () => void; client?: Client; materialKey?: number; writable?: boolean; renderToolbar: (ink: LocalInkState, captureSlide: () => Promise<File | null>) => React.ReactNode }) {
@@ -226,6 +229,7 @@ export function LocalSlides({ deck, close, client, materialKey, writable = false
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (document.querySelector('.dialog-layer')) return;
+        if (inkActive) { setInkActive(false); return; }
         close();
       }
       if (isEditingTarget(e.target, e.isComposing)) return;
@@ -235,6 +239,8 @@ export function LocalSlides({ deck, close, client, materialKey, writable = false
         return;
       }
       if ((e.target as HTMLElement)?.closest('input,select,textarea,button')) return;
+      if (e.key.toLowerCase() === 'b' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); setInkErasing(false); setInkActive(true); return; }
+      if (e.key.toLowerCase() === 'e' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); setInkErasing(true); setInkActive(true); return; }
       if (['ArrowRight','PageDown',' '].includes(e.key)) { e.preventDefault(); setPage(p => Math.min(total || 1,p+1)); }
       if (['ArrowLeft','PageUp'].includes(e.key)) { e.preventDefault(); setPage(p => Math.max(1,p-1)); }
     };
@@ -250,13 +256,13 @@ export function LocalSlides({ deck, close, client, materialKey, writable = false
   });
   return <section className="local-stage" aria-label="应用内放映">
     <div className="local-head">
-      <strong>{deck.name}</strong>
+      <strong title={deck.name}>{deck.name}</strong>
       <div className="local-controls">
-        <button className="local-btn" disabled={page<=1} onClick={() => setPage(p=>p-1)} aria-label="上一页"><Icon name="left" size={20} /></button>
+        <button className="local-btn" disabled={page<=1} onClick={() => setPage(p=>p-1)} aria-label="上一页" title="上一页 (←)"><Icon name="left" size={20} /></button>
         <span className="local-page">{page} / {total || '…'}</span>
-        <button className="local-btn" disabled={page>=total} onClick={() => setPage(p=>p+1)} aria-label="下一页"><Icon name="right" size={20} /></button>
-        <button className="local-btn" onClick={() => void window.fivegDesktop?.toggleFullscreen()} aria-label="切换全屏"><Icon name="fullscreen" size={20} /></button>
-        <button className="local-btn" onClick={close} aria-label="退出放映"><Icon name="close" size={20} /></button>
+        <button className="local-btn" disabled={page>=total} onClick={() => setPage(p=>p+1)} aria-label="下一页" title="下一页 (→)"><Icon name="right" size={20} /></button>
+        <button className="local-btn" onClick={() => void window.fivegDesktop?.toggleFullscreen()} aria-label="切换全屏" title="切换全屏"><Icon name="fullscreen" size={20} /></button>
+        <button className="local-btn" onClick={close} aria-label="退出放映" title="退出放映 (Esc)"><Icon name="close" size={20} /></button>
       </div>
     </div>
     <div ref={frame} className="slide-canvas">{err ? <p role="alert">{err}</p> : <>

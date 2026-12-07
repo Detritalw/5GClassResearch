@@ -37,5 +37,6 @@ contextBridge.exposeInMainWorld('fivegDesktop', {
   onLessonChanged: callback => { const listen = (_event, reason) => callback(reason); ipcRenderer.on('classroom:changed', listen); return () => ipcRenderer.removeListener('classroom:changed', listen); },
   onInkState: callback => { const listen = (_event, state) => callback(state); ipcRenderer.on('ink:state', listen); return () => ipcRenderer.removeListener('ink:state', listen); },
   onInkCommand: callback => { const listen = (_event, command) => callback(command); ipcRenderer.on('ink:command', listen); return () => ipcRenderer.removeListener('ink:command', listen); },
+  onInkStrokeStart: callback => { const listen = () => callback(); ipcRenderer.on('ink:stroke-start', listen); return () => ipcRenderer.removeListener('ink:stroke-start', listen); },
   onToolbarCollapsed: callback => { const listen = (_event, value) => callback(Boolean(value)); ipcRenderer.on('toolbar:collapsed', listen); return () => ipcRenderer.removeListener('toolbar:collapsed', listen); },
 });

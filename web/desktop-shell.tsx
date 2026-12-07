@@ -91,21 +91,32 @@ export function DesktopShell({ session, page, onPage, onAdd, onAuth, children }:
             <button className="bs-menu-item" onClick={() => { setMenu(false); onAdd(); }}><Icon name="personAdd" />添加账号</button>
             <div className="bs-menu-group"><small>外观</small><AppearanceControls /></div>
             <button className="bs-menu-item" onClick={() => { setMenu(false); void onAuth('leave', {}); }}><Icon name="signout" />退出登录</button>
-            <button className="bs-menu-item danger" onClick={() => { void confirmDialog('注销服务端会话会让同一账号在其他设备（含教师 APP）上也需要重新登录，继续？').then(ok => { if (ok) { setMenu(false); void onAuth('leave', { remote: true }, true); } }); }}><Icon name="power" />注销服务端会话</button>
+            <button className="bs-menu-item danger" onClick={() => { void confirmDialog('注销后其他设备（含教师 APP）需要重新登录，继续？').then(ok => { if (ok) { setMenu(false); void onAuth('leave', { remote: true }, true); } }); }}><Icon name="power" />退出所有设备</button>
           </div>
         </>}
       </div>
     </header>
-    {section && <div className="bs-crumb"><button className="quiet" onClick={() => onPage('manage')}><Icon name="back" />教学管理</button><span>/</span><strong>{section.name}</strong></div>}
+    {section && <div className="bs-crumb"><button className="quiet" onClick={() => onPage('manage')}><Icon name="back" />返回教学管理</button></div>}
     <main className="bs-body">{children}</main>
   </div>;
 }
 
+const sectionGroups = [
+  { title: '课堂与学生', keys: ['score', 'roster', 'evaluation', 'recorded'] },
+  { title: '备课与作业', keys: ['resources', 'exams', 'push', 'ai'] },
+  { title: '分析与设置', keys: ['analysis', 'notices', 'settings'] },
+];
+
 export function ManageLauncher({ onOpen }: { onOpen: (key: string) => void }) {
-  return <section className="bs-launcher" aria-label="教学管理">
-    {desktopSections.map(s => <button key={s.key} className="bs-launch" onClick={() => onOpen(s.key)}>
-      <span className="bs-launch-icon"><Icon name={s.icon} size={24} /></span>
-      <strong>{s.name}</strong>
-    </button>)}
+  return <section className="bs-launch-groups" aria-label="教学管理">
+    {sectionGroups.map(group => <div key={group.title} className="bs-launch-group">
+      <h2 className="bs-launch-group-title">{group.title}</h2>
+      <div className="bs-launcher">
+        {group.keys.map(key => desktopSections.find(s => s.key === key)).filter((s): s is Section => Boolean(s)).map(s => <button key={s.key} className="bs-launch" onClick={() => onOpen(s.key)}>
+          <span className="bs-launch-icon"><Icon name={s.icon} size={24} /></span>
+          <strong>{s.name}</strong>
+        </button>)}
+      </div>
+    </div>)}
   </section>;
 }

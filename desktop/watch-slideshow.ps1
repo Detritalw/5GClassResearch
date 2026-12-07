@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
 using System.Text;
@@ -51,6 +51,13 @@ function Get-SlidePage([string]$app) {
       }
     } catch {}
     try {
+      $activePres = $office.ActivePresentation
+      if ($activePres -and $activePres.SlideShowWindow) {
+        $position = [int]$activePres.SlideShowWindow.View.CurrentShowPosition
+        if ($position -gt 0) { return $position }
+      }
+    } catch {}
+    try {
       $presentations = $office.Presentations
       if ($presentations -and $presentations.Count -gt 0 -and $presentations.Item(1).SlideShowWindow) {
         $position = [int]$presentations.Item(1).SlideShowWindow.View.CurrentShowPosition
@@ -92,8 +99,8 @@ while ($owner -eq [IntPtr]::Zero -or [ClassroomWindows]::IsWindow($owner)) {
     $best = @{ active=$true; x=$r.L; y=$r.T; width=$r.R-$r.L; height=$r.B-$r.T; handle=$hwnd.ToInt64(); app=$app }
     if ($hwnd -eq $foreground) { break }
   }
-  if (!$best) { $best = @{ active=$false } } elseif ($best.active) { $best.page = Get-SlidePage }
+  if (!$best) { $best = @{ active=$false } } elseif ($best.active) { $best.page = Get-SlidePage $best.app }
   $next = ConvertTo-Json -Compress -InputObject $best
   if ($next -ne $last) { [Console]::WriteLine($next); $last=$next }
-  Start-Sleep -Milliseconds 600
+  Start-Sleep -Milliseconds $(if ($best.active) { 250 } else { 600 })
 }

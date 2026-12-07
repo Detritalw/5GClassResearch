@@ -57,3 +57,14 @@ test('annotation overlay covers the slide rectangle in DIP coordinates', () => {
   const native = inkBounds({ active:true, x:0, y:0, width:1920, height:1080 }, screenAt(1920,1080));
   assert.deepEqual(native, { x:0, y:0, width:1920, height:1080 });
 });
+
+test('PPT slideshow watcher passes app name to Get-SlidePage and main.js syncs ink:state to overlay', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const watcher = fs.readFileSync(path.join(__dirname, '../desktop/watch-slideshow.ps1'), 'utf8');
+  assert.match(watcher, /Get-SlidePage\s+\$best\.app/);
+  const main = fs.readFileSync(path.join(__dirname, '../desktop/main.js'), 'utf8');
+  assert.match(main, /overlay\.webContents\.send\('ink:state'/);
+  const liquid = fs.readFileSync(path.join(__dirname, '../web/liquid.ts'), 'utf8');
+  assert.match(liquid, /\.toolbar-actions/);
+});

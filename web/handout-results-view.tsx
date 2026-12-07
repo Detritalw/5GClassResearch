@@ -108,7 +108,7 @@ export function HandoutResults({ client, handout, onClose, onExpired }: { client
     else if (table) download(base + '-' + (tabs.find(([key]) => key === view)?.[1] || '统计') + '.csv', toCsv(['项目', ...table.columns], table.rows.map(row => [row.label, ...row.cells])));
   };
   return <section className="panel handout-results">
-    <div className="between"><div><h2>讲义结果 · {field(handout, 'name') || handoutId}</h2><p className="muted">按班级、课次、学生、题目、知识点和得分率逐层查看；导出与打印在浏览器本地生成，不经过服务器导出接口。</p></div><button className="no-print" onClick={onClose}>关闭结果</button></div>
+    <div className="between"><div><h2>讲义结果 · {field(handout, 'name') || handoutId}</h2><p className="muted">按班级、课次、学生、题目、知识点和得分率逐层查看</p></div><button className="no-print" onClick={onClose}>关闭结果</button></div>
     <div className="form-row no-print"><label>班级<select value={classId} disabled={busy || !classes.length} onChange={event => { const next = Number(event.target.value); setClassId(next); void loadLessons(next); }}>{classes.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
       <label>课次<select value={lessonId} disabled={busy || lessons.length < 2} onChange={event => { const next = Number(event.target.value); setLessonId(next); void loadStudents(classId, next); }}>{lessons.map(row => <option key={str(row.lesson_id)} value={Number(row.lesson_id)}>{str(row.title) || '课次 ' + str(row.lesson_id)}</option>)}</select></label>
       <button disabled={busy || !classId} onClick={() => void loadStudents(classId, lessonId)}>刷新</button>

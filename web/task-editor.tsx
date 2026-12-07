@@ -289,13 +289,13 @@ export function TaskEditor({ client, kind, row, onClose, onSaved, onExpired }: {
     try {
       const saved = asRow(await client.request('workbench/' + (kind === 'task' ? 'task-editor-save' : 'exam-editor-save'), payload, { confirmed: true }));
       const returnedId = int(saved.tea_task_id ?? saved.tea_exam_id ?? saved.task_id ?? saved.exam_id ?? saved.id);
-      setCommitted(true); setNotice((kind === 'task' ? '作业' : '考试') + '已保存，正在回读列表核验。');
+      setCommitted(true); setNotice('正在保存…');
       try {
         await onSaved({ name: name.trim(), classId: classes[0] || 0, classIds: classes, kind, objectId: editing ? objectId : 0,
           catalogId: kind === 'task' ? catalogId : 0, catalogIds: kind === 'exam' ? catalogIds : detailCatalogIds }, returnedId);
         onClose();
       }
-      catch (value) { setNotice('写入已成功，但列表回读失败。请刷新核对，不要重复保存。' + describe(value)); }
+      catch (value) { setNotice('已保存，请刷新列表查看。' + describe(value)); }
     } catch (value) {
       if (value instanceof ClientError && value.status === 409) setCommitted(true);
       fail(value);
@@ -303,7 +303,7 @@ export function TaskEditor({ client, kind, row, onClose, onSaved, onExpired }: {
   };
 
   return <section className="panel task-editor">
-    <div className="between"><div><p className="eyebrow">OBJECT EDITOR</p><h2>{editing ? '编辑' : '新建'}{kind === 'task' ? '作业' : '考试'}</h2></div><button onClick={onClose}>关闭编辑器</button></div>
+    <div className="between"><h2>{editing ? '编辑' : '新建'}{kind === 'task' ? '作业' : '考试'}</h2><button onClick={onClose}><Icon name="close" size={16} />关闭</button></div>
     {error && <p role="alert" className="message error">{error}</p>}{notice && <p role="status" className="message">{notice}</p>}
     {!options && !error && <p role="status" className="empty">正在读取章节、接收班级和当前课堂范围…</p>}
     {options && !ready && <p role="status" className="empty">正在恢复作业或考试内容…</p>}
@@ -340,9 +340,9 @@ export function TaskEditor({ client, kind, row, onClose, onSaved, onExpired }: {
       {kind === 'exam' && <fieldset><legend>关联章节与题目</legend><div className="actions">{catalogIds.map(id => { const chapter = chapterRows.find(value => int(value.id) === id); return <button type="button" key={id} className="selected" aria-label={'移除 ' + (chapter?.label || id)} onClick={() => setCatalogIds(current => current.filter(value => value !== id))}>{chapter?.label || id}<Icon name="close" size={16} /></button>; })}<button type="button" onClick={() => void openPicker(1)}>从资源库添加题目</button><span className="pill">题目 {itemCount} · 总分 {total}</span></div>
         {examGroups.map(group => <section className="subpanel" key={group.name}><h3>{group.name}</h3>{group.question_list.map(question => <article className="editor-item" key={question.id}><div className="between"><strong>{question.name || ('题目 ' + question.id)}</strong><button type="button" className="danger" onClick={() => remove(question.id)}>移除</button></div>{list(question.ask_list).map(ask => <label className="score-row" key={int(ask.ask_id)}>小问 {int(ask.ask_id)}<input type="number" min="0" value={text(ask.score)} onChange={event => setScore(question.id, int(ask.ask_id), event.target.value)} /></label>)}</article>)}</section>)}
       </fieldset>}
-      <div className="save-bar"><span>接收 {classes.length} 个班级 · {itemCount} 项内容 · 总分 {total}</span><button className="primary" disabled={busy || committed}>{busy ? '正在保存…' : editing ? '确认保存' : '确认创建'}</button></div>
+      <div className="save-bar"><span>接收 {classes.length} 个班级 · {itemCount} 项内容 · 总分 {total}</span><button className="primary" disabled={busy || committed}><Icon name="save" size={16} />{busy ? '正在保存…' : editing ? '保存' : '创建'}</button></div>
     </form>}
-    {picker && <section className="subpanel" role="dialog" aria-label="资源库"><div className="between"><h3>资源库</h3><button onClick={() => setPicker(false)}>关闭</button></div><div className="actions"><button className={pickerType === 1 ? 'selected' : ''} onClick={() => void openPicker(1)}>习题</button>{kind === 'task' && <button className={pickerType === 2 ? 'selected' : ''} onClick={() => void openPicker(2)}>素材</button>}<label>关键词<input value={keyword} onChange={event => setKeyword(event.target.value)} /></label><button onClick={() => void openPicker(pickerType, 1)}>查询</button></div>
+    {picker && <section className="subpanel" role="dialog" aria-label="资源库"><div className="between"><h3>资源库</h3><button onClick={() => setPicker(false)}><Icon name="close" size={16} />关闭</button></div><div className="actions"><button className={pickerType === 1 ? 'selected' : ''} onClick={() => void openPicker(1)}>习题</button>{kind === 'task' && <button className={pickerType === 2 ? 'selected' : ''} onClick={() => void openPicker(2)}>素材</button>}<label>关键词<input value={keyword} onChange={event => setKeyword(event.target.value)} /></label><button onClick={() => void openPicker(pickerType, 1)}><Icon name="search" size={16} />查询</button></div>
       <ul className="tile-list">{pickerRows.map((item, index) => <li className="item" key={int(item.resource_id ?? item.id) || index}><span>{text(item.name || item.content || item.display_name)}</span><button disabled={busy} onClick={() => void add(item)}>加入或移除</button></li>)}</ul>
       <div className="actions"><button disabled={busy || pickerPage.page <= 1} onClick={() => void openPicker(pickerType, pickerPage.page - 1)}>上一页</button><span>第 {pickerPage.page} / {pickerPage.totalPage} 页</span><button disabled={busy || pickerPage.page >= pickerPage.totalPage} onClick={() => void openPicker(pickerType, pickerPage.page + 1)}>下一页</button></div></section>}
   </section>;

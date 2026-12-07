@@ -188,13 +188,13 @@ function scanGlass(): void {
 function rebuildLenses(): void { lenses.forEach((_, el) => { const l = lenses.get(el); if (l) l.key = ''; updateLens(el); }); }
 
 /* ============================ 水滴指示器 ============================ */
-const IND_CONTAINERS = '.sidebar nav, .tabs';
+const IND_CONTAINERS = '.sidebar nav, .tabs, .toolbar-actions, .ink-modes, .bubble-choice, .seg';
 const last = new WeakMap<Element, { x: number; y: number }>();
 const timers = new WeakMap<Element, { move?: number; bloom?: number }>();
 function syncIndicator(box: Element): void {
   let ind = box.querySelector(':scope > .indicator') as HTMLElement | null;
   if (!ind) { ind = document.createElement('span'); ind.className = 'indicator'; ind.setAttribute('aria-hidden', 'true'); box.prepend(ind); }
-  const sel = box.querySelector(':scope > button.current, :scope > button.selected') as HTMLElement | null;
+  const sel = box.querySelector(':scope > button.current, :scope > button.selected, :scope > button.on') as HTMLElement | null;
   if (!sel || !sel.offsetWidth) { ind.style.setProperty('--ind-o', '0'); return; }
   ind.style.setProperty('--ind-x', sel.offsetLeft + 'px');
   ind.style.setProperty('--ind-y', sel.offsetTop + 'px');
@@ -225,7 +225,7 @@ function watchIndicator(box: Element): void {
   mo.observe(box, { attributes: true, attributeFilter: ['style'], childList: true, subtree: true, characterData: true });
   // 子按钮 class 变化（选中切换）也要重算几何
   const mo2 = new MutationObserver(() => syncIndicator(box));
-  box.querySelectorAll(':scope > button').forEach(b => mo2.observe(b, { attributes: true, attributeFilter: ['class'] }));
+  mo2.observe(box, { attributes: true, attributeFilter: ['class'], subtree: true });
   indicatorObservers.push(mo, mo2);
   resizeObserver?.observe(box);
 }
@@ -316,7 +316,7 @@ function wireDrag(): void {
     swallowClick = true;
     setTimeout(() => {
       swallowClick = false;
-      if (!target.matches('.selected, .current')) target.click();
+      if (!target.matches('.selected, .current, .on')) target.click();
       syncAllIndicators();
     });
   };

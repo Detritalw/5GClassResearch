@@ -81,10 +81,17 @@ function external(raw) {
   try { const url = new URL(raw); if (['https:','http:'].includes(url.protocol) && url.origin !== origin && !url.username && !url.password) void shell.openExternal(url.href).catch(() => {}); } catch {}
 }
 const inkState = () => ({ ...inkPage.state(), active: inkOn, key: latest?.key ?? null, handout: latest?.handout ?? null, materialId: latest?.materialId ?? null, lessonId: latest?.lessonId ?? null, ...inkSettings });
+function raiseToolbarAndNav() {
+  for (const win of [navLeft, navRight]) {
+    if (win && !win.isDestroyed() && win.isVisible()) win.moveTop();
+  }
+  if (overlay && !overlay.isDestroyed() && overlay.isVisible()) overlay.moveTop();
+}
 function sendInkState() {
-  if (overlay && !overlay.isDestroyed()) overlay.webContents.send('ink:state', inkState());
+  const state = inkState();
+  if (overlay && !overlay.isDestroyed()) overlay.webContents.send('ink:state', state);
   if (!ink || ink.isDestroyed()) return;
-  ink.webContents.send('ink:state', inkState());
+  ink.webContents.send('ink:state', state);
   if (inkOn) ink.setIgnoreMouseEvents(false);
   else ink.setIgnoreMouseEvents(true, { forward: true });
 }
@@ -101,13 +108,15 @@ function ensureInk() {
   ink.setIgnoreMouseEvents(true, { forward: true });
   ink.webContents.once('did-finish-load', () => {
     sendInkState();
-    if (inkOn && slide) {
+    if (slide) {
       const bounds = inkWindowBounds(slide);
       if (bounds) ink.setBounds(bounds);
       ink.setAlwaysOnTop(true, 'screen-saver');
-      ink.showInactive();
-      ink.setIgnoreMouseEvents(false);
-      overlay?.moveTop();
+      if (inkOn) {
+        ink.showInactive();
+        ink.setIgnoreMouseEvents(false);
+      }
+      raiseToolbarAndNav();
     }
   });
   ink.on('closed', () => { ink = null; });
@@ -340,7 +349,7 @@ app.whenReady().then(async () => {
     requireTrusted(_event);
     if (_event.sender !== overlay?.webContents || !slide) throw new Error('请在放映浮条中切换批注');
     inkOn = active === true;
-    if (inkOn) { showInk(slide); overlay?.moveTop(); }
+    if (inkOn) { showInk(slide); raiseToolbarAndNav(); }
     sendInkState();
   });
   ipcMain.handle('ink:config',(_event,config) => {
@@ -361,7 +370,8 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('ink:raise',event => {
     if (event.sender !== ink?.webContents) throw new Error('当前窗口不能调整浮条层级');
-    overlay?.moveTop();
+    if (overlay && !overlay.isDestroyed()) overlay.webContents.send('ink:stroke-start');
+    raiseToolbarAndNav();
   });
   ipcMain.handle('ink:command',(_event,command) => {
     requireTrusted(_event);

@@ -25,6 +25,7 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
   latest.current = { pages, page, color, width, erasing };
   const working = useRef<InkPages | null>(null);
   const lastPoint = useRef<InkPoint | null>(null);
+  const lastMid = useRef<InkPoint | null>(null);
   const surface = useRef<{ ctx: CanvasRenderingContext2D; rect: DOMRect } | null>(null);
 
   const redraw = () => {
@@ -58,7 +59,18 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
       context.strokeStyle = stroke.color;
       context.lineWidth = stroke.width;
       context.moveTo(first.x * rect.width, first.y * rect.height);
-      for (const point of rest) context.lineTo(point.x * rect.width, point.y * rect.height);
+      if (rest.length === 1) {
+        context.lineTo(rest[0].x * rect.width, rest[0].y * rect.height);
+      } else {
+        for (let i = 0; i < rest.length - 1; i++) {
+          const curr = rest[i], next = rest[i + 1];
+          const midX = ((curr.x + next.x) * 0.5) * rect.width;
+          const midY = ((curr.y + next.y) * 0.5) * rect.height;
+          context.quadraticCurveTo(curr.x * rect.width, curr.y * rect.height, midX, midY);
+        }
+        const tail = rest[rest.length - 1];
+        context.lineTo(tail.x * rect.width, tail.y * rect.height);
+      }
       context.stroke();
     }
   };
@@ -97,7 +109,7 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
     return { ctx: context, rect };
   };
 
-  const segment = (from: InkPoint, to: InkPoint, stroke: InkStroke) => {
+  const curve = (fromMid: InkPoint, control: InkPoint, toMid: InkPoint, stroke: InkStroke) => {
     const state = surface.current;
     if (!state) return;
     state.ctx.beginPath();
@@ -105,8 +117,8 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
     state.ctx.lineJoin = 'round';
     state.ctx.strokeStyle = stroke.color;
     state.ctx.lineWidth = stroke.width;
-    state.ctx.moveTo(from.x * state.rect.width, from.y * state.rect.height);
-    state.ctx.lineTo(to.x * state.rect.width, to.y * state.rect.height);
+    state.ctx.moveTo(fromMid.x * state.rect.width, fromMid.y * state.rect.height);
+    state.ctx.quadraticCurveTo(control.x * state.rect.width, control.y * state.rect.height, toMid.x * state.rect.width, toMid.y * state.rect.height);
     state.ctx.stroke();
   };
 
@@ -147,6 +159,7 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
     drawingPage.current = null;
     pointer.current = null;
     lastPoint.current = null;
+    lastMid.current = null;
     surface.current = null;
     working.current = null;
     if (next) setPages(next);
@@ -180,6 +193,7 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
     };
     drawing.current = stroke.id;
     lastPoint.current = point;
+    lastMid.current = point;
     working.current = setPageStrokes(state.pages, state.page, [...pageStrokes(state.pages, state.page), stroke]);
     dot(point, stroke);
   };
@@ -195,9 +209,12 @@ export function InkCanvas({ page, pages, setPages, active, color, width, erasing
     if (!stroke || !shouldAppend(stroke, point)) return;
     event.preventDefault();
     const previous = lastPoint.current || stroke.points[stroke.points.length - 1];
+    const prevMid = lastMid.current || previous;
+    const nextMid = { x: (previous.x + point.x) * 0.5, y: (previous.y + point.y) * 0.5 };
     stroke.points.push(point);
     lastPoint.current = point;
-    segment(previous, point, stroke);
+    lastMid.current = nextMid;
+    curve(prevMid, previous, nextMid, stroke);
   };
 
   const up = (event: ReactPointerEvent<HTMLCanvasElement>) => {

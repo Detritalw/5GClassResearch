@@ -11,6 +11,8 @@ type Tab = 'create' | 'records';
 
 const FAMILIES: [string, string][] = [['all', '全部来源'], ['101', '作业'], ['201', '考试'], ['301', '智能'], ['701', '讲义']];
 const VERDICT: [number, string][] = [[1, '答对'], [2, '答错'], [3, '半对']];
+const RESULT_LABEL: Record<number, string> = { 1: '答对', 2: '答错', 3: '半对' };
+const GRADE_STATUS_LABEL: Record<number, string> = { 0: '未批改', 1: '已批改' };
 const dateString = (days: number) => { const date = new Date(Date.now() - days * 86400000); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; };
 const show = (value: unknown) => value === null || value === undefined || value === '' ? '--' : str(value);
 const hasScore = (value: unknown) => value !== '' && value !== null && value !== undefined;
@@ -88,7 +90,7 @@ export function PushPanel({ client, initialTab, onExpired }: { client: Client; i
     const bookName = options?.books.find(book => book.id === bookId)?.name || bookId;
     const result = await request<{ submitted: boolean; readback: boolean; message: string }>('push-create', { bookId, gradeId, knowledgeIds: leaves.map(item => item.id), classIds: pickedClasses.map(cls => cls.id) }, `确认立即推送《${bookName}》${leaves.length} 个知识点给 ${pickedClasses.map(cls => cls.name).join('、')}？`);
     if (!result) return;
-    setNotice(result.message || '推送已提交，并在推送记录中回读到新记录。');
+    setNotice(result.message || '推送已发送。');
     setTab('records');
     await loadHistory(1);
   };
@@ -144,13 +146,13 @@ export function PushPanel({ client, initialTab, onExpired }: { client: Client; i
     const label = verdict === 3 ? `半对 ${score}${Number(grade.askScore) ? ' 分' : '%'}` : VERDICT.find(([value]) => value === verdict)?.[1];
     const result = await request<{ saved: boolean; readback: boolean; message: string }>('push-grade', { questionToken: grade.questionToken, studentId: target.id, result: verdict, score }, `确认把「${target.name}」第 ${show(grade.no)} 题判为${label}？`);
     if (!result) return;
-    setNotice(result.message || '批改已保存并回读。');
+    setNotice(result.message || '批改已保存。');
     if (current) await openQuestion(current);
   };
   const act = async (endpoint: 'push-remind' | 'push-delete', target: PushRow) => {
     const result = await request<Row>(endpoint, { ...scope, id: target.id }, endpoint === 'push-remind' ? `确认向「${target.name}」未交学生发送催交提醒？` : `确认删除推送「${target.name}」？删除后学生将无法查看本次推送。`);
     if (!result) return;
-    setNotice(str(result.message) || (endpoint === 'push-remind' ? '催交提醒已提交。' : '推送已删除并回读。'));
+    setNotice(str(result.message) || (endpoint === 'push-remind' ? '催交提醒已发送。' : '推送已删除。'));
     await loadHistory(pageNo);
   };
   const visible = family === 'all' ? rows : rows.filter(item => familyOf(item.pushType) === Number(family));
@@ -190,7 +192,7 @@ export function PushPanel({ client, initialTab, onExpired }: { client: Client; i
       {student && <div className="subpanel"><h3>{student.name} · 作答明细</h3>{student.questions.length ? student.questions.map((question, index) => <article className="subpanel" key={index}>
         <h3>第 {show(question.no)} 题 · {str(question.type)}</h3><p>{str(question.stem) || '（无题干文本）'}</p>
         {list(question.options).length > 0 && <ul className="tile-list">{list(question.options).map((option, optionIndex) => <li className="item" key={optionIndex}><span>{str(option.label)}. {str(option.content)}</span>{option.right === true && <span className="pill">正确答案</span>}</li>)}</ul>}
-        {list(question.asks).map((ask, askIndex) => <div key={askIndex}><p>小问 {show(ask.no)}：{str(ask.content) || '--'}</p><p>作答：{str(ask.answer) || '--'}{Number(ask.images) > 0 ? `（图片作答 ${str(ask.images)} 张，未预览）` : ''}</p><p>参考答案：{str(ask.rightAnswer) || '--'}</p><p className="muted">判分 result={show(ask.result)} · 批改状态={show(ask.status)} · 得分率 {show(ask.rate)}</p>{str(ask.parse) && <p className="muted">解析：{str(ask.parse)}</p>}</div>)}
+        {list(question.asks).map((ask, askIndex) => <div key={askIndex}><p>小问 {show(ask.no)}：{str(ask.content) || '--'}</p><p>作答：{str(ask.answer) || '--'}{Number(ask.images) > 0 ? `（图片作答 ${str(ask.images)} 张）` : ''}</p><p>参考答案：{str(ask.rightAnswer) || '--'}</p><p className="muted">判分：{RESULT_LABEL[Number(ask.result)] || '未判分'} · {GRADE_STATUS_LABEL[Number(ask.status)] || (Number(ask.status) > 0 ? '已批改' : '未批改')} · 得分率 {show(ask.rate)}</p>{str(ask.parse) && <p className="muted">解析：{str(ask.parse)}</p>}</div>)}
       </article>) : <p className="empty">没有作答明细。</p>}</div>}
     </section>}
     {row && mode === 'correction' && <section className="panel"><div className="between"><h2>批改 · {row.name}</h2><button onClick={() => setRow(null)}>关闭</button></div>

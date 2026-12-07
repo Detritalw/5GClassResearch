@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { asRow, Client, ClientError, describe, field, list, str } from './client';
 import type { Row } from './client';
 import { sendFile } from './upload-view';
+import { Icon } from './icons';
 
 type Attachment = { uploadId: string; name: string; fileType: string; state: string; progress: number; error: string; parsed: boolean };
 
@@ -41,7 +42,6 @@ export function AssistantView({ client, assistant, seed, onExpired }: { client: 
   }, [attachments]);
   const addFiles = async (files: FileList | null) => {
     if (!files?.length) return;
-    if (!await confirmDialog(`确认上传 ${files.length} 个附件？单个必须小于 100MB。`)) return;
     setBusy(true); setErr('');
     try {
       for (const file of Array.from(files)) {
@@ -70,7 +70,7 @@ export function AssistantView({ client, assistant, seed, onExpired }: { client: 
       const value = await client.request<{ books: { id: number; name: string }[] }>('workbench/assistant-books', {});
       const rows = list(value.books) as { id: number; name: string }[];
       setBooks(rows);
-      if (!rows.length) { setErr('当前账号没有可构造教材上下文的教材'); return; }
+      if (!rows.length) { setErr('当前账号没有可选教材'); return; }
       setBookId(rows[0].id);
       await loadChapters(rows[0].id);
     } catch (e) { error(e); }
@@ -88,7 +88,7 @@ export function AssistantView({ client, assistant, seed, onExpired }: { client: 
     setContext(value); setPicking(false);
   };
   const run = async () => {
-    if (!input.trim() || !await confirmDialog('确认发送内容并开始生成？')) return;
+    if (!input.trim()) return;
     if (assistant.bookContext === true && chat === 0 && !context) { setErr('此教辅助手需要先选择教材章节'); return; }
     const controller = new AbortController(); abort.current = controller;
     const resourceIds = attachments.filter(item => item.state === 'uploaded').map(item => item.uploadId);
@@ -119,19 +119,19 @@ export function AssistantView({ client, assistant, seed, onExpired }: { client: 
     } catch (e) { if (controller.signal.aborted) setErr('生成已停止，回复未保存'); else error(e); }
     finally { if (abort.current === controller) abort.current = null; setRunning(false); }
   };
-  const write = async (action: string, b: Row, confirmation: string) => {
-    if (!await confirmDialog(confirmation)) return;
+  const write = async (action: string, b: Row, confirmation = '') => {
+    if (confirmation && !await confirmDialog(confirmation)) return;
     setBusy(true); setErr('');
     try { await client.request('workbench/assistant-' + action, b, { confirmed: true }); if (action === 'save') await getMessages(chat); else if (action === 'delete') await getMessages(0); await getHistory(); }
     catch (e) { error(e); } finally { setBusy(false); }
   };
   useEffect(() => { void getHistory(); return () => abort.current?.abort(); }, []);
-  return <div className="subpanel"><h3>{str(assistant.name)} · 对话</h3>{isExternal(str(assistant.link)) && <a href={str(assistant.link)} target="_blank" rel="noopener noreferrer">打开助手网页</a>}{err && <p role="alert" className="message error">{err}</p>}<div className="actions"><button disabled={busy || running} onClick={() => { setContext(null); setPicking(false); void getMessages(0); }}>新对话</button><label>历史会话<select disabled={busy || running} value={chat} onChange={e => void getMessages(Number(e.target.value))}><option value={0}>请选择会话</option>{chat > 0 && !history.some(h => Number(h.chat_id) === chat) && <option value={chat}>当前对话</option>}{history.map(h => <option key={str(h.chat_id)} value={str(h.chat_id)}>{field(h,'title','chat_id')}</option>)}</select></label>{more && <button disabled={busy || running} onClick={() => void getHistory(Number(history.at(-1)?.chat_id))}>更多历史</button>}{chat > 0 && history.some(h => Number(h.chat_id) === chat) && <><button disabled={busy || running} onClick={() => { void promptDialog({ title: '重命名对话', message: '输入新标题', placeholder: '新标题' }).then(title => { if (title?.trim()) void write('rename', { chatId: chat, title }, '确认重命名？'); }); }}>重命名</button><button className="danger" disabled={busy || running} onClick={() => void write('delete',{id:chat},'确认删除当前对话？')}>删除对话</button></>}</div>
-  {assistant.bookContext === true && chat === 0 && <div className="form-row"><span>教辅教材上下文：{context ? `${str(context.bookName)} · ${str(context.chapterName)}` : '未选择'}</span><button disabled={busy || running} onClick={() => void startContext()}>选择教材章节</button>{picking && <><label>教材<select value={bookId} onChange={e => { const next = Number(e.target.value); setBookId(next); void loadChapters(next); }}>{books.map(book => <option key={book.id} value={book.id}>{book.name}</option>)}</select></label><label>章节<select value={chapterId} onChange={e => setChapterId(Number(e.target.value))}>{chapters.map(chapter => <option key={chapter.id} value={chapter.id}>{chapter.label}</option>)}</select></label><button disabled={busy || !chapterId} onClick={() => void applyContext()}>使用该章节</button></>}</div>}
+  return <div className="subpanel"><h3>{str(assistant.name)} · 对话</h3>{isExternal(str(assistant.link)) && <a href={str(assistant.link)} target="_blank" rel="noopener noreferrer">打开助手网页</a>}{err && <p role="alert" className="message error">{err}</p>}<div className="actions"><button disabled={busy || running} onClick={() => { setContext(null); setPicking(false); void getMessages(0); }}><Icon name="add" size={16} />新对话</button><label>历史会话<select disabled={busy || running} value={chat} onChange={e => void getMessages(Number(e.target.value))}><option value={0}>请选择会话</option>{chat > 0 && !history.some(h => Number(h.chat_id) === chat) && <option value={chat}>当前对话</option>}{history.map(h => <option key={str(h.chat_id)} value={str(h.chat_id)}>{field(h,'title','chat_id')}</option>)}</select></label>{more && <button disabled={busy || running} onClick={() => void getHistory(Number(history.at(-1)?.chat_id))}>更多历史</button>}{chat > 0 && history.some(h => Number(h.chat_id) === chat) && <><button disabled={busy || running} onClick={() => { void promptDialog({ title: '重命名对话', message: '输入新标题', placeholder: '新标题' }).then(title => { if (title?.trim()) void write('rename', { chatId: chat, title }); }); }}><Icon name="edit" size={16} />重命名</button><button className="danger" disabled={busy || running} onClick={() => void write('delete',{id:chat},'确认删除当前对话？')}><Icon name="clear" size={16} />删除对话</button></>}</div>
+  {assistant.bookContext === true && chat === 0 && <div className="form-row"><span>当前教材章节：{context ? `${str(context.bookName)} · ${str(context.chapterName)}` : '未选择'}</span><button disabled={busy || running} onClick={() => void startContext()}>选择教材章节</button>{picking && <><label>教材<select value={bookId} onChange={e => { const next = Number(e.target.value); setBookId(next); void loadChapters(next); }}>{books.map(book => <option key={book.id} value={book.id}>{book.name}</option>)}</select></label><label>章节<select value={chapterId} onChange={e => setChapterId(Number(e.target.value))}>{chapters.map(chapter => <option key={chapter.id} value={chapter.id}>{chapter.label}</option>)}</select></label><button disabled={busy || !chapterId} onClick={() => void applyContext()}>使用该章节</button></>}</div>}
   {messages.map((m,i) => <article className="item" key={i}><p className="stream-text">{field(m,'content','text')}</p></article>)}
-  <div className="actions"><label className="button">添加附件（jpg/png/doc/docx/ppt/pptx/pdf，小于 100MB）<input type="file" multiple style={{ display: 'none' }} disabled={busy || running} onChange={e => { void addFiles(e.target.files); e.currentTarget.value = ''; }} /></label><span className="muted">附件只随下一条消息发送，发送成功后清空。</span></div>
-  {attachments.length > 0 && <ul className="tile-list">{attachments.map(item => <li className="item" key={item.uploadId}><span>{item.name} · {item.fileType || '待识别'} · {item.state === 'uploaded' ? (item.parsed ? '已解析' : '已上传，未解析') : item.state === 'failed' ? '上传失败：' + item.error : item.state === 'uncertain' ? '上传结果未知，请到网页核对' : transfer[item.uploadId] ? `发送中 ${transfer[item.uploadId]}%` : item.state === 'receiving' ? `已接收 ${item.progress}%` : item.state}</span><div className="actions">{item.state === 'uploaded' && !item.parsed && item.fileType !== 'ppt' && <button disabled={busy || running} onClick={() => void parse(item)}>解析</button>}<button className="danger" disabled={busy || running} onClick={() => void removeAttachment(item)}>移除</button></div></li>)}</ul>}
-  <form className="stack" onSubmit={e => { e.preventDefault(); void run(); }}><label>输入消息<textarea value={input} maxLength={12000} onChange={e => setInput(e.target.value)} rows={4} required /></label><div className="actions"><button className="primary" disabled={busy || running || !input.trim() || assistantId === 55}>发送</button>{running && <button type="button" onClick={() => abort.current?.abort()}>停止生成</button>}</div></form>
-  {reasoning && <details><summary>推理内容</summary><p className="stream-text">{reasoning}</p></details>}{answer && <p className="stream-text" aria-live="polite">{answer}</p>}{draft && <button disabled={busy || running} onClick={() => void write('save',{draft},'确认保存此回复？')}>保存回复</button>}</div>;
+  <div className="actions"><label className="button"><Icon name="attach" size={16} />添加附件<input type="file" multiple style={{ display: 'none' }} disabled={busy || running} onChange={e => { void addFiles(e.target.files); e.currentTarget.value = ''; }} /></label><span className="muted small">支持图片、文档、PPT、PDF（小于 100MB）</span></div>
+  {attachments.length > 0 && <ul className="tile-list">{attachments.map(item => <li className="item" key={item.uploadId}><span>{item.name} · {item.fileType || '待识别'} · {item.state === 'uploaded' ? (item.parsed ? '已解析' : '已上传，未解析') : item.state === 'failed' ? '上传失败：' + item.error : item.state === 'uncertain' ? '上传结果未知，请稍后刷新核对' : transfer[item.uploadId] ? `上传中 ${transfer[item.uploadId]}%` : item.state === 'receiving' ? `已接收 ${item.progress}%` : item.state === 'waiting' ? '等待中' : item.state === 'uploading' ? '上传中' : item.state}</span><div className="actions">{item.state === 'uploaded' && !item.parsed && item.fileType !== 'ppt' && <button disabled={busy || running} onClick={() => void parse(item)}>解析</button>}<button className="danger" disabled={busy || running} onClick={() => void removeAttachment(item)}><Icon name="clear" size={16} />移除</button></div></li>)}</ul>}
+  <form className="stack" onSubmit={e => { e.preventDefault(); void run(); }}><label>输入消息<textarea value={input} maxLength={12000} onChange={e => setInput(e.target.value)} rows={4} required /></label><div className="actions"><button className="primary" disabled={busy || running || !input.trim() || assistantId === 55}><Icon name="send" size={16} />发送</button>{running && <button type="button" onClick={() => abort.current?.abort()}><Icon name="stop" size={16} />停止生成</button>}</div></form>
+  {reasoning && <details><summary>推理内容</summary><p className="stream-text">{reasoning}</p></details>}{answer && <p className="stream-text" aria-live="polite">{answer}</p>}{draft && <button disabled={busy || running} onClick={() => void write('save',{draft})}><Icon name="save" size={16} />保存回复</button>}</div>;
 }
 function isExternal(value: string) { try { return ['http:', 'https:'].includes(new URL(value).protocol); } catch { return false; } }

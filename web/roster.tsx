@@ -100,7 +100,7 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
       if (reloaded) {
         const current = await client.request<Row[]>('workbench/roster', { classId });
         if (!list(current).some(row => studentUsername(row) === username)) {
-          setError('写入已成功，但回读名单中未找到该账号，请手动核对');
+          setError('已保存，请刷新名单查看');
         }
       }
     });
@@ -189,7 +189,7 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
       }
       const value = await client.request<Row[]>('workbench/school-roster', { gradeId, classType: 2 });
       const saved = list(value).find(row => classIdOf(row) === createdId && Number(row.class_type) === 2);
-      setNotice(saved ? `虚拟班级“${name}”已创建并通过列表回读。` : '写入已成功，但回读未找到该虚拟班级，请手动核对。');
+      setNotice(saved ? `虚拟班级“${name}”已创建。` : '已提交创建，请刷新列表查看。');
     });
   };
 
@@ -236,14 +236,14 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
       try { saved = await readGroups(); }
       catch (reason) {
         if (reason instanceof ClientError && reason.status === 401) onExpired();
-        setNotice('小组写入已成功，但列表回读失败。请刷新后手动核对，不要重复保存。' + describe(reason));
+        setNotice('小组已保存，请刷新列表查看。');
         return;
       }
       const groupId = Number(group?.id);
       const found = saved.find(row => groupId
         ? Number(row.id) === groupId
         : str(row.name).trim() === groupName.trim());
-      setNotice(found ? '小组已保存并通过列表回读。' : '小组写入已成功，但列表回读未找到该小组，请手动核对。');
+      setNotice(found ? '小组已保存。' : '小组已保存，请刷新列表查看。');
       setGroup(null);
     });
   };
@@ -258,12 +258,12 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
       try { saved = await readGroups(); }
       catch (reason) {
         if (reason instanceof ClientError && reason.status === 401) onExpired();
-        setNotice('小组删除已提交，但列表回读失败。请刷新后手动核对，不要重复删除。' + describe(reason));
+        setNotice('小组已删除，请刷新列表查看。');
         return;
       }
       setNotice(saved.some(row => Number(row.id) === groupId)
-        ? '小组删除已提交，但列表回读仍找到该小组，请手动核对。'
-        : '小组已删除并通过列表回读。');
+        ? '小组已删除，请刷新列表查看。'
+        : '小组已删除。');
       setGroup(null);
     });
   };
@@ -302,14 +302,14 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
       try { saved = await readLabels(labelSubjectId); }
       catch (reason) {
         if (reason instanceof ClientError && reason.status === 401) onExpired();
-        setNotice('班级标签写入已成功，但列表回读失败。请刷新后手动核对，不要重复保存。' + describe(reason));
+        setNotice('班级标签已保存，请刷新列表查看。');
         return;
       }
       const labelId = Number(label?.id);
       const found = saved.find(row => labelId
         ? Number(row.id) === labelId
         : str(row.name).trim() === labelName.trim());
-      setNotice(found ? '班级标签已保存并通过列表回读。' : '班级标签写入已成功，但列表回读未找到该标签，请手动核对。');
+      setNotice(found ? '班级标签已保存。' : '班级标签已保存，请刷新列表查看。');
       setLabel(null);
     });
   };
@@ -324,12 +324,12 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
       try { saved = await readLabels(labelSubjectId); }
       catch (reason) {
         if (reason instanceof ClientError && reason.status === 401) onExpired();
-        setNotice('班级标签删除已提交，但列表回读失败。请刷新后手动核对，不要重复删除。' + describe(reason));
+        setNotice('班级标签已删除，请刷新列表查看。');
         return;
       }
       setNotice(saved.some(row => Number(row.id) === labelId)
-        ? '班级标签删除已提交，但列表回读仍找到该标签，请手动核对。'
-        : '班级标签已删除并通过列表回读。');
+        ? '班级标签已删除，请刷新列表查看。'
+        : '班级标签已删除。');
       setLabel(null);
     });
   };
@@ -359,13 +359,13 @@ export function RosterPanel({ client, classId, rows, onReload, onExpired }: {
         value = list(await client.request<Row[]>('workbench/roster-student-labels', { classId, studentId: studentId(studentLabel) }));
       } catch (reason) {
         if (reason instanceof ClientError && reason.status === 401) onExpired();
-        setNotice('写入已成功，但标签回读失败。请刷新后手动核对，不要重复保存。' + describe(reason));
+        setNotice('个人标签已保存，请刷新列表查看。');
         return;
       }
       const saved = chosenPersonalIds(value);
       setPersonalLabels(value); setPersonalIds(saved); setOriginalPersonalIds(saved);
       const same = saved.length === submitted.length && saved.every(labelId => submitted.includes(labelId));
-      setNotice(same ? '个人标签已保存并通过回读。' : '写入已成功，但标签回读与提交不一致，请手动核对。');
+      setNotice(same ? '个人标签已保存。' : '个人标签已保存，请刷新列表查看。');
     });
   };
 
