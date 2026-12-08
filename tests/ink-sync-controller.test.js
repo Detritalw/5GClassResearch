@@ -46,9 +46,32 @@ test('unknown result remains blocked after reopen; independent scopes stay isola
   const restored = fixture({ store }); await restored.controller.start(); await restored.controller.save(); assert.equal(restored.status, 'uncertain'); assert.equal(restored.calls.length, 1); assert.equal(restored.pages[1].length, 1);
   const other = fixture({ store, scope: 'another/lesson/handout/material' }); await other.controller.start(); assert.equal(Object.keys(other.pages).length, 0); assert.ok(store.has(inkDraftKey('teacher/lesson/handout/material', 0))); restored.controller.close(); other.controller.close();
 });
-test('failed baseline read disables editing instead of replacing unseen server ink', async () => {
+test('failed baseline read keeps annotation local and never overwrites unseen server ink', async () => {
   const f = fixture({ read: () => { throw new Error('offline'); } }); await f.controller.start();
-  assert.equal(f.status, 'error'); assert.equal(f.controller.canEdit(), false); assert.equal(f.calls.length, 1); f.controller.close();
+  assert.equal(f.status, 'error'); assert.equal(f.controller.canEdit(), true); assert.equal(f.calls.length, 1);
+  f.controller.update({ 1: [point(20, 20)] });
+  await f.controller.save();
+  assert.equal(f.status, 'error'); assert.equal(f.calls.filter(c => c.path.endsWith('draw-save')).length, 0);
+  const draftKey = inkDraftKey('teacher/lesson/handout/material', 0);
+  assert.equal(JSON.parse(f.store.get(draftKey)).data.page_1.length, 1); assert.ok(f.store.has(draftKey));
+  f.controller.close();
+});
+
+test('retry after a failed baseline merges the local draft with recovered server ink', async () => {
+  let offline = true;
+  const remote = { page_1: [[{ c: '#ff0000', h: 1235, s: 5, w: 2195, x: 100, y: 100, t_1: 1, t_2: 1, t_3: 0, t_4: 0 }]] };
+  const f = fixture({ read: () => { if (offline) throw new Error('offline'); return { draw_data: remote }; } });
+  await f.controller.start();
+  f.controller.update({ 1: [point(20, 20)] });
+  await f.controller.save();
+  offline = false;
+  await f.controller.start();
+  assert.equal(f.status, 'pending'); assert.equal(f.controller.canEdit(), true);
+  assert.equal(f.pages[1].length, 2);
+  await f.controller.save();
+  assert.equal(f.calls.filter(c => c.path.endsWith('draw-save')).length, 1);
+  assert.equal(f.calls.at(-1).body.base.page_1.length, 1); assert.equal(f.calls.at(-1).body.draw_data.page_1.length, 2);
+  f.controller.close();
 });
 
 test('known server failure displays error and does not retry until reopened', async () => {

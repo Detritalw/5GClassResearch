@@ -65,6 +65,15 @@ export function InkOverlay() {
   updateRef.current = sync.update;
   const saveRef = useRef(sync.save);
   saveRef.current = sync.save;
+  const retryRef = useRef(sync.retry);
+  retryRef.current = sync.retry;
+  const readFailedRef = useRef(sync.readFailed);
+  readFailedRef.current = sync.readFailed;
+  // A failed baseline read must not leave the pen permanently inert; reopening
+  // or page changes retry the read while local strokes stay in a draft.
+  useEffect(() => {
+    if (state.active && sessionReady && readFailedRef.current) retryRef.current();
+  }, [state.active, sessionReady, page]);
   const wasActive = useRef(false);
   useEffect(() => {
     if (wasActive.current && !state.active) void saveRef.current();

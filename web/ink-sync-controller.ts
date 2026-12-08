@@ -19,6 +19,8 @@ export class InkSyncController {
   private blocked = false;
   private saving = false;
   private loaded = false;
+  private starting = false;
+  private baselineFailed = false;
   private closed = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private revision = 0;
@@ -65,6 +67,11 @@ export class InkSyncController {
     this.timer = setTimeout(() => { void this.save(); }, 5000);
   }
   async start() {
+    if (this.starting || this.closed) return;
+    this.starting = true;
+    try { await this.load(); } finally { this.starting = false; }
+  }
+  private async load() {
     if (!validMaterialKey(this.options.key) || !this.options.scope) { this.setStatus('off'); return; }
     let draft: Draft | null = null;
     let uncertainMarker = false;
@@ -97,6 +104,7 @@ export class InkSyncController {
       } else this.setPages(deserializeDraw(remote));
       this.base = remote;
       this.loaded = true;
+      this.baselineFailed = false;
       this.editingAvailable = true;
       if (this.dirty) {
         if (!this.persist()) return;
@@ -105,6 +113,11 @@ export class InkSyncController {
         this.schedule();
       } else this.setStatus(this.blocked ? 'uncertain' : 'synced');
     } catch {
+      // The baseline is unavailable, but the teacher can still write locally.
+      // loaded stays false so no save can run without a real base snapshot.
+      if (this.closed && !this.ownsDraft()) return;
+      this.baselineFailed = true;
+      this.editingAvailable = true;
       this.setStatus('error');
     }
   }
@@ -113,7 +126,7 @@ export class InkSyncController {
     this.revision++;
     this.dirty = true;
     if (!this.persist()) return;
-    this.setStatus(this.blocked ? 'uncertain' : this.requestFailed ? (this.loaded ? 'error' : 'draft') : this.options.writable ? 'pending' : 'draft');
+    this.setStatus(this.blocked ? 'uncertain' : this.baselineFailed ? 'error' : this.requestFailed ? (this.loaded ? 'error' : 'draft') : this.options.writable ? 'pending' : 'draft');
     this.schedule();
   }
   async save(): Promise<void> {
@@ -160,5 +173,6 @@ export class InkSyncController {
   }
   hasDraft() { return this.draftExists; }
   canEdit() { return this.editingAvailable; }
+  readFailed() { return this.baselineFailed; }
   getStatus() { return this.status; }
 }

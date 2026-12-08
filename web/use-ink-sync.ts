@@ -13,17 +13,18 @@ export function useInkSync({ client, materialKey, scope, objectId, materialId, l
   const [status, setStatus] = useState<InkSyncStatus>('off');
   const [canEdit, setCanEdit] = useState(false);
   const [hasDraft, setHasDraft] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
   const controller = useRef<InkSyncController | null>(null);
   const setPagesRef = useRef(setPages); setPagesRef.current = setPages;
   const pagesRef = useRef(pages); pagesRef.current = pages;
   useEffect(() => {
-    if (!validMaterialKey(materialKey) || !scope) { setStatus('off'); setCanEdit(true); setHasDraft(false); return; }
+    if (!validMaterialKey(materialKey) || !scope) { setStatus('off'); setCanEdit(true); setHasDraft(false); setReadFailed(false); return; }
     setCanEdit(false);
     const storage = inkDraftAdapter(window.fivegDesktop);
     const instance = new InkSyncController({
       key: materialKey, scope, objectId, materialId, lessonId, writable, storage,
       request: client ? (path, input, options) => client.request(path, input, options) : null,
-      onPages: next => { pagesRef.current = next; setPagesRef.current(next); }, onStatus: next => { setStatus(next); setCanEdit(instance.canEdit()); setHasDraft(instance.hasDraft()); },
+      onPages: next => { pagesRef.current = next; setPagesRef.current(next); }, onStatus: next => { setStatus(next); setCanEdit(instance.canEdit()); setHasDraft(instance.hasDraft()); setReadFailed(instance.readFailed()); },
     });
     controller.current = instance;
     void instance.start();
@@ -40,5 +41,6 @@ export function useInkSync({ client, materialKey, scope, objectId, materialId, l
     setPagesRef.current(next);
     controller.current?.update(next);
   };
-  return { status, canEdit, hasDraft, update, save: () => controller.current?.save(), flush: () => controller.current?.flushDraft() ?? true };
+  const retry = () => { void controller.current?.start(); };
+  return { status, canEdit, hasDraft, readFailed, update, retry, save: () => controller.current?.save(), flush: () => controller.current?.flushDraft() ?? true };
 }
