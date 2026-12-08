@@ -21,6 +21,8 @@ test('the main process owns layer selection, failure detection and native forwar
   assert.match(main, /render-process-gone/);
   assert.match(main, /'unresponsive'/);
   assert.match(main, /load-timeout/);
+  assert.match(main, /failElectron\('bounds'\)/);
+  assert.match(main, /failElectron\('hidden'\)/);
   assert.match(main, /instance = createNativeInk\(\{/);
   assert.match(main, /bounds,/);
   assert.match(main, /helper: inkAssets\.helper/);

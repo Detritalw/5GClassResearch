@@ -124,9 +124,11 @@ test('toolbar and teacher bubbles render without raw JSON', () => {
     assert.match(markup.ink, /橡皮/);
     assert.match(markup.ink, /第 3 页 · 本机草稿/);
     assert.match(markup.nativeLayer, /data-layer="native"/);
+    assert.match(markup.nativeLayer, /data-reason="load-timeout"/);
     assert.match(markup.nativeLayer, /Windows 原生层/);
     assert.match(markup.nativeLayer, /透明批注层加载超时/);
     assert.match(markup.officeLayer, /data-layer="office"/);
+    assert.match(markup.officeLayer, /data-reason="native-exit"/);
     assert.match(markup.officeLayer, /Office 自带画笔/);
     assert.match(markup.officeLayer, /ink-layer-notice/);
     assert.match(markup.officeLayer, /不会写入课堂批注数据/);

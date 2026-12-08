@@ -203,10 +203,14 @@ function showElectronInk() {
   if (!inkOn || !slide?.active) return;
   const target = ensureInk();
   const bounds = inkWindowBounds(slide);
-  if (bounds) target.setBounds(bounds);
+  if (!bounds) { failElectron('bounds'); return; }
+  target.setBounds(bounds);
   target.setBackgroundColor('#00000000');
   target.setAlwaysOnTop(true, 'screen-saver');
-  if (!target.webContents.isLoading()) target.showInactive();
+  if (!target.webContents.isLoading()) {
+    target.showInactive();
+    if (!target.isVisible()) { failElectron('hidden'); return; }
+  }
   target.setIgnoreMouseEvents(false);
   raiseToolbarAndNav();
 }
@@ -270,8 +274,12 @@ function ensureInk() {
       if (bounds) ink.setBounds(bounds);
       ink.setAlwaysOnTop(true, 'screen-saver');
       if (inkOn && inkFallback.snapshot().layer === 'electron') {
-        ink.showInactive();
-        ink.setIgnoreMouseEvents(false);
+        if (!bounds) failElectron('bounds');
+        else {
+          ink.showInactive();
+          ink.setIgnoreMouseEvents(false);
+          if (!ink.isVisible()) failElectron('hidden');
+        }
       } else {
         ink.setIgnoreMouseEvents(true, { forward: true });
       }
@@ -334,12 +342,15 @@ function showInk(windowInfo) {
     return;
   }
   const bounds = inkWindowBounds(windowInfo);
-  if (!bounds) return;
+  if (!bounds) { failElectron('bounds'); return; }
   const target = ensureInk();
   target.setBounds(bounds);
   target.setBackgroundColor('#00000000');
   target.setAlwaysOnTop(true, 'screen-saver');
-  if (!target.webContents.isLoading()) target.showInactive();
+  if (!target.webContents.isLoading()) {
+    target.showInactive();
+    if (!target.isVisible()) { failElectron('hidden'); return; }
+  }
   if (inkOn) target.setIgnoreMouseEvents(false);
   else target.setIgnoreMouseEvents(true, { forward: true });
   sendInkState();
