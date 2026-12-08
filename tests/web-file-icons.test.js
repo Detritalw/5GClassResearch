@@ -27,6 +27,7 @@ function renderIcons() {
           unknown: icon('附件.bin'),
           byExt: icon(undefined, { ext: 'pdf' }),
           normal: renderToStaticMarkup(React.createElement(FileTypeIcon, { name: '讲义.pdf' })),
+          inline: icon('截图.png', { compact: false, inline: true }),
         };
       `,
       resolveDir: root,
@@ -54,6 +55,7 @@ test('file type icons carry the matching colour class and a compact layout', () 
     assert.match(markup.unknown, /class="file-type-icon other compact"/);
     assert.match(markup.byExt, /class="file-type-icon pdf compact"/);
     assert.doesNotMatch(markup.normal, /compact/);
+    assert.match(markup.inline, /class="file-type-icon image inline"/);
     for (const value of Object.values(markup)) assert.match(value, /<svg/);
   } finally {
     try { fs.unlinkSync(outfile); } catch {}
@@ -66,12 +68,18 @@ test('file lists render the coloured icon next to the file name', () => {
   assert.match(read('web/assistant-view.tsx'), /<FileTypeIcon compact name=\{item\.name\} ext=\{item\.fileType\}/);
   assert.match(read('web/workbench.tsx'), /<FileTypeIcon compact name=\{file\(r\)\}/);
   assert.match(read('web/task-editor.tsx'), /<FileTypeIcon compact name=\{resource\.name\}/);
+  assert.match(read('web/task-editor.tsx'), /<FileTypeIcon compact name=\{text\(item\.name \|\| item\.content \|\| item\.display_name\)\}/);
+  assert.match(read('web/classroom-view.tsx'), /<FileTypeIcon inline name=\{file\.name\}/);
+  assert.match(read('web/desktop-ui.tsx'), /<FileTypeIcon inline name=\{deck\.name\}/);
+  assert.match(read('web/tool-bubble.tsx'), /<FileTypeIcon inline name=\{file\.name\}/);
+  assert.match(read('web/readable.tsx'), /<FileTypeIcon inline name=\{chip\.file\}/);
   assert.match(read('web/handout-results-view.tsx'), /<FileTypeIcon compact name=\{item\.path\} ext=\{item\.kind\}/);
 });
 
 test('file type colours are defined for light and dark themes', () => {
   const css = read('web/app.css');
   assert.match(css, /\.file-type-icon\.compact \{/);
+  assert.match(css, /\.file-type-icon\.inline \{/);
   for (const kind of ['ppt', 'pdf', 'word', 'excel', 'image', 'video']) {
     assert.match(css, new RegExp('\\.file-type-icon\\.' + kind + ' \\{ background:'));
   }

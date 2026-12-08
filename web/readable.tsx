@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later */
 import { describe, itemName, rowSummary, tableModel } from './readable-model';
 import type { Fact, TableModel } from './readable-model';
+import { FileTypeIcon } from './icons';
 
 function TableView({ table, empty = '暂无数据。' }: { table: TableModel; empty?: string }) {
   if (!table.columns.length || !table.rows.length) return <p className="empty">{empty}</p>;
@@ -29,8 +30,8 @@ function FactList({ facts }: { facts: Fact[] }) {
       if (fact.kind === 'chips') return <section key={fact.key} className="rd-block">
         <h4>{fact.label}</h4>
         <div className="rd-chips">{fact.chips.map((chip, index) => chip.href
-          ? <a key={index} className="rd-chip link" href={chip.href} target="_blank" rel="noopener noreferrer">{chip.text}</a>
-          : <span key={index} className="rd-chip">{chip.text}</span>)}</div>
+          ? <a key={index} className="rd-chip link" href={chip.href} target="_blank" rel="noopener noreferrer">{chip.file && <FileTypeIcon inline name={chip.file} />}{chip.text}</a>
+          : <span key={index} className="rd-chip">{chip.file && <FileTypeIcon inline name={chip.file} />}{chip.text}</span>)}</div>
       </section>;
       if (fact.kind === 'table') return <section key={fact.key} className="rd-block">
         <h4>{fact.label}</h4>

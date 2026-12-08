@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Lesson, Row, Student, Tool } from './client';
 import { list, field, str } from './client';
-import { Icon } from './icons';
+import { Icon, FileTypeIcon } from './icons';
 import { analysisSummary, annotationColors, annotationWidths, bubbleTitles, photoSummary, quickSummary, rankEntries, rosterSummary, toolLabels } from './toolbar-model';
 import type { AnalysisItem, RankEntry, ToolKey } from './toolbar-model';
 
@@ -230,7 +230,7 @@ function PhotoPanel({ active, busy, detail, handlers }: { active: Tool | null; b
     {other && <SwitchHint active={other} busy={busy} handlers={handlers} />}
     <div className="bubble-row">
       {handlers.capturePhoto && <button className="bubble-primary" type="button" disabled={busy || capturing} onClick={() => void captureAndStart()}><Icon name="camera" />{capturing ? '正在截屏…' : '一键截屏并发起'}</button>}
-      <button className="bubble-file" type="button" onClick={() => void choose()}><Icon name="image" /><span>{file ? file.name : '选择图片'}</span></button>
+      <button className="bubble-file" type="button" onClick={() => void choose()}>{file ? <FileTypeIcon inline name={file.name} /> : <Icon name="image" />}<span>{file ? file.name : '选择图片'}</span></button>
     </div>
     <input ref={input} hidden type="file" accept="image/png,.png" onChange={event => setFile(event.target.files?.[0] || null)} />
     {preview && <div className="bubble-preview"><img src={preview} alt="题目截图预览" /><button className="bubble-quiet" type="button" onClick={() => setFile(null)}>清除</button></div>}

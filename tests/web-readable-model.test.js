@@ -49,6 +49,7 @@ test('readable-model hides internal IDs, secrets, and snake_case keys while tran
   assert.equal(res.kind, 'chips');
   assert.equal(res.chips[0].text, '素材 · 课件.pptx');
   assert.equal(res.chips[0].href, 'https://file.5gzhike.com/a.pptx');
+  assert.equal(res.chips[0].file, '课件.pptx');
 });
 
 test('readable-model rowSummary formats status and metadata without raw codes', () => {

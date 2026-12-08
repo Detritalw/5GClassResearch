@@ -178,7 +178,7 @@ const fileExtOf = (nameOrExt?: string) => {
   return idx >= 0 ? clean.slice(idx + 1) : clean;
 };
 
-export function FileTypeIcon({ name, ext, size = 24, compact = false }: { name?: string; ext?: string; size?: 20 | 24; compact?: boolean }) {
+export function FileTypeIcon({ name, ext, size = 24, compact = false, inline = false }: { name?: string; ext?: string; size?: 20 | 24; compact?: boolean; inline?: boolean }) {
   const e = fileExtOf(ext || name);
   let kind: 'ppt' | 'pdf' | 'word' | 'excel' | 'image' | 'video' | 'other' = 'other';
   let Component: FluentIconComponent = size === 24 ? Document24Regular : Document20Regular;
@@ -201,5 +201,5 @@ export function FileTypeIcon({ name, ext, size = 24, compact = false }: { name?:
     kind = 'video';
     Component = size === 24 ? Video24Regular : Video20Regular;
   }
-  return <span className={'file-type-icon ' + kind + (compact ? ' compact' : '')} aria-hidden="true"><Component className="ic" /></span>;
+  return <span className={'file-type-icon ' + kind + (compact ? ' compact' : '') + (inline ? ' inline' : '')} aria-hidden="true"><Component className="ic" /></span>;
 }

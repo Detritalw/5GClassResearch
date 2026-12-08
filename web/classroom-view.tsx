@@ -383,7 +383,7 @@ export function ClassroomView({ client, initial, defaults, classes, onRefresh, o
           <div className="tool-tiles">{(['roll','race','quick'] as const).map(kind => <button key={kind} className="tool-tile" disabled={busy || !writable} onClick={() => toolStart(kind)}><span className="tool-tile-icon"><Icon name={toolInfo[kind].icon} size={24} /></span><strong>{toolNames[kind]}</strong></button>)}</div>
           <div className="photo-row">
             <span className="tool-tile-icon"><Icon name="photo" size={24} /></span>
-            <div><strong>拍照作答</strong>{file && <small>已选择：{file.name}</small>}</div>
+            <div><strong>拍照作答</strong>{file && <small className="file-cell"><FileTypeIcon inline name={file.name} /><span>已选择：{file.name}</span></small>}</div>
             {photoPreview && <img className="photo-preview" src={photoPreview} alt="题目截图预览" />}
             {file && <button className="quiet" disabled={busy} onClick={() => setFile(null)}>清除</button>}
             {desktop.bridge?.capturePhoto && !desktop.deck && <button className="primary" disabled={busy || !writable} onClick={() => void captureAndStartPhoto()}><Icon name="camera" size={16} />一键截屏并发起</button>}

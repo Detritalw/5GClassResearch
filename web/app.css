@@ -868,6 +868,7 @@ details.panel > summary { cursor: pointer; font-weight: 600; }
 .file-type-icon.image { background: oklch(.6 .16 300 / .14); color: #8764b8; }
 .file-type-icon.video { background: oklch(.58 .17 220 / .14); color: #0078d4; }
 .file-type-icon.compact { width: 32px; height: 32px; border-radius: 9px; font-size: 19px; }
+.file-type-icon.inline { width: 20px; height: 20px; border-radius: 6px; font-size: 13px; }
 .file-block { display: flex; align-items: flex-start; gap: .6rem; min-width: 0; flex: 1 1 15rem; }
 .file-block > div { min-width: 0; }
 .file-cell { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; }
@@ -890,6 +891,7 @@ details.panel > summary { cursor: pointer; font-weight: 600; }
 /* 课件长标题截断 */
 .local-head { flex-wrap: nowrap; }
 .local-head > strong, .local-head-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.local-head > strong > span:not(.file-type-icon) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 大屏标签触控高度 */
 .bs .cl-tabs button, .bs .tabs button, .desktop-layout .cl-tabs button, .desktop-layout .tabs button { min-height: 44px; }

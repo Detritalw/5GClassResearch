@@ -8,7 +8,7 @@ import type { InkPages, LocalInkState } from './ink-model';
 import { isEditingTarget, pageStrokes, setPageStrokes, undoLast } from './ink-model';
 import { annotationColors, annotationWidths } from './toolbar-model';
 import { useInkSync } from './use-ink-sync';
-import { Icon } from './icons';
+import { Icon, FileTypeIcon } from './icons';
 export type LocalDeck = { name: string; bytes: number[] | Uint8Array | ArrayBuffer; key?: number; handout?: number; materialId?: number; lessonId?: number };
 export type Download = { stage: string; name?: string; message?: string; received?: number; total?: number; open?: boolean };
 export type TrustInfo = { status: string; signed?: boolean; trusted?: boolean; subject?: string; thumbprint?: string; notAfter?: string; message?: string; installed?: boolean; removed?: boolean };
@@ -264,7 +264,7 @@ export function LocalSlides({ deck, close, client, materialKey, writable = false
   });
   return <section className="local-stage" aria-label="应用内放映">
     <div className="local-head">
-      <strong title={deck.name}>{deck.name}</strong>
+      <strong className="file-cell" title={deck.name}><FileTypeIcon inline name={deck.name} /><span>{deck.name}</span></strong>
       <div className="local-controls">
         <button className="local-btn" disabled={page<=1} onClick={() => setPage(p=>p-1)} aria-label="上一页" title="上一页 (←)"><Icon name="left" size={20} /></button>
         <span className="local-page">{page} / {total || '…'}</span>

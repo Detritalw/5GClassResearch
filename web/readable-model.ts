@@ -8,7 +8,7 @@ export type Fact =
   | { kind: 'chips'; key: string; label: string; chips: Chip[] }
   | { kind: 'table'; key: string; label: string; table: TableModel }
   | { kind: 'group'; key: string; label: string; facts: Fact[] };
-export type Chip = { text: string; href?: string };
+export type Chip = { text: string; href?: string; file?: string };
 export type TableColumn = { key: string; label: string };
 export type TableCell = { text: string; href?: string };
 export type TableModel = { columns: TableColumn[]; rows: TableCell[][] };
@@ -228,7 +228,8 @@ function resourceChips(rows: Row[]): Chip[] {
     const type = enumText('resource_type', row.resource_type) || enumText('material_type', row.material_type) || '';
     const name = itemName(row) || '未命名内容';
     const href = safeHref(row.file_url) || safeHref(row.origin_file_url) || safeHref(row.preview_url) || safeHref(row.preview);
-    return { text: type ? `${type} · ${name}` : name, href: href || undefined };
+    const isFile = Number(row.resource_type) === 2 || row.material_type !== undefined || Boolean(row.file_name || row.file_url);
+    return { text: type ? `${type} · ${name}` : name, href: href || undefined, file: isFile ? name : undefined };
   });
 }
 
