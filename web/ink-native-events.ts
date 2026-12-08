@@ -29,9 +29,18 @@ export function mergeNativeStroke(pages: InkPages, event: NativeStrokeEvent, fal
 
 export function eraseNativeStrokes(pages: InkPages, event: NativeEraseEvent, fallbackPage = 1): InkPages | null {
   const page = pageOf(event, fallbackPage);
-  const ids = new Set((Array.isArray(event?.ids) ? event.ids : []).map(Number));
+  const ids = new Set((Array.isArray(event?.ids) ? event.ids : []).map(Number).filter(id => Number.isSafeInteger(id) && id !== 0));
   if (!ids.size) return null;
   const strokes = pageStrokes(pages, page);
-  const next = strokes.filter(stroke => !ids.has(stroke.id));
+  // The helper echoes the ids from the last render. Negative ids are page
+  // positions assigned by renderCommand; positive ids belong to strokes the
+  // helper created before the next render and still match the page model.
+  const positions = new Set<number>();
+  const modelIds = new Set<number>();
+  for (const id of ids) {
+    if (id < 0) positions.add(-id - 1);
+    else modelIds.add(id);
+  }
+  const next = strokes.filter((stroke, index) => !positions.has(index) && !modelIds.has(stroke.id));
   return next.length === strokes.length ? pages : setPageStrokes(pages, page, next);
 }

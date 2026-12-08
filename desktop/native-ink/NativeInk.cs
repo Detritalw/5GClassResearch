@@ -299,7 +299,7 @@ namespace FiveG.NativeInk
                     var strokeMap = item as Dictionary<string, object>;
                     if (strokeMap == null) continue;
                     var id = Int(strokeMap, "id");
-                    if (id <= 0) continue;
+                    if (id == 0) continue;
                     var attributes = canvas.DefaultDrawingAttributes.Clone();
                     attributes.Color = ParseColor(Text(strokeMap, "color"));
                     var width = Number(strokeMap, "width");
@@ -324,7 +324,7 @@ namespace FiveG.NativeInk
                     canvas.Strokes.Add(stroke);
                     strokesById[id] = stroke;
                     idsByStroke[stroke] = id;
-                    if (id >= nextId) nextId = id + 1;
+                    if (id > 0 && id >= nextId) nextId = id + 1;
                 }
             }
             finally
@@ -370,7 +370,7 @@ namespace FiveG.NativeInk
             foreach (Stroke stroke in args.Removed)
             {
                 var id = TakeId(stroke);
-                if (id > 0) SendRaw("{\"type\":\"erase\",\"page\":" + page + ",\"ids\":[" + id + "]}");
+                if (id != 0) SendRaw("{\"type\":\"erase\",\"page\":" + page + ",\"ids\":[" + id + "]}");
             }
             foreach (Stroke stroke in args.Added)
             {

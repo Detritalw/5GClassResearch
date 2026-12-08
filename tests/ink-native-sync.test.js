@@ -21,6 +21,7 @@ const bundled = buildSync({
 const moduleObject = { exports: {} };
 new Function('module', 'exports', 'require', bundled)(moduleObject, moduleObject.exports, require);
 const { InkSyncController, inkDraftKey, inkDraftAdapter, mergeNativeStroke, eraseNativeStrokes } = moduleObject.exports;
+const { renderCommand } = require('../desktop/ink-native-protocol');
 
 const testKey = crypto.createHash('sha256').update('native-sync-integration-key').digest();
 const encryption = {
@@ -103,6 +104,10 @@ test('a native stroke joins the page model, draft and merged draw-save', async (
     const state = controllerFor(env.bridge, request);
     await state.controller.start();
     assert.equal(state.status, 'synced');
+    // The loaded baseline is deserialized with negative local ids and still
+    // reaches the helper with a valid render id.
+    const baselineRender = JSON.parse(renderCommand(1, state.pages[1]));
+    assert.deepEqual(baselineRender.strokes.map(stroke => stroke.id), [-1]);
 
     // The shipped overlay subscription: preload event -> merge helper -> controller.update.
     env.bridge.onInkNativeStroke((event) => {
@@ -131,15 +136,32 @@ test('a native stroke joins the page model, draft and merged draw-save', async (
       assert.ok(!bytes.includes('#00ff00'), 'stroke color is encrypted on disk');
     }
 
-    // The helper erases a stroke it just reported, before the next render
-    // renumbers the page model, so its id still matches.
-    const erased = eraseNativeStrokes(state.pages, { page: 2, ids: [77] }, 1);
+    // Render ids are page positions, so a baseline/draft stroke with any local
+    // id still reaches the helper.
+    const beforeSave = JSON.parse(renderCommand(2, state.pages[2]));
+    assert.equal(beforeSave.strokes[0].id, -1, 'render ignores the model id and uses the page position');
+
+    // A real draw, then the 5-second autosave. The save response deserializes
+    // the page and renumbers every stroke.
+    await state.controller.save();
+    const first = requests.find(item => item.path.endsWith('draw-save'));
+    assert.ok(first, 'a draw-save is sent once a baseline exists');
+    assert.equal(first.body.base.page_1[0][0].x, 219.5, 'the save carries the baseline for merge');
+    assert.equal(first.body.draw_data.page_1.length, 1, 'the remote baseline page survives the merged save');
+    assert.equal(first.body.draw_data.page_2.length, 1, 'the native stroke is saved');
+    assert.ok(state.pages[2][0].id < 0, 'the saved page is deserialized with local ids');
+
+    // The helper erases the stroke it rendered before the save round-trip. It
+    // echoes the last render id, a page position, which still identifies the
+    // stroke after renumbering.
+    const afterSave = JSON.parse(renderCommand(2, state.pages[2]));
+    assert.equal(afterSave.strokes.length, 1, 'the saved stroke still reaches the helper');
+    assert.equal(afterSave.strokes[0].id, -1);
+    const erased = eraseNativeStrokes(state.pages, { page: 2, ids: [afterSave.strokes[0].id] }, 1);
+    assert.deepEqual(erased[2], [], 'the erase removes the stroke without a re-render');
     state.update(erased);
     await state.controller.save();
-    const cleared = requests.find(item => item.path.endsWith('draw-save'));
-    assert.ok(cleared, 'a draw-save is sent once a baseline exists');
-    assert.equal(cleared.body.base.page_1[0][0].x, 219.5, 'the save carries the baseline for merge');
-    assert.equal(cleared.body.draw_data.page_1.length, 1);
+    const cleared = requests.filter(item => item.path.endsWith('draw-save')).at(-1);
     assert.deepEqual(cleared.body.draw_data.page_2, []);
     assert.equal(state.status, 'synced');
 

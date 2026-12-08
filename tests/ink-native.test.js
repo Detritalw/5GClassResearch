@@ -170,7 +170,7 @@ test('active, page, config, render, clear and undo serialize after ready', () =>
     { type: 'active', active: false },
     { type: 'page', page: 4 },
     { type: 'config', color: '#123456', width: 8, erasing: true },
-    { type: 'render', page: 4, strokes: [{ id: 7, color: '#abcdef', width: 2, points: [{ x: 0.1, y: 0.2 }] }] },
+    { type: 'render', page: 4, strokes: [{ id: -1, color: '#abcdef', width: 2, points: [{ x: 0.1, y: 0.2 }] }] },
     { type: 'clear', page: 4 },
     { type: 'undo' },
   ]);

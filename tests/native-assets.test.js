@@ -29,6 +29,13 @@ test('the native helper source declares a transparent, topmost, non-activating o
   assert.match(source, /"undo"/);
   assert.match(source, /"quit"/);
   assert.match(source, /EraseByStroke/);
+  // Render ids are page positions and may be negative; the helper must keep
+  // them instead of dropping saved/draft strokes or their erase events.
+  assert.match(source, /if \(id == 0\) continue;/);
+  assert.match(source, /if \(id > 0 && id >= nextId\) nextId = id \+ 1;/);
+  assert.match(source, /if \(id != 0\) SendRaw\("\{\\"type\\":\\"erase\\"/);
+  assert.doesNotMatch(source, /if \(id <= 0\) continue/);
+  assert.doesNotMatch(source, /if \(id > 0\) SendRaw/);
 });
 
 test('the helper manifest opts into PerMonitorV2 DPI awareness', () => {

@@ -47,8 +47,8 @@ test('incoming strokes are validated, normalized and page-scoped', () => {
   assert.equal(many.points.length, MAX_POINTS);
 });
 
-test('erase messages deduplicate stroke ids and reject empty or invalid ids', () => {
-  assert.deepEqual(normalizeErase({ page: 2, ids: [3, 3, 5, 0, -1, '7'] }), { page: 2, ids: [3, 5, 7] });
+test('erase messages deduplicate stroke ids and keep negative page positions', () => {
+  assert.deepEqual(normalizeErase({ page: 2, ids: [3, 3, 5, 0, -1, '7'] }), { page: 2, ids: [3, 5, -1, 7] });
   assert.equal(normalizeErase({ page: 2, ids: [] }), null);
   assert.equal(normalizeErase({ page: 0, ids: [1] }), null);
 });
@@ -68,12 +68,16 @@ test('commands serialize the documented JSON-lines shape', () => {
   assert.throws(() => clearCommand('x'), /页码无效/);
   const render = json(renderCommand(2, [
     { id: 7, color: '#abcdef', width: 2, points: [{ x: 0.1, y: 0.2 }] },
+    { id: -1, color: '#123456', width: 3, points: [{ x: 0.2, y: 0.3 }] },
     { id: 8, points: [] },
   ]));
   assert.deepEqual(render, {
     type: 'render',
     page: 2,
-    strokes: [{ id: 7, color: '#abcdef', width: 2, points: [{ x: 0.1, y: 0.2 }] }],
+    strokes: [
+      { id: -1, color: '#abcdef', width: 2, points: [{ x: 0.1, y: 0.2 }] },
+      { id: -2, color: '#123456', width: 3, points: [{ x: 0.2, y: 0.3 }] },
+    ],
   });
 });
 
@@ -84,6 +88,7 @@ test('parseMessage accepts helper events and rejects malformed lines', () => {
   assert.deepEqual(parseMessage('{"type":"error","message":"boom"}'), { type: 'error', message: 'boom' });
   assert.equal(parseMessage('not json'), null);
   assert.equal(parseMessage('{"type":"stroke","page":1,"points":[]}'), null);
+  assert.deepEqual(parseMessage('{"type":"erase","page":2,"ids":[-1,-2]}'), { type: 'erase', page: 2, ids: [-1, -2] });
   assert.equal(parseMessage('{"type":"other"}'), null);
   assert.equal(parseMessage(''), null);
 });

@@ -45,7 +45,7 @@ function normalizeErase(message) {
   const page = Number(message.page);
   if (!Number.isSafeInteger(page) || page < 1) return null;
   const ids = Array.isArray(message.ids)
-    ? [...new Set(message.ids.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))]
+    ? [...new Set(message.ids.map(Number).filter(id => Number.isSafeInteger(id) && id !== 0))]
     : [];
   return ids.length ? { page, ids } : null;
 }
@@ -66,12 +66,14 @@ const configCommand = ({ color, width, erasing } = {}) => command('config', {
 const renderCommand = (page, strokes) => {
   const target = Number(page);
   if (!Number.isSafeInteger(target) || target < 1) throw new Error('批注页码无效');
-  const list = Array.isArray(strokes) ? strokes.map(stroke => {
+  const list = Array.isArray(strokes) ? strokes.map((stroke, index) => {
     const points = Array.isArray(stroke?.points) ? stroke.points.map(point => normalizePoint(point)).filter(Boolean) : [];
     if (!points.length) return null;
-    const id = Number(stroke.id);
     return {
-      id: Number.isSafeInteger(id) && id > 0 ? id : 0,
+      // Render ids are page-local positions, not model ids. Model ids are
+      // reassigned whenever a save round-trip deserializes the page, while the
+      // helper keeps its last render ids until the next render.
+      id: -(index + 1),
       color: typeof stroke.color === 'string' && /^#[0-9a-f]{6}$/i.test(stroke.color) ? stroke.color : DEFAULT_COLOR,
       width: Number.isFinite(Number(stroke.width)) ? Math.min(20, Math.max(1, Number(stroke.width))) : DEFAULT_WIDTH,
       points,
