@@ -1,6 +1,17 @@
 export type ToolKey = 'mouse' | 'ink' | 'eraser' | 'roll' | 'race' | 'quick' | 'photo' | 'score' | 'more' | 'end';
 export type Row = Record<string, unknown>;
 
+export type ActiveRef = { kind?: string; objectId?: unknown } | null | undefined;
+const dismissiblePanels = new Set<ToolKey>(['roll', 'race', 'quick', 'photo']);
+
+// The floating bubble belongs to a live interaction. Once that interaction is
+// ended or replaced, the bubble should fold itself away.
+export function shouldDismissToolPanel(panel: ToolKey | null, before: ActiveRef, after: ActiveRef): boolean {
+  if (!panel || !dismissiblePanels.has(panel) || !before || before.kind !== panel) return false;
+  if (!after || after.kind !== before.kind) return true;
+  return after.objectId !== before.objectId;
+}
+
 export const toolLabels: Record<ToolKey, string> = {
   mouse: '鼠标',
   ink: '批注',

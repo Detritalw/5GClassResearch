@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { Client, describe } from './client';
 import type { Lesson, Row, Session } from './client';
 import { Icon } from './icons';
-import { annotationColors, annotationWidths, photoSummary, quickSummary } from './toolbar-model';
+import { annotationColors, annotationWidths, photoSummary, quickSummary, shouldDismissToolPanel } from './toolbar-model';
 import type { ToolKey } from './toolbar-model';
 import { clearPage, pageStrokes, setPageStrokes, undoLast } from './ink-model';
 import type { LocalInkState } from './ink-model';
@@ -52,7 +52,29 @@ export function PresentationToolbar({ client, separate = false, localInk, onExit
   const current = useRef<Lesson | null>(null);
   const busyRef = useRef(false);
   busyRef.current = busy;
-  const set = (value: Lesson | null) => { current.current = value; setLesson(value); };
+  const panelRef = useRef<ToolKey | null>(null);
+  panelRef.current = panel;
+  const dismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const restarting = useRef(false);
+  const clearDismissTimer = () => {
+    if (dismissTimer.current) { clearTimeout(dismissTimer.current); dismissTimer.current = null; }
+  };
+  const set = (value: Lesson | null) => {
+    const before = current.current?.active;
+    current.current = value;
+    setLesson(value);
+    const openPanel = panelRef.current;
+    if (!shouldDismissToolPanel(openPanel, before, value?.active)) return;
+    clearDismissTimer();
+    dismissTimer.current = setTimeout(() => {
+      dismissTimer.current = null;
+      if (restarting.current || panelRef.current !== openPanel) return;
+      if (current.current?.active?.kind === openPanel) return;
+      setPanel(null);
+      setDetail(null);
+      if (separate) quiet(bridge()?.openToolbarDetails(false));
+    }, 800);
+  };
 
   const refresh = async () => {
     const session = client.accept(await client.request<Session>('session'));
@@ -136,6 +158,8 @@ export function PresentationToolbar({ client, separate = false, localInk, onExit
     const timer = setTimeout(() => setNotice(''), 2500);
     return () => clearTimeout(timer);
   }, [notice]);
+
+  useEffect(() => () => { if (dismissTimer.current) clearTimeout(dismissTimer.current); }, []);
 
   const run = async <T,>(action: string, body: Row | Blob = {}) => {
     if (busy) return undefined;
@@ -304,6 +328,7 @@ export function PresentationToolbar({ client, separate = false, localInk, onExit
       return;
     }
     const runRestart = async () => {
+      restarting.current = true;
       setBusy(true);
       setErr('');
       try {
@@ -317,6 +342,7 @@ export function PresentationToolbar({ client, separate = false, localInk, onExit
         setErr(describe(error));
         await refresh().catch(() => undefined);
       } finally {
+        restarting.current = false;
         setBusy(false);
       }
     };

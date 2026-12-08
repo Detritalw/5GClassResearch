@@ -57,3 +57,23 @@ test('tool labels and annotation presets stay stable', () => {
   assert.deepEqual([...model.annotationColors].length, 4);
   assert.deepEqual([...model.annotationWidths], [3, 5, 8]);
 });
+
+test('an open interaction bubble is dismissed once its interaction ends or is replaced', () => {
+  const race = { kind: 'race', objectId: 'race-1' };
+  assert.equal(model.shouldDismissToolPanel('race', race, { kind: 'race', objectId: 'race-1' }), false);
+  assert.equal(model.shouldDismissToolPanel('race', race, { kind: 'race', objectId: 'race-1', stopped: true, studentName: '林同学' }), false);
+  assert.equal(model.shouldDismissToolPanel('race', race, null), true);
+  assert.equal(model.shouldDismissToolPanel('race', race, undefined), true);
+  assert.equal(model.shouldDismissToolPanel('race', race, { kind: 'race', objectId: 'race-2' }), true);
+  assert.equal(model.shouldDismissToolPanel('race', race, { kind: 'roll', objectId: 'roll-1' }), true);
+});
+
+test('bubbles stay open for unrelated panels, other tools, and missing prior state', () => {
+  const quick = { kind: 'quick', objectId: 'quick-1' };
+  assert.equal(model.shouldDismissToolPanel('quick', quick, null), true);
+  assert.equal(model.shouldDismissToolPanel('score', { kind: 'score', objectId: 'score-1' }, null), false);
+  assert.equal(model.shouldDismissToolPanel('ink', { kind: 'ink' }, null), false);
+  assert.equal(model.shouldDismissToolPanel(null, quick, null), false);
+  assert.equal(model.shouldDismissToolPanel('race', null, null), false);
+  assert.equal(model.shouldDismissToolPanel('race', { kind: 'roll', objectId: 'roll-1' }, null), false);
+});
