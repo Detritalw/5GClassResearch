@@ -17,7 +17,7 @@ import { PushPanel } from './push-view';
 import { AiPlansPanel, AiReportsPanel } from './ai-view';
 import { MaterialUploadPanel, RecordedUploadPanel } from './upload-view';
 import { detailMatches, pageHash, selectedTab, tabFromHash, tabsForPage } from './navigation';
-import { Icon } from './icons';
+import { Icon, FileTypeIcon } from './icons';
 
 export const sections = [['score','学生与小组评分'],['roster','班级与学生'],['evaluation','综合评价与德育'],['resources','教学资源'],['exams','作业与考务'],['analysis','学情与课堂分析'],['push','智能推送'],['ai','AI 助手'],['notices','站内通知'],['recorded','课堂录播'],['settings','个人设置'],['catalog','接口工作台']];
 const withClass = new Set(['roster','evaluation','study-wrong','lessons','moral-praise']);
@@ -48,9 +48,9 @@ function chapterChoices(value: unknown, depth = 0): (ChapterOption & { label: st
     return [...current, ...chapterChoices(chapter.children, depth + 1)];
   });
 }
-function Sheet({ rows, render, select }: { rows: Row[]; render?: (r: Row) => ReactNode; select?: (r: Row) => ReactNode }) {
+function Sheet({ rows, render, select, file }: { rows: Row[]; render?: (r: Row) => ReactNode; select?: (r: Row) => ReactNode; file?: (r: Row) => string }) {
   if (!rows.length) return <p className="empty">暂无符合条件的记录。</p>;
-  return <ul className="tile-list">{rows.map((r,i) => <li className="item" key={i}><div>{select?.(r)}{!select && <strong>{name(r) || '记录 ' + (i + 1)}</strong>}<RowSummary row={r} /></div><div className="actions">{render?.(r)}</div></li>)}</ul>;
+  return <ul className="tile-list">{rows.map((r,i) => <li className="item" key={i}><div className={file && !select ? 'file-block' : undefined}>{file && !select && <FileTypeIcon compact name={file(r)} />}<div>{select?.(r)}{!select && <strong>{name(r) || '记录 ' + (i + 1)}</strong>}<RowSummary row={r} /></div></div><div className="actions">{render?.(r)}</div></li>)}</ul>;
 }
 
 export function Workbench({ page, initialTab, client, classes, onExpired, onRefresh }: { page: string; initialTab?: string; client: Client; classes: Choice[]; onExpired: () => void; onRefresh: () => void }) {
@@ -196,6 +196,8 @@ export function Workbench({ page, initialTab, client, classes, onExpired, onRefr
   </>;
   const bare = ['permissions','catalog','assistants','plans','study-classes','study-options','current-exam-marking','current-exams'].includes(tab);
   const showFilters = !bare || tab === 'catalog';
+  const fileOf = (r: Row) => str(r.file_name || r.fileName || r.resource_name || r.video_name || r.name || r.title || r.video_url);
+  const sheetFile = tab === 'paper-tasks' || tab === 'recordings' || (tab === 'resource-plaza' && kind === 1) ? fileOf : undefined;
   const title = sections.find(s => s[0] === page)?.[1] || '教师工作台';
   return <><div className="page-heading"><div><h1>{title}</h1></div></div>{err && <p role="alert" className="message error">{err}</p>}{notice && <p role="status" className="message">{notice}</p>}
     {(tabsForPage(page)?.length ?? 0) > 1 && <nav className="tabs" aria-label={title}>{tabsForPage(page).map(([key,label]) => <button className={tab === key ? 'selected' : ''} key={key} onClick={() => change(key)}>{label}</button>)}</nav>}
@@ -214,7 +216,7 @@ export function Workbench({ page, initialTab, client, classes, onExpired, onRefr
     {tab === 'exams' && <button disabled={busy} onClick={() => { setEdit('exam'); setForm({ _new:true }); }}><Icon name="add" size={16} />新建考试</button>}
     {tab === 'notices' && loaded && <div className="actions"><span>未读 {str(asRow(data).unread)}</span><button disabled={busy} onClick={() => void request('notice-read', { all:true, type:kind }, '将本组消息全部标为已读？').then(v => { if (v !== undefined) void load(pageNo); })}><Icon name="check" size={16} />全部已读</button></div>}
     {tab === 'evaluation' && loaded && <div className="actions"><button disabled={busy} onClick={() => void exportEvaluation('summary')}><Icon name="export" size={16} />导出汇总</button><button disabled={busy} onClick={() => void exportEvaluation('current')}><Icon name="export" size={16} />导出当前列表</button></div>}
-    {loaded && (rows.length || Array.isArray(data) || childLists.some(k => k in asRow(data)) ? <Sheet rows={visible} render={rowActions} select={tab === 'score-list' ? r => <label className="check"><input type={type === 'group' ? 'radio' : 'checkbox'} name={type === 'group' ? 'score-group' : undefined} checked={selected.includes(rowId(r))} onChange={e => setSelected(type === 'group' ? [rowId(r)] : e.target.checked ? [...selected, rowId(r)] : selected.filter(x => x !== rowId(r)))} />{name(r)}</label> : undefined} /> : <ReadableDetail value={data} />)}
+    {loaded && (rows.length || Array.isArray(data) || childLists.some(k => k in asRow(data)) ? <Sheet rows={visible} render={rowActions} file={sheetFile} select={tab === 'score-list' ? r => <label className="check"><input type={type === 'group' ? 'radio' : 'checkbox'} name={type === 'group' ? 'score-group' : undefined} checked={selected.includes(rowId(r))} onChange={e => setSelected(type === 'group' ? [rowId(r)] : e.target.checked ? [...selected, rowId(r)] : selected.filter(x => x !== rowId(r)))} />{name(r)}</label> : undefined} /> : <ReadableDetail value={data} />)}
     {loaded && !bare && tab !== 'score-list' && <div className="actions"><button disabled={busy || pageNo <= 1} onClick={() => void load(pageNo-1)}>上一页</button><span>第 {pageNo} 页{limit > 0 ? ' / ' + limit : ''}</span><button disabled={busy || !rows.length || (limit > 0 && pageNo >= limit)} onClick={() => void load(pageNo+1)}>下一页</button></div>}
     {!loaded && !busy && <p className="empty">选择条件后点击查询</p>}</section>
     {tab === 'handouts' && resultsFor && <HandoutResults client={client} handout={resultsFor} onClose={() => setResultsFor(null)} onExpired={onExpired} />}

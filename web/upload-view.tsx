@@ -2,6 +2,7 @@ import { confirmDialog } from './dialog';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { asRow, Client, ClientError, describe, list, str } from './client';
 import type { Row } from './client';
+import { FileTypeIcon } from './icons';
 
 const CHUNK = 8 * 1024 * 1024;
 const MATERIAL_TYPES: [number, string][] = [[1, '微课'], [2, '影音'], [3, '课件'], [4, '教案'], [5, '其它'], [6, '工具']];
@@ -83,7 +84,7 @@ export function RecordedUploadPanel({ client, onExpired, onDone }: { client: Cli
   const grades = list(options?.grades), subjects = list(options?.subjects), types = list(options?.courseTypes);
   return <section className="panel"><h2>上传录播</h2>
     {error && <p role="alert" className="message error">{error}</p>}{notice && <p role="status" className="message">{notice}</p>}{startError && <p role="alert" className="message error">{startError}</p>}
-    {task ? <div className="stack"><p><strong>{str(task.title)}</strong> · {str(task.fileName)} · {megabytes(Number(task.fileSize) || 0)}</p>
+    {task ? <div className="stack"><p className="file-line"><FileTypeIcon compact name={str(task.fileName)} /><span><strong>{str(task.title)}</strong> · {str(task.fileName)} · {megabytes(Number(task.fileSize) || 0)}</span></p>
       <p>{str(task.phaseLabel)} · {str(task.progress)}%</p><span className="meter" role="img" aria-label={`上传进度 ${str(task.progress)}%`}><span className="meter-fill" style={{ width: Math.max(0, Math.min(100, Number(task.progress) || 0)) + '%' }} /></span>
       {transfer > 0 && <p className="muted">正在上传：{transfer}%</p>}{str(task.error) && <p className="message error">{str(task.error)}</p>}
       <div className="actions"><button disabled={busy || !task.canPause} onClick={() => void control('recorded-upload-pause', '确认暂停上传？')}>暂停</button><button disabled={busy || !task.canResume} onClick={() => void resume()}>继续</button><button className="danger" disabled={busy || !task.canCancel} onClick={() => void control('recorded-upload-cancel', '确认取消上传并删除已上传的录播文件？')}>取消上传</button><button disabled={busy} onClick={() => void status()}>刷新状态</button></div>
@@ -151,7 +152,7 @@ export function MaterialUploadPanel({ client, onExpired, onDone }: { client: Cli
   return <section className="panel"><h2>上传素材</h2>
     {error && <p role="alert" className="message error">{error}</p>}{notice && <p role="status" className="message">{notice}</p>}
     {rows.length ? <div className="stack"><div className="scroll-table"><table><thead><tr><th scope="col">文件</th><th scope="col">名称</th><th scope="col">分类</th><th scope="col">共享</th><th scope="col">状态</th></tr></thead><tbody>{rows.map(row => { const index = Number(row.index), edit = edits[index] || {}; return <tr key={index}>
-      <th scope="row">{str(row.name)} · {megabytes(Number(row.bytes) || 0)}</th>
+      <th scope="row"><span className="file-cell"><FileTypeIcon compact name={str(row.name)} /><span>{str(row.name)} · {megabytes(Number(row.bytes) || 0)}</span></span></th>
       <td><input value={str(edit.name ?? row.name)} maxLength={20} onChange={event => setEdits({ ...edits, [index]: { ...edit, name: event.target.value } })} /></td>
       <td><select value={Number(edit.materialType ?? row.materialType)} onChange={event => setEdits({ ...edits, [index]: { ...edit, materialType: Number(event.target.value) } })}>{MATERIAL_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></td>
       <td><select value={Number(edit.share ?? 2)} onChange={event => setEdits({ ...edits, [index]: { ...edit, share: Number(event.target.value) } })}><option value={1}>共享</option><option value={2}>不共享</option></select></td>
@@ -159,7 +160,7 @@ export function MaterialUploadPanel({ client, onExpired, onDone }: { client: Cli
       <div className="save-bar"><span>上传结果未知的文件不会自动重试；全部上传完成后才能登记。</span><button disabled={busy} onClick={() => void status()}>刷新状态</button><button className="primary" disabled={busy || !rows.length || rows.some(row => row.state !== 'uploaded')} onClick={() => void register()}>确认登记</button></div></div>
     : <div className="stack"><div className="form-row"><label>目标章节<select value={catalogId} onChange={event => setCatalogId(Number(event.target.value))}>{list(options?.chapters).map(row => <option key={str(row.id)} value={Number(row.id)}>{'—'.repeat(Number(row.depth) || 0)} {str(row.name)}</option>)}</select></label>
       <label>素材文件（单个小于 400MB，最多 20 个）<input type="file" multiple onChange={event => setFiles(Array.from(event.target.files || []))} /></label></div>
-      {files.length > 0 && <p className="muted">已选择 {files.length} 个文件：{files.map(item => item.name).join('、')}</p>}
+      {files.length > 0 && <p className="muted file-picks">已选择 {files.length} 个文件：{files.map(item => <span className="file-cell" key={item.name + ':' + item.lastModified}><FileTypeIcon compact name={item.name} /><span>{item.name}</span></span>)}</p>}
       <div className="save-bar"><span>上传后可修改名称、分类和共享设置，再统一登记。</span><button className="primary" disabled={busy || !files.length || !catalogId} onClick={() => void submit()}>上传文件</button></div></div>}
   </section>;
 }

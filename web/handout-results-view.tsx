@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { asRow, Client, ClientError, describe, field, list, str } from './client';
 import type { Row } from './client';
 import { toCsv } from './csv';
+import { FileTypeIcon } from './icons';
 
 type Table = { columns: string[]; rows: { label: string; cells: string[]; nested: Table | null }[] };
 type Student = { id: number; name: string; score: number | null; answered: number; wrong: number | null };
@@ -34,7 +35,7 @@ function AttachmentList({ items, title }: { items: Attachment[]; title: string }
   if (!items.length) return null;
   return <div className="attachments">{items.map(item => IMAGE.has(item.kind)
     ? <figure key={item.path}><img src={item.preview} alt={`${title} ${item.path}`} loading="lazy" /><figcaption>{item.path} · <a href={item.preview} target="_blank" rel="noopener noreferrer">原图</a></figcaption></figure>
-    : <p key={item.path}><a href={item.preview} target="_blank" rel="noopener noreferrer">打开附件 {item.path}{item.kind ? '（' + item.kind + '）' : ''}</a></p>)}</div>;
+    : <p key={item.path} className="file-line"><FileTypeIcon compact name={item.path} ext={item.kind} /><a href={item.preview} target="_blank" rel="noopener noreferrer">打开附件 {item.path}{item.kind ? '（' + item.kind + '）' : ''}</a></p>)}</div>;
 }
 
 function FieldList({ fields }: { fields: [string, string][] }) {

@@ -867,6 +867,12 @@ details.panel > summary { cursor: pointer; font-weight: 600; }
 .file-type-icon.excel { background: oklch(.54 .15 152 / .14); color: #217346; }
 .file-type-icon.image { background: oklch(.6 .16 300 / .14); color: #8764b8; }
 .file-type-icon.video { background: oklch(.58 .17 220 / .14); color: #0078d4; }
+.file-type-icon.compact { width: 32px; height: 32px; border-radius: 9px; font-size: 19px; }
+.file-block { display: flex; align-items: flex-start; gap: .6rem; min-width: 0; flex: 1 1 15rem; }
+.file-block > div { min-width: 0; }
+.file-cell { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; }
+.file-line { display: flex; align-items: center; gap: .55rem; min-width: 0; }
+.file-picks { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; }
 :root[data-theme="dark"] .file-type-icon.ppt { color: #ff7a59; }
 :root[data-theme="dark"] .file-type-icon.pdf { color: #ff6b6e; }
 :root[data-theme="dark"] .file-type-icon.word { color: #69a1ff; }

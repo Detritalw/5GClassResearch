@@ -2,7 +2,7 @@ import { confirmDialog } from './dialog';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { asRow, ClientError, describe, list, str } from './client';
-import { Icon } from './icons';
+import { Icon, FileTypeIcon } from './icons';
 import type { Client, Row } from './client';
 
 type Kind = 'task' | 'exam';
@@ -335,7 +335,7 @@ export function TaskEditor({ client, kind, row, onClose, onSaved, onExpired }: {
       </div>}
       </fieldset>
       {kind === 'task' && <fieldset><legend>内容与分值</legend><label className="check"><input type="checkbox" checked={scoreSet} onChange={event => setScoreSet(event.target.checked)} />启用自定义分值</label><div className="actions"><button type="button" onClick={() => void openPicker(2)}>从资源库添加</button><span className="pill">内容 {resources.length} · 总分 {total}</span></div>
-        {resources.map(resource => <article className="editor-item" key={resource.resource_type + ':' + resource.resource_id}><div className="between"><strong>{resource.name || ('资源 ' + resource.resource_id)}</strong><button type="button" className="danger" onClick={() => remove(resource.resource_id)}>移除</button></div>{scoreSet && resource.ask_list.map(ask => <label className="score-row" key={int(ask.ask_id)}>小问 {int(ask.ask_id)}<input type="number" min="0" value={text(ask.score)} onChange={event => setScore(resource.resource_id, int(ask.ask_id), event.target.value)} /></label>)}</article>)}
+        {resources.map(resource => <article className="editor-item" key={resource.resource_type + ':' + resource.resource_id}><div className="between"><strong className="file-cell"><FileTypeIcon compact name={resource.name} /><span>{resource.name || ('资源 ' + resource.resource_id)}</span></strong><button type="button" className="danger" onClick={() => remove(resource.resource_id)}>移除</button></div>{scoreSet && resource.ask_list.map(ask => <label className="score-row" key={int(ask.ask_id)}>小问 {int(ask.ask_id)}<input type="number" min="0" value={text(ask.score)} onChange={event => setScore(resource.resource_id, int(ask.ask_id), event.target.value)} /></label>)}</article>)}
       <label>作业要求<textarea value={demand} maxLength={100} onChange={event => setDemand(event.target.value)} /></label></fieldset>}
       {kind === 'exam' && <fieldset><legend>关联章节与题目</legend><div className="actions">{catalogIds.map(id => { const chapter = chapterRows.find(value => int(value.id) === id); return <button type="button" key={id} className="selected" aria-label={'移除 ' + (chapter?.label || id)} onClick={() => setCatalogIds(current => current.filter(value => value !== id))}>{chapter?.label || id}<Icon name="close" size={16} /></button>; })}<button type="button" onClick={() => void openPicker(1)}>从资源库添加题目</button><span className="pill">题目 {itemCount} · 总分 {total}</span></div>
         {examGroups.map(group => <section className="subpanel" key={group.name}><h3>{group.name}</h3>{group.question_list.map(question => <article className="editor-item" key={question.id}><div className="between"><strong>{question.name || ('题目 ' + question.id)}</strong><button type="button" className="danger" onClick={() => remove(question.id)}>移除</button></div>{list(question.ask_list).map(ask => <label className="score-row" key={int(ask.ask_id)}>小问 {int(ask.ask_id)}<input type="number" min="0" value={text(ask.score)} onChange={event => setScore(question.id, int(ask.ask_id), event.target.value)} /></label>)}</article>)}</section>)}
