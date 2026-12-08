@@ -42,6 +42,9 @@ function renderEntry() {
         const bubble = (panel, active, detail) => renderToStaticMarkup(
           React.createElement(ToolBubble, { panel, lesson: lesson(active), detail: detail || null, busy: false, error: '', ink, handlers })
         );
+        const layered = (over) => renderToStaticMarkup(
+          React.createElement(ToolBubble, { panel: 'ink', lesson: lesson(null), detail: null, busy: false, error: '', ink: { ...ink, setLayer: noop, ...over }, handlers })
+        );
         module.exports = {
           toolbar: renderToStaticMarkup(React.createElement(PresentationToolbar, { client: new Client(), separate: true })),
           roll: bubble('roll', { kind: 'roll', objectId: 7, studentId: 1, studentName: '林小雨', stopped: true, results: null }),
@@ -57,6 +60,8 @@ function renderEntry() {
           conflict: bubble('roll', { kind: 'quick', objectId: 9, studentId: null, studentName: '', stopped: false, results: null }),
           more: bubble('more', null),
           ink: bubble('ink', null),
+          nativeLayer: layered({ layer: 'native', layerLabel: 'Windows 原生层', layerReason: 'load-timeout', layerMessage: '透明批注层加载超时', layerAvailable: { electron: true, native: true, office: true } }),
+          officeLayer: layered({ layer: 'office', layerLabel: 'Office 自带画笔', layerReason: 'native-exit', layerMessage: '原生批注层已退出', layerNotice: 'Office 自带画笔的笔迹由 PowerPoint/WPS 管理，不会写入课堂批注数据。', layerAvailable: { electron: true, native: true, office: true } }),
           end: bubble('end', null),
           analysis: bubble('more', null, { kind: 'analysis', value: { all_times: 14, correct_rate: 82 } }),
           inkOverlay: renderToStaticMarkup(React.createElement(InkOverlay)),
@@ -118,6 +123,13 @@ test('toolbar and teacher bubbles render without raw JSON', () => {
     assert.match(markup.ink, /画笔/);
     assert.match(markup.ink, /橡皮/);
     assert.match(markup.ink, /第 3 页 · 本机草稿/);
+    assert.match(markup.nativeLayer, /data-layer="native"/);
+    assert.match(markup.nativeLayer, /Windows 原生层/);
+    assert.match(markup.nativeLayer, /透明批注层加载超时/);
+    assert.match(markup.officeLayer, /data-layer="office"/);
+    assert.match(markup.officeLayer, /Office 自带画笔/);
+    assert.match(markup.officeLayer, /ink-layer-notice/);
+    assert.match(markup.officeLayer, /不会写入课堂批注数据/);
     assert.match(markup.end, /仅下课/);
     assert.match(markup.end, /仅退出放映/);
     assert.match(markup.end, /下课并退出放映/);

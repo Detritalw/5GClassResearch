@@ -13,6 +13,14 @@ export type InkControls = {
   syncStatus?: import('./ink-sync-controller').InkSyncStatus;
   hasDraft?: boolean;
   pageSource?: 'unknown' | 'auto' | 'manual';
+  layer?: 'electron' | 'native' | 'office' | 'none';
+  layerLabel?: string;
+  layerReason?: string;
+  layerMessage?: string;
+  layerNotice?: string;
+  manualLayer?: string;
+  layerAvailable?: { electron?: boolean; native?: boolean; office?: boolean };
+  setLayer?: (layer: 'auto' | 'electron' | 'native' | 'office') => void;
   setActive: (value: boolean) => void;
   setColor: (value: string) => void;
   setWidth: (value: number) => void;
@@ -346,6 +354,17 @@ function InkPanel({ ink }: { ink: InkControls }) {
     </div>
     <div className="ink-colors" aria-label="画笔颜色">{annotationColors.map(color => <button key={color} className={'ink-color' + (ink.color === color ? ' on' : '')} aria-pressed={ink.color === color} style={{ background: color }} aria-label={'颜色 ' + color} onClick={() => { ink.setColor(color); ink.setErasing(false); ink.setActive(true); }} />)}</div>
     <div className="ink-widths" aria-label="画笔粗细">{annotationWidths.map(width => <button key={width} className={'ink-width' + (ink.width === width ? ' on' : '')} aria-pressed={ink.width === width} onClick={() => { ink.setWidth(width); if (!ink.active) ink.setActive(true); }}><i style={{ width: width * 2, height: width }} /></button>)}</div>
+    {ink.layer && <div className="ink-layer" role="status" data-layer={ink.layer} data-reason={ink.layerReason || ''}>
+      <span>批注层：<strong>{ink.layerLabel || ink.layer}</strong>{ink.manualLayer && ink.manualLayer !== 'auto' ? '（手动）' : ''}</span>
+      {ink.layerMessage && <small>{ink.layerMessage}</small>}
+      {ink.layerNotice && <small className="ink-layer-notice">{ink.layerNotice}</small>}
+    </div>}
+    {ink.setLayer && <div className="ink-layer-choice" role="group" aria-label="批注层">
+      {([['auto', '自动'], ['electron', '透明层'], ['native', '原生层'], ['office', 'Office 画笔']] as const).map(([value, text]) => {
+        const available = value === 'native' ? Boolean(ink.layerAvailable?.native) : value === 'office' ? Boolean(ink.layerAvailable?.office) : true;
+        return <button key={value} className={'bubble-action' + ((ink.manualLayer || 'auto') === value ? ' on' : '')} disabled={!available} onClick={() => ink.setLayer?.(value)}>{text}</button>;
+      })}
+    </div>}
     {ink.setPage && <div className="ink-page"><button className="ink-page-btn" onClick={() => ink.setPage?.(Math.max(1, ink.page - 1))} aria-label="上一页批注"><Icon name="left" size={16} /></button><span>第 {ink.page || 1} 页</span><button className="ink-page-btn" onClick={() => ink.setPage?.((ink.page || 1) + 1)} aria-label="下一页批注"><Icon name="right" size={16} /></button></div>}
     {ink.setPage && ink.pageSource !== 'auto' && <p className="bubble-muted" role="status">请确认批注页码</p>}
     <p className="bubble-muted" role="status">第 {ink.page || 1} 页 · {({ loading: '读取中', pending: '待保存', synced: ink.autoSave ? '已同步' : '本机草稿', error: '同步暂停', uncertain: '同步暂停', draft: '本机草稿', off: '本机草稿' } as const)[ink.syncStatus || 'off']}</p>

@@ -5,9 +5,11 @@ import type { Session } from './client';
 import { clearPage, undoLast, pageStrokes, setPageStrokes } from './ink-model';
 import type { InkPages } from './ink-model';
 import { useInkSync } from './use-ink-sync';
+import { mergeNativeStroke, eraseNativeStrokes } from './ink-native-events';
+import type { NativeStrokeEvent, NativeEraseEvent } from './ink-native-events';
 import { onLessonChange } from './lesson-bus';
 
-type InkState = { page?: number; active?: boolean; color?: string; width?: number; erasing?: boolean; key?: number | null; handout?: number | null; materialId?: number | null; lessonId?: number | null };
+type InkState = { page?: number; active?: boolean; color?: string; width?: number; erasing?: boolean; key?: number | null; handout?: number | null; materialId?: number | null; lessonId?: number | null; inkLayer?: 'electron' | 'native' | 'office' | 'none'; inkLayerLabel?: string; inkLayerReason?: string; inkLayerMessage?: string; inkLayerNotice?: string; inkManualLayer?: string; inkLayerAvailable?: { electron?: boolean; native?: boolean; office?: boolean } };
 type InkCommand = { type: 'clear' | 'undo'; page?: number };
 
 export function InkOverlay() {
@@ -69,6 +71,11 @@ export function InkOverlay() {
   retryRef.current = sync.retry;
   const readFailedRef = useRef(sync.readFailed);
   readFailedRef.current = sync.readFailed;
+  const canEditRef = useRef(sync.canEdit); canEditRef.current = sync.canEdit;
+  const statusRef = useRef(sync.status); statusRef.current = sync.status;
+  const sessionReadyRef = useRef(sessionReady); sessionReadyRef.current = sessionReady;
+  const scopeRef = useRef(scope); scopeRef.current = scope;
+  const pageRef = useRef(page); pageRef.current = page;
   // A failed baseline read must not leave the pen permanently inert; reopening
   // or page changes retry the read while local strokes stay in a draft.
   useEffect(() => {
@@ -96,8 +103,29 @@ export function InkOverlay() {
       ? clearPage(previous, page)
       : setPageStrokes(previous, page, undoLast(pageStrokes(previous, page))));
   }), [sync.canEdit, sync.status, scope, sessionReady]);
+  // Native-layer strokes arrive already normalized to 0..1, so they join the
+  // same page model, draft and save path as canvas strokes.
+  useEffect(() => window.fivegDesktop?.onInkNativeStroke?.((event: NativeStrokeEvent) => {
+    if (!event || !canEditRef.current || !sessionReadyRef.current) return;
+    if (scopeRef.current && statusRef.current === 'off') return;
+    const next = mergeNativeStroke(pagesRef.current, event, pageRef.current);
+    if (next && next !== pagesRef.current) updateRef.current(next);
+  }), []);
+  useEffect(() => window.fivegDesktop?.onInkNativeErase?.((event: NativeEraseEvent) => {
+    if (!event || !canEditRef.current || !sessionReadyRef.current) return;
+    if (scopeRef.current && statusRef.current === 'off') return;
+    const next = eraseNativeStrokes(pagesRef.current, event, pageRef.current);
+    if (next && next !== pagesRef.current) updateRef.current(next);
+  }), []);
+  useEffect(() => {
+    if (state.inkLayer !== 'native') return;
+    void window.fivegDesktop?.renderInk?.(page, pageStrokes(pages, page));
+  }, [state.inkLayer, page, pages]);
+  useEffect(() => window.fivegDesktop?.onInkNativeReady?.(() => {
+    void window.fivegDesktop?.renderInk?.(pageRef.current, pageStrokes(pagesRef.current, pageRef.current));
+  }), []);
 
-  return <div className="ink-stage">
+  return <div className="ink-stage" data-ink-layer={state.inkLayer || 'electron'} data-ink-reason={state.inkLayerReason || ''}>
     <InkCanvas
       page={page}
       pages={pages}
@@ -108,5 +136,10 @@ export function InkOverlay() {
       erasing={Boolean(state.erasing)}
       onStrokeStart={() => { const bridge = window.fivegDesktop; if (bridge) void bridge.raiseToolbar().catch(() => undefined); }}
     />
+    {state.active && state.inkLayer && state.inkLayer !== 'electron' && <div className="ink-layer-status" role="status" data-layer={state.inkLayer}>
+      <strong>{state.inkLayerLabel || state.inkLayer}</strong>
+      {state.inkLayerMessage && <span>{state.inkLayerMessage}</span>}
+      {state.inkLayerNotice && <span className="ink-layer-notice">{state.inkLayerNotice}</span>}
+    </div>}
   </div>;
 }

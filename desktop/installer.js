@@ -25,8 +25,10 @@ function signAppDir(appDir) {
     process.stdout.write('已设置 CSC_LINK，但应用 exe 签名只能在 Windows 上执行；安装器仍由 electron-builder 签名。\n');
     return;
   }
-  const exes = readdirSync(appDir).filter(name => name.toLowerCase().endsWith('.exe'));
-  if (!exes.length) return;
+  const files = readdirSync(appDir).filter(name => name.toLowerCase().endsWith('.exe')).map(name => join(appDir, name));
+  const nativeHelper = join(appDir, 'resources', 'app.asar.unpacked', 'desktop', 'native-ink', 'bin', 'NativeInk.exe');
+  if (existsSync(nativeHelper)) files.push(nativeHelper);
+  if (!files.length) return;
   const link = process.env.CSC_LINK || process.env.WIN_CSC_LINK;
   let pfx = link, temp = '';
   if (!existsSync(link)) {
@@ -35,7 +37,7 @@ function signAppDir(appDir) {
     pfx = temp;
   }
   try {
-    const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(__dirname, 'sign-files.ps1'), '-Pfx', pfx, '-Files', ...exes.map(name => join(appDir, name))];
+    const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(__dirname, 'sign-files.ps1'), '-Pfx', pfx, '-Files', ...files];
     if (process.env.CSC_KEY_PASSWORD) args.push('-PasswordPlain', process.env.CSC_KEY_PASSWORD);
     execFileSync('powershell', args, { stdio: 'inherit' });
   } finally {

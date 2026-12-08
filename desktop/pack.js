@@ -2,13 +2,26 @@
 'use strict';
 const { packager } = require('@electron/packager');
 const { cp, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
+const { existsSync } = require('node:fs');
 const { join, resolve } = require('node:path');
 const { tmpdir } = require('node:os');
 const { execFileSync } = require('node:child_process');
 const root = resolve(__dirname,'..');
+function buildNativeInk() {
+  const helper = join(__dirname, 'native-ink', 'bin', 'NativeInk.exe');
+  if (process.platform !== 'win32') {
+    if (!existsSync(helper)) process.stdout.write('当前不是 Windows，跳过原生批注层构建；Office 画笔回退仍可用。\n');
+    return;
+  }
+  if (!existsSync(helper)) {
+    execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(__dirname, 'native-ink', 'build.ps1')], { stdio: 'inherit' });
+  }
+  if (!existsSync(helper)) throw new Error('原生批注层构建失败：缺少 native-ink/bin/NativeInk.exe');
+}
 async function main() {
   const stage = await mkdtemp(join(tmpdir(),'fiveg-desktop-'));
   try {
+    buildNativeInk();
     const pkg = JSON.parse(await readFile(join(root,'package.json'),'utf8'));
     const electronVersion = require('electron/package.json').version;
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
@@ -22,7 +35,7 @@ async function main() {
     await writeFile(join(stage,'package.json'),JSON.stringify(manifest,null,2));
     await cp(join(root,'package-lock.json'),join(stage,'package-lock.json'));
     runNpm(['ci','--omit=dev'],{cwd:stage});
-    const output = await packager({ dir:stage, out:join(__dirname,'out'), name:'5G Classroom', executableName:'5GClassroom', platform:'win32', arch:process.env.FIVEG_WINDOWS_ARCH || 'x64', electronVersion, icon:join(__dirname,'icon.ico'), asar:{unpack:'**/*.ps1'}, overwrite:true, prune:false });
+    const output = await packager({ dir:stage, out:join(__dirname,'out'), name:'5G Classroom', executableName:'5GClassroom', platform:'win32', arch:process.env.FIVEG_WINDOWS_ARCH || 'x64', electronVersion, icon:join(__dirname,'icon.ico'), asar:{unpack:'**/*.{ps1,exe,manifest,config}'}, overwrite:true, prune:false });
     process.stdout.write(output.join(String.fromCharCode(10)) + String.fromCharCode(10));
   } finally { await rm(stage,{recursive:true,force:true}); }
 }

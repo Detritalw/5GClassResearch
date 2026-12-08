@@ -12,8 +12,11 @@ import { Icon } from './icons';
 export type LocalDeck = { name: string; bytes: number[] | Uint8Array | ArrayBuffer; key?: number; handout?: number; materialId?: number; lessonId?: number };
 export type Download = { stage: string; name?: string; message?: string; received?: number; total?: number; open?: boolean };
 export type TrustInfo = { status: string; signed?: boolean; trusted?: boolean; subject?: string; thumbprint?: string; notAfter?: string; message?: string; installed?: boolean; removed?: boolean };
-export type InkStateMessage = { page?: number; pageSource?: 'unknown' | 'auto' | 'manual'; active?: boolean; color?: string; width?: number; erasing?: boolean; key?: number | null; handout?: number | null; materialId?: number | null; lessonId?: number | null };
+export type InkStateMessage = { page?: number; pageSource?: 'unknown' | 'auto' | 'manual'; active?: boolean; color?: string; width?: number; erasing?: boolean; key?: number | null; handout?: number | null; materialId?: number | null; lessonId?: number | null; inkLayer?: 'electron' | 'native' | 'office' | 'none'; inkLayerLabel?: string; inkLayerReason?: string; inkLayerMessage?: string; inkLayerNotice?: string; inkManualLayer?: string; inkLayerAvailable?: { electron?: boolean; native?: boolean; office?: boolean } };
 export type InkCommandMessage = { type: 'clear' | 'undo'; page?: number };
+export type InkLayer = 'auto' | 'electron' | 'native' | 'office';
+export type NativeStrokeMessage = { page?: number; id?: number; color?: string; width?: number; points?: { x: number; y: number }[] };
+export type NativeEraseMessage = { page?: number; ids?: number[] };
 export type DesktopBridge = {
   saveCourseware: (data: { handout: number; key: number }) => Promise<Partial<LocalDeck>>;
   cancelCourseware: () => Promise<void>;
@@ -32,9 +35,11 @@ export type DesktopBridge = {
   setInkDraft?: (key: string, value: string) => void;
   removeInkDraft?: (key: string) => void;
   setInkMode: (active: boolean) => Promise<void>;
+  setInkLayer?: (layer: InkLayer) => Promise<void>;
   setInkConfig: (config: { color?: string; width?: number; erasing?: boolean }) => Promise<void>;
   setInkPage: (page: number) => Promise<void>;
   requestInkState: () => Promise<InkStateMessage>;
+  renderInk?: (page: number, strokes: InkPages[number]) => Promise<void>;
   raiseToolbar: () => Promise<void>;
   choosePhoto: () => Promise<{ name: string; bytes: Uint8Array } | null>;
   capturePhoto: () => Promise<{ name: string; bytes: Uint8Array } | null>;
@@ -45,6 +50,9 @@ export type DesktopBridge = {
   onLessonChanged?: (cb: (reason: string) => void) => () => void;
   onInkState: (cb: (state: InkStateMessage) => void) => () => void;
   onInkCommand: (cb: (command: InkCommandMessage) => void) => () => void;
+  onInkNativeStroke?: (cb: (stroke: NativeStrokeMessage) => void) => () => void;
+  onInkNativeErase?: (cb: (erase: NativeEraseMessage) => void) => () => void;
+  onInkNativeReady?: (cb: () => void) => () => void;
   onInkStrokeStart?: (cb: () => void) => () => void;
   onToolbarCollapsed?: (cb: (collapsed: boolean) => void) => () => void;
 };

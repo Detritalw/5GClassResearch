@@ -42,6 +42,13 @@ export function PresentationToolbar({ client, separate = false, localInk, onExit
   const [inkScope, setInkScope] = useState('');
   const [inkStatus, setInkStatus] = useState<import('./ink-sync-controller').InkSyncStatus>('off');
   const [inkHasDraft, setInkHasDraft] = useState(false);
+  const [inkLayer, setInkLayer] = useState<'electron' | 'native' | 'office' | 'none'>('electron');
+  const [inkLayerLabel, setInkLayerLabel] = useState('Electron 覆盖层');
+  const [inkLayerReason, setInkLayerReason] = useState('');
+  const [inkLayerMessage, setInkLayerMessage] = useState('');
+  const [inkLayerNotice, setInkLayerNotice] = useState('');
+  const [inkManualLayer, setInkManualLayer] = useState('auto');
+  const [inkLayerAvailable, setInkLayerAvailable] = useState<{ electron?: boolean; native?: boolean; office?: boolean }>({ electron: true, native: false, office: false });
   const current = useRef<Lesson | null>(null);
   const busyRef = useRef(false);
   busyRef.current = busy;
@@ -82,6 +89,13 @@ export function PresentationToolbar({ client, separate = false, localInk, onExit
       if (state.color) setInkColor(state.color);
       if (state.width) setInkWidth(state.width);
       if (typeof state.erasing === 'boolean') setInkErasing(state.erasing);
+      if (state.inkLayer) setInkLayer(state.inkLayer);
+      if (state.inkLayerLabel) setInkLayerLabel(state.inkLayerLabel);
+      if (typeof state.inkLayerReason === 'string') setInkLayerReason(state.inkLayerReason);
+      if (typeof state.inkLayerMessage === 'string') setInkLayerMessage(state.inkLayerMessage);
+      if (typeof state.inkLayerNotice === 'string') setInkLayerNotice(state.inkLayerNotice);
+      if (typeof state.inkManualLayer === 'string') setInkManualLayer(state.inkManualLayer);
+      if (state.inkLayerAvailable) setInkLayerAvailable(state.inkLayerAvailable);
     };
     const off = bridge()?.onInkState(apply);
     void bridge()?.requestInkState().then(apply).catch(() => undefined);
@@ -225,6 +239,12 @@ export function PresentationToolbar({ client, separate = false, localInk, onExit
     autoSave: Boolean(localInk.autoSave),
     syncStatus: localInk.syncStatus,
     hasDraft: localInk.hasDraft,
+    layer: 'electron',
+    layerLabel: 'Electron 覆盖层',
+    layerMessage: '',
+    layerNotice: '',
+    manualLayer: 'auto',
+    layerAvailable: { electron: true, native: false, office: false },
     setActive: localInk.setActive,
     setColor: localInk.setColor,
     setWidth: localInk.setWidth,
@@ -241,6 +261,14 @@ export function PresentationToolbar({ client, separate = false, localInk, onExit
     autoSave: inkKey != null && Boolean(lesson?.writable),
     syncStatus: inkStatus,
     hasDraft: inkHasDraft,
+    layer: inkLayer,
+    layerLabel: inkLayerLabel,
+    layerReason: inkLayerReason,
+    layerMessage: inkLayerMessage,
+    layerNotice: inkLayerNotice,
+    manualLayer: inkManualLayer,
+    layerAvailable: inkLayerAvailable,
+    setLayer: value => { setInkManualLayer(value); quiet(bridge()?.setInkLayer?.(value)); },
     setActive: value => { setInkOn(value); quiet(bridge()?.setInkMode(value)); },
     setColor: value => {
       setInkColor(value);

@@ -15,12 +15,20 @@ const { createInkPageTracker } = require('./ink-page');
 const { inkDraftStorage, registerInkDraftIPC } = require('./ink-draft-storage');
 const { switchInkAsset } = require('./ink-transition');
 const { createInkLifecycle, resetClassroomWithFlush } = require('./ink-lifecycle');
+const { createInkFallback } = require('./ink-fallback');
+const { createNativeInk } = require('./ink-native');
+const { buildOfficePenPlan, applyOfficePen } = require('./ink-office');
+const { nativeInkAssets, nativeInkAvailability } = require('./native-assets');
 const { validatePhoto } = require('./photo');
 const trust = require('./trust');
 const dir = __dirname;
 const token = randomUUID();
 let server, origin, root, overlay, activeJob, latest, monitorStop, collapsed = false, detailsOpen = false, slide = null, cache, profile, draftStorage;
 let ink = null, inkOn = false, inkSettings = { color: '#e23b3b', width: 5, erasing: false };
+const inkAssets = nativeInkAssets(dir);
+const inkFallback = createInkFallback({ platform: process.platform, availability: { native: nativeInkAvailability(dir), office: process.platform === 'win32' } });
+let nativeInk = null, nativeRect = null, inkLoadTimer = null;
+let officePen = { active: false, target: 'powerpoint' };
 const inkPage = createInkPageTracker();
 let navLeft = null, navRight = null;
 const webPrefs = partition => ({ partition, preload: join(dir,'preload.js'), nodeIntegration: false, contextIsolation: true, sandbox: true });
@@ -80,47 +88,206 @@ function restrict(win) {
 function external(raw) {
   try { const url = new URL(raw); if (['https:','http:'].includes(url.protocol) && url.origin !== origin && !url.username && !url.password) void shell.openExternal(url.href).catch(() => {}); } catch {}
 }
-const inkState = () => ({ ...inkPage.state(), active: inkOn, key: latest?.key ?? null, handout: latest?.handout ?? null, materialId: latest?.materialId ?? null, lessonId: latest?.lessonId ?? null, ...inkSettings });
-function raiseToolbarAndNav() {
+const inkLayerState = () => {
+  const layer = inkFallback.snapshot();
+  return {
+    inkLayer: layer.layer,
+    inkLayerLabel: layer.label,
+    inkLayerReason: layer.reason,
+    inkLayerMessage: layer.message,
+    inkLayerNotice: layer.notice,
+    inkManualLayer: layer.manual,
+    inkLayerAvailable: layer.availability,
+  };
+};
+const inkState = () => ({ ...inkPage.state(), active: inkOn, key: latest?.key ?? null, handout: latest?.handout ?? null, materialId: latest?.materialId ?? null, lessonId: latest?.lessonId ?? null, ...inkSettings, ...inkLayerState() });
+const raiseToolbarAndNav = () => {
   for (const win of [navLeft, navRight]) {
     if (win && !win.isDestroyed() && win.isVisible()) win.moveTop();
   }
   if (overlay && !overlay.isDestroyed() && overlay.isVisible()) overlay.moveTop();
-}
+};
 function sendInkState() {
   const state = inkState();
   if (overlay && !overlay.isDestroyed()) overlay.webContents.send('ink:state', state);
   if (!ink || ink.isDestroyed()) return;
   ink.webContents.send('ink:state', state);
-  if (inkOn) ink.setIgnoreMouseEvents(false);
+  if (inkOn && state.inkLayer === 'electron') ink.setIgnoreMouseEvents(false);
   else ink.setIgnoreMouseEvents(true, { forward: true });
+}
+function stopNativeInk() {
+  if (nativeInk) {
+    const target = nativeInk;
+    nativeInk = null;
+    try { target.close(); } catch {}
+  }
+  nativeRect = null;
+}
+const sameRect = (a, b) => Boolean(a && b) && ['x', 'y', 'width', 'height'].every(key => Math.abs(Number(a[key]) - Number(b[key])) < 1);
+async function setOfficePointer(action) {
+  if (process.platform !== 'win32') return { status: 'manual', notice: '' };
+  const plan = buildOfficePenPlan({ app: slide?.app || officePen.target, action });
+  officePen.target = plan.target;
+  return applyOfficePen({ plan, scriptPath: inkAssets.officeScript, exec: execFileAsync });
+}
+async function leaveOfficePen() {
+  if (!officePen.active) return;
+  officePen.active = false;
+  await setOfficePointer('arrow').catch(() => undefined);
+}
+async function enterOfficePen() {
+  if (officePen.active || !inkOn) return;
+  officePen.active = true;
+  const result = await setOfficePointer('pen');
+  if (!inkOn || inkFallback.snapshot().layer !== 'office') return;
+  if (result && result.status === 'ok') {
+    inkFallback.officeReady();
+    sendInkState();
+    return;
+  }
+  officePen.active = false;
+  inkFallback.officeFailed(result?.notice);
+  applyInkLayer();
+}
+function startNativeInk() {
+  if (!inkOn || !slide?.active) return;
+  const bounds = inkWindowBounds(slide);
+  if (!bounds) { inkFallback.nativeFailed('bounds'); applyInkLayer(); return; }
+  if (nativeInk && sameRect(nativeRect, bounds)) {
+    nativeInk.setActive(true);
+    nativeInk.setConfig(inkSettings);
+    nativeInk.setPage(inkPage.state().page);
+    return;
+  }
+  stopNativeInk();
+  if (!nativeInkAvailability(dir)) { inkFallback.nativeFailed('native-unavailable'); applyInkLayer(); return; }
+  if (ink && !ink.isDestroyed()) {
+    ink.setIgnoreMouseEvents(true, { forward: true });
+    ink.hide();
+  }
+  let instance;
+  instance = createNativeInk({
+    helper: inkAssets.helper,
+    bounds,
+    page: inkPage.state().page,
+    onReady: () => {
+      if (instance !== nativeInk) return;
+      inkFallback.nativeReady();
+      sendInkState();
+      if (ink && !ink.isDestroyed()) ink.webContents.send('ink:native-ready');
+    },
+    onStroke: stroke => {
+      if (instance !== nativeInk) return;
+      if (ink && !ink.isDestroyed()) ink.webContents.send('ink:native-stroke', stroke);
+    },
+    onErase: erase => {
+      if (instance !== nativeInk) return;
+      if (ink && !ink.isDestroyed()) ink.webContents.send('ink:native-erase', erase);
+    },
+    onFailure: failure => {
+      if (instance !== nativeInk) return;
+      stopNativeInk();
+      inkFallback.nativeFailed(failure?.reason || 'native-exit');
+      applyInkLayer();
+    },
+    onLog: message => console.error('native-ink:', message),
+  });
+  nativeInk = instance;
+  nativeRect = bounds;
+  instance.setActive(true);
+  instance.setConfig(inkSettings);
+  instance.start();
+  instance.setPage(inkPage.state().page);
+}
+function showElectronInk() {
+  if (!inkOn || !slide?.active) return;
+  const target = ensureInk();
+  const bounds = inkWindowBounds(slide);
+  if (bounds) target.setBounds(bounds);
+  target.setBackgroundColor('#00000000');
+  target.setAlwaysOnTop(true, 'screen-saver');
+  if (!target.webContents.isLoading()) target.showInactive();
+  target.setIgnoreMouseEvents(false);
+  raiseToolbarAndNav();
+}
+function applyInkLayer() {
+  const layer = inkFallback.snapshot();
+  if (!layer.active) {
+    stopNativeInk();
+    void leaveOfficePen();
+    if (ink && !ink.isDestroyed()) {
+      ink.hide();
+      ink.setIgnoreMouseEvents(true, { forward: true });
+    }
+    sendInkState();
+    return;
+  }
+  if (layer.layer === 'electron') {
+    stopNativeInk();
+    void leaveOfficePen();
+    showElectronInk();
+  } else if (layer.layer === 'native') {
+    void leaveOfficePen();
+    startNativeInk();
+  } else if (layer.layer === 'office') {
+    stopNativeInk();
+    if (ink && !ink.isDestroyed()) ink.hide();
+    void enterOfficePen();
+  } else {
+    stopNativeInk();
+    if (ink && !ink.isDestroyed()) ink.hide();
+    void leaveOfficePen();
+  }
+  sendInkState();
+}
+function failElectron(reason) {
+  if (!inkFallback.snapshot().active || inkFallback.snapshot().layer !== 'electron') return;
+  inkFallback.electronFailed(reason);
+  applyInkLayer();
 }
 function ensureInk() {
   if (ink && !ink.isDestroyed()) return ink;
   ink = new BrowserWindow({
     width:900, height:600, show:false, frame:false, transparent:true, backgroundColor:'#00000000',
     alwaysOnTop:true, skipTaskbar:true, hasShadow:false, resizable:false, movable:false, fullscreenable:false, focusable:false,
-    webPreferences:webPrefs(profile),
+    webPreferences:{ ...webPrefs(profile), backgroundThrottling:false },
   });
   restrict(ink);
   ink.setMenu(null);
   ink.setAlwaysOnTop(true, 'screen-saver');
   ink.setIgnoreMouseEvents(true, { forward: true });
+  ink.webContents.on('did-fail-load', (_event, code, _description, _url, isMainFrame) => {
+    if (isMainFrame && code !== -3) failElectron('load');
+  });
+  ink.webContents.on('render-process-gone', () => failElectron('crash'));
+  ink.on('unresponsive', () => failElectron('unresponsive'));
   ink.webContents.once('did-finish-load', () => {
+    if (inkLoadTimer) { clearTimeout(inkLoadTimer); inkLoadTimer = null; }
+    inkFallback.electronReady();
     sendInkState();
     if (slide) {
       const bounds = inkWindowBounds(slide);
       if (bounds) ink.setBounds(bounds);
       ink.setAlwaysOnTop(true, 'screen-saver');
-      if (inkOn) {
+      if (inkOn && inkFallback.snapshot().layer === 'electron') {
         ink.showInactive();
         ink.setIgnoreMouseEvents(false);
+      } else {
+        ink.setIgnoreMouseEvents(true, { forward: true });
       }
       raiseToolbarAndNav();
     }
   });
-  ink.on('closed', () => { ink = null; });
-  void ink.loadURL(origin + '/?desktop=ink').catch(() => {});
+  ink.on('closed', () => {
+    ink = null;
+    if (inkLoadTimer) { clearTimeout(inkLoadTimer); inkLoadTimer = null; }
+  });
+  void ink.loadURL(origin + '/?desktop=ink').catch(() => failElectron('load'));
+  const target = ink;
+  if (inkLoadTimer) clearTimeout(inkLoadTimer);
+  inkLoadTimer = setTimeout(() => {
+    if (target === ink && target.webContents.isLoading()) failElectron('load-timeout');
+  }, 6000);
   return ink;
 }
 // Windows DWM 会把与显示器等大的透明置顶窗口当作独占全屏，透明合成失效后整屏变白（打开画笔即白屏）。
@@ -130,15 +297,39 @@ function inkWindowBounds(windowInfo) {
   if (!bounds) return null;
   return { ...bounds, height: Math.max(1, bounds.height - 1) };
 }
+function deactivateInk() {
+  inkOn = false;
+  inkFallback.setActive(false);
+  stopNativeInk();
+  void leaveOfficePen();
+  if (ink && !ink.isDestroyed()) {
+    ink.hide();
+    ink.setIgnoreMouseEvents(true, { forward: true });
+  }
+  sendInkState();
+}
 function showInk(windowInfo) {
   if (!windowInfo || !windowInfo.active) {
-    inkOn = false;
-    if (ink && !ink.isDestroyed()) ink.hide();
-    sendInkState();
+    deactivateInk();
     return;
   }
   inkPage.observe(windowInfo.page);
-  if (!inkOn && !ink) {
+  if (!inkOn) {
+    if (ink && !ink.isDestroyed() && inkFallback.snapshot().active) deactivateInk();
+    else sendInkState();
+    return;
+  }
+  const layer = inkFallback.snapshot();
+  if (layer.layer === 'native') {
+    if (nativeInk) {
+      nativeInk.setActive(true);
+      nativeInk.setPage(inkPage.state().page);
+    } else startNativeInk();
+    sendInkState();
+    return;
+  }
+  if (layer.layer === 'office' || layer.layer === 'none') {
+    if (ink && !ink.isDestroyed()) ink.hide();
     sendInkState();
     return;
   }
@@ -155,9 +346,13 @@ function showInk(windowInfo) {
 }
 function resetInk() {
   inkOn = false;
+  inkFallback.setActive(false);
+  stopNativeInk();
+  void leaveOfficePen();
   inkPage.reset();
   if (ink && !ink.isDestroyed()) ink.destroy();
   ink = null;
+  if (inkLoadTimer) { clearTimeout(inkLoadTimer); inkLoadTimer = null; }
 }
 function navBounds(windowInfo) {
   const bounds = inkBounds(windowInfo, screen);
@@ -211,9 +406,7 @@ function toolbar(windowInfo) {
   slide = windowInfo.active ? windowInfo : null;
   if (!slide) {
     if (overlay && !overlay.isDestroyed()) overlay.hide();
-    inkOn = false;
-    if (ink && !ink.isDestroyed()) ink.hide();
-    sendInkState();
+    if (inkOn || inkFallback.snapshot().active) deactivateInk();
     hideNav();
     return;
   }
@@ -226,7 +419,7 @@ function toolbar(windowInfo) {
     overlay.webContents.once('did-finish-load', () => emit({ stage:'toolbar-ready' }));
   }
   overlay.setBounds(toolbarBounds(slide, screen, { collapsed, detailsOpen }));
-  if (collapsed) inkOn = false;
+  if (collapsed && (inkOn || inkFallback.snapshot().active)) deactivateInk();
   overlay.setAlwaysOnTop(true,'screen-saver'); overlay.showInactive();
   showInk(slide);
   showNav(slide);
@@ -349,8 +542,16 @@ app.whenReady().then(async () => {
     requireTrusted(_event);
     if (_event.sender !== overlay?.webContents || !slide) throw new Error('请在放映浮条中切换批注');
     inkOn = active === true;
-    if (inkOn) { showInk(slide); raiseToolbarAndNav(); }
-    sendInkState();
+    inkFallback.setActive(inkOn);
+    applyInkLayer();
+    if (inkOn) raiseToolbarAndNav();
+  });
+  ipcMain.handle('ink:layer',(_event,layer) => {
+    requireTrusted(_event);
+    if (_event.sender !== overlay?.webContents) throw new Error('请在放映浮条中设置批注层');
+    if (!['auto', 'electron', 'native', 'office'].includes(layer)) throw new Error('未知批注层');
+    inkFallback.manual(layer);
+    applyInkLayer();
   });
   ipcMain.handle('ink:config',(_event,config) => {
     requireTrusted(_event);
@@ -358,6 +559,7 @@ app.whenReady().then(async () => {
     if (typeof config?.color === 'string' && /^#[0-9a-f]{6}$/i.test(config.color)) inkSettings.color = config.color;
     if (Number.isFinite(Number(config?.width))) inkSettings.width = Math.max(1, Math.min(20, Number(config.width)));
     if (typeof config?.erasing === 'boolean') inkSettings.erasing = config.erasing;
+    if (nativeInk) nativeInk.setConfig(inkSettings);
     sendInkState();
   });
   ipcMain.handle('ink:page',(_event,page) => {
@@ -366,6 +568,7 @@ app.whenReady().then(async () => {
     const next = Number(page);
     if (!Number.isSafeInteger(next) || next < 1) throw new Error('批注页码无效');
     inkPage.manual(next);
+    if (nativeInk) nativeInk.setPage(next);
     sendInkState();
   });
   ipcMain.handle('ink:raise',event => {
@@ -373,11 +576,22 @@ app.whenReady().then(async () => {
     if (overlay && !overlay.isDestroyed()) overlay.webContents.send('ink:stroke-start');
     raiseToolbarAndNav();
   });
+  ipcMain.handle('ink:native-render',(event,message) => {
+    if (event.sender !== ink?.webContents) throw new Error('当前窗口不能绘制原生批注');
+    if (!nativeInk || inkFallback.snapshot().layer !== 'native') return;
+    const page = Number(message?.page);
+    if (!Number.isSafeInteger(page) || page < 1) throw new Error('批注页码无效');
+    nativeInk.render(page, Array.isArray(message?.strokes) ? message.strokes : []);
+  });
   ipcMain.handle('ink:command',(_event,command) => {
     requireTrusted(_event);
     if (_event.sender !== overlay?.webContents) throw new Error('请在放映浮条中操作批注');
     if (!['clear', 'undo'].includes(command?.type)) throw new Error('未知批注操作');
     const page = Number(command?.page) > 0 ? Number(command.page) : inkPage.state().page;
+    if (nativeInk) {
+      if (command.type === 'undo') nativeInk.undo();
+      else nativeInk.clear(page);
+    }
     if (ink && !ink.isDestroyed()) ink.webContents.send('ink:command', { type: command.type, page });
   });
   ipcMain.handle('photo:choose', async event => {
