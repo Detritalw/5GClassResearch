@@ -6,7 +6,7 @@ const { join } = require('node:path');
 const { nativeInkAssets, unpacked } = require('../desktop/native-assets');
 
 const dir = join(__dirname, '..', 'desktop');
-const read = name => readFileSync(join(dir, name), 'utf8');
+const read = name => readFileSync(join(dir, name), 'utf8').replace(/^\uFEFF/, '');
 
 test('the native helper source declares a transparent, topmost, non-activating overlay', () => {
   const source = read('native-ink/NativeInk.cs');
@@ -69,6 +69,10 @@ test('the unpack helper leaves already-unpacked paths alone', () => {
 });
 
 test('the Windows build script and Office automation script ship in the helper folder', () => {
+  const buildBytes = readFileSync(join(dir, 'native-ink/build.ps1'));
+  // Windows PowerShell 5.1 reads BOM-less UTF-8 as the system ANSI code page and
+  // garbles the Chinese strings, so the script must carry a UTF-8 BOM.
+  assert.deepEqual([...buildBytes.subarray(0, 3)], [0xef, 0xbb, 0xbf]);
   const build = read('native-ink/build.ps1');
   assert.match(build, /dotnet build/);
   assert.match(build, /msbuild/);

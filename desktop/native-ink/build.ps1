@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+﻿# SPDX-License-Identifier: GPL-3.0-or-later
 # 构建 Windows 原生批注层。需要 .NET SDK（含 .NET Framework 4.8 目标包）或 Visual Studio Build Tools。
 param(
   [string]$Configuration = 'Release',
