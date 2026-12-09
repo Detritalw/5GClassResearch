@@ -20,6 +20,10 @@ test('the native helper source declares a transparent, topmost, non-activating o
   assert.match(source, /SetWindowPos\(handle, HwndTopmost/);
   assert.match(source, /InkCanvas/);
   assert.match(source, /NamedPipeClientStream/);
+  // StylusPoint and StylusPointCollection live in WPF's input namespace.
+  assert.match(source, /using System\.Windows\.Input;/);
+  assert.match(source, /new StylusPointCollection\(\)/);
+  assert.match(source, /new StylusPoint\(/);
   assert.match(source, /"\{\\"type\\":\\"ready\\"\}"/);
   assert.match(source, /"\{\\"type\\":\\"heartbeat\\"\}"/);
   assert.match(source, /\\"type\\":\\"stroke\\"/);
